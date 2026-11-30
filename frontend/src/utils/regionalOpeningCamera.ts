@@ -28,6 +28,7 @@ function panWithinFrame(map: MapLibreMap, bounds: Bounds, target: number) {
       [south, (south + north) / 2, north].map((lat) => new LngLat(lng, lat))
     )
     .filter(visible);
+  if (!points.length) return;
   // Test synchronously before the next paint. Try a smaller pan when the
   // footprint lies close to an edge, then fall back to the original camera.
   for (const fraction of [1, 0.5, 0.25]) {
@@ -73,7 +74,7 @@ export function centerRegionalPreview(
       pending = true;
       try {
         const map = await element.easeMapTo({ duration: 0 });
-        if (listeners.signal.aborted) return;
+        if (listeners.signal.aborted || element.previewer?.url !== url) return;
         // Allow the viewer to finish its regular fit before reading the opening zoom.
         const expected = map.cameraForBounds([
           [bounds[0], bounds[1]],
@@ -86,6 +87,9 @@ export function centerRegionalPreview(
           return;
         stop();
         panWithinFrame(map, bounds, latitude);
+      } catch {
+        // The map can be removed while its idle event is being handled.
+        stop();
       } finally {
         pending = false;
       }

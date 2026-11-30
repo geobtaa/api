@@ -226,11 +226,14 @@ export async function pmtilesOpeningBounds(
   onRegionalCenter?: (latitude: number) => void
 ): Promise<Bounds | undefined> {
   const request = resource.requestTransform?.(resource.url, 'tile');
+  // FetchSource cannot express an explicit omit policy. Keep the normal
+  // viewer camera when an optional archive read cannot honor that policy.
+  if (request?.credentials === 'omit') return catalogRegion;
   const archive = new PMTiles(
     new PreviewSource(
-      resource.url,
+      request?.url ?? resource.url,
       new Headers(request?.headers),
-      request?.credentials === 'omit' ? undefined : request?.credentials
+      request?.credentials
     )
   );
   const header = await archive.getHeader();

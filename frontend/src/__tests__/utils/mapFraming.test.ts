@@ -183,7 +183,8 @@ describe('PMTiles preview framing', () => {
     lat: number,
     zoom: number,
     south = -15,
-    north = 77
+    north = 77,
+    requestTransform?: Resource['requestTransform']
   ) {
     const bytes = new Uint8Array(128);
     bytes.set(new TextEncoder().encode('PMTiles'));
@@ -212,6 +213,7 @@ describe('PMTiles preview framing', () => {
       kind: 'pmtiles',
       url: 'https://example.test/map.pmtiles',
       id: 'tiles',
+      requestTransform,
     } as Resource;
   }
 
@@ -227,6 +229,31 @@ describe('PMTiles preview framing', () => {
     expect(b.contains([-67, 45])).toBe(true);
     expect(framed.getGeometry()).toEqual(r.getGeometry());
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the transformed tile URL and headers for optional archive reads', async () => {
+    const url = 'https://proxy.example.test/airports.pmtiles';
+    const transform = vi.fn(() => ({
+      url,
+      headers: { 'X-Preview': 'archive' },
+      credentials: 'include' as const,
+    }));
+    const tiles = archive(-179, 179, -84, 36, 5, -15, 77, transform);
+    await frameViewerRecord(record(), [tiles]);
+    expect(transform).toHaveBeenCalledWith(tiles.url, 'tile');
+    const [target, init] = vi.mocked(fetch).mock.calls[0];
+    expect(target).toBe(url);
+    expect(init?.credentials).toBe('include');
+    expect(new Headers(init?.headers).get('X-Preview')).toBe('archive');
+  });
+
+  it('preserves the catalog camera when the optional read cannot omit credentials', async () => {
+    const tiles = archive(-179, 179, -84, 36, 5, -15, 77, () => ({
+      credentials: 'omit',
+    }));
+    const r = record([-179, -15, 179, 77]);
+    expect(await frameViewerRecord(r, [tiles])).toBe(r);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it.each([
