@@ -78,6 +78,14 @@ around the archive's suggested center. It fits a 120°-wide continental window
 to the viewport. For example, Stanford's U.S. airports open over North America
 even though the archive includes Pacific territories and suggests zoom 5.
 
+For nearly global MVT archives up to 40° tall, the viewer checks the zoom-0
+world tile when available. If at least three features occupy a band at most
+40° wide that contains the suggested center in both dimensions, the viewer
+fits its wrapped longitude span and the full archive latitude span with padding.
+This brings both main islands into view for New Zealand records spanning the
+date line. A missing, slow, sparse, or dispersed tile keeps the continental
+opening view.
+
 Regional archives use their source extent. An unusable center or the default
 zero longitude, latitude, and zoom falls back to the archive extent. Records
 with several map sources retain their combined coverage. Search and the
