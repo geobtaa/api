@@ -1,7 +1,7 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { PMTiles, TileType } from 'pmtiles';
 import { PbfWriter } from 'pbf';
-import { LngLatBounds } from 'maplibre-gl';
+import { LngLatBounds, MercatorCoordinate } from 'maplibre-gl';
 import type { OgmRecord, Resource } from 'ogm-viewer/lib';
 import {
   geojsonFramingBounds,
@@ -273,10 +273,22 @@ describe('PMTiles preview framing', () => {
         for (const coordinates of features) {
           layer.writeMessage(
             2,
-            ([x, y, lineWidth], feature) => {
+            ([x, y, width, height], feature) => {
               const geometry = [9, 2 * x, 2 * y]; // MoveTo
-              if (lineWidth) geometry.push(10, 2 * lineWidth, 0); // LineTo
-              feature.writeVarintField(3, lineWidth ? 2 : 1);
+              if (height) {
+                // Three LineTo segments around a clockwise rectangle, then ClosePath.
+                geometry.push(
+                  26,
+                  2 * width,
+                  0,
+                  0,
+                  2 * height,
+                  2 * width - 1,
+                  0,
+                  15
+                );
+              } else if (width) geometry.push(10, 2 * width, 0);
+              feature.writeVarintField(3, height ? 3 : width ? 2 : 1);
               feature.writePackedVarint(4, geometry);
             },
             coordinates
@@ -305,6 +317,48 @@ describe('PMTiles preview framing', () => {
     expect(bounds.getEast()).toBeCloseTo((4160 / 4096) * 360 - 177);
     expect(bounds.getSouth()).toBe(-9);
     expect(bounds.getNorth()).toBe(84);
+  });
+
+  it('uses polygon area to shift a broad polar frame toward the mainland', async () => {
+    const islands = Array.from({ length: 150 }, (_, i) => [
+      2350 + i * 10,
+      450,
+      2,
+      2,
+    ]);
+    vi.spyOn(PMTiles.prototype, 'getZxy').mockResolvedValue(
+      sampleFeatures([[2300, 1400, 1600, 450], ...islands])
+    );
+    const framed = await frameViewerRecord(record(), [
+      archive(-180, 180, 100, 40, 5, 15, 83),
+    ]);
+    const b = framed.getBounds();
+    // Numerous tiny islands contribute little area and do not trigger the closer zoom.
+    expect(b.getEast() - b.getWest()).toBeCloseTo((1600 / 4096) * 360 + 6);
+    const y =
+      (MercatorCoordinate.fromLngLat(b.getNorthEast()).y +
+        MercatorCoordinate.fromLngLat(b.getSouthWest()).y) /
+      2;
+    expect(new MercatorCoordinate(0, y).toLngLat().lat).toBeLessThan(50);
+  });
+
+  it('frames closely spaced districts more tightly than the same undivided footprint', async () => {
+    const sample = vi.spyOn(PMTiles.prototype, 'getZxy');
+    const bounds = async (features: number[][]) => {
+      sample.mockResolvedValue(sampleFeatures(features));
+      const framed = await frameViewerRecord(record(), [
+        archive(-180, 180, 100, 40, 5, 15, 83),
+      ]);
+      return framed.getBounds();
+    };
+    const whole = await bounds([[2300, 1400, 1536, 450]]);
+    const districts = await bounds(
+      Array.from({ length: 128 }, (_, i) => [2300 + i * 12, 1400, 12, 450])
+    );
+    expect(districts.getEast() - districts.getWest()).toBeCloseTo(
+      0.75 * (whole.getEast() - whole.getWest())
+    );
+    expect(districts.getCenter().lng).toBeCloseTo(whole.getCenter().lng);
   });
 
   it.each([

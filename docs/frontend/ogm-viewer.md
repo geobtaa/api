@@ -89,8 +89,13 @@ date line.
 For a broader sample around the suggested center, the viewer fits the sampled
 longitude span and full archive latitude span when connected lines or polygons
 cover at least 120° of longitude without a gap and the sample fits within 180°.
-The frame adds a 3° margin east and west and 2° north and south. This brings
-northern Russia into view on broad Asia boundary layers. Scattered airport
+The initial margins are 3° east and west and 2° north and south. For polygons,
+the latitude of the opening view gives 75% weight to the area-weighted footprint
+and 25% to the bounds midpoint in map coordinates. Tiny polar islands have
+little influence. The viewer also estimates the effective number of polygons
+by dividing the squared total area by the sum of the squared feature areas.
+At 100 or more, it uses 75% of the original frame width and height so densely
+subdivided regions open closer. Scattered airport
 points, worldwide layers, and missing or slow tiles retain the continental view.
 
 Regional archives use their source extent. An unusable center or the default

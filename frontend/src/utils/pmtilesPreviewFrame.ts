@@ -41,6 +41,67 @@ function spansContinentalWindow(intervals: [number, number][]): boolean {
   return false;
 }
 
+// In equal-area coordinates (longitude, sine of latitude), polygon area is
+// proportional to surface coverage. Signed ring moments subtract interior holes.
+function polygonFrame(tile: VectorTile, bounds: Bounds): Bounds {
+  let area = 0,
+    areaSquared = 0,
+    latitudeMoment = 0;
+  for (const layer of Object.values(tile.layers)) {
+    for (let i = 0; i < layer.length; i++) {
+      const feature = layer.feature(i);
+      if (feature.type !== 3) continue;
+      let featureArea = 0,
+        featureMoment = 0;
+      for (const ring of feature.loadGeometry()) {
+        let previousX = 0,
+          previousY = 0;
+        for (let j = 0; j < ring.length; j++) {
+          // A ring is continuous in tile space, including the date-line buffer.
+          const x = (ring[j].x - ring[0].x) / layer.extent;
+          const y = Math.tanh(Math.PI * (1 - (2 * ring[j].y) / layer.extent));
+          if (j > 0) {
+            const cross = x * previousY - previousX * y;
+            featureArea += cross;
+            featureMoment += ((previousY + y) * cross) / 3;
+          }
+          previousX = x;
+          previousY = y;
+        }
+      }
+      if (featureArea > 0) {
+        area += featureArea;
+        areaSquared += featureArea * featureArea;
+        latitudeMoment += featureMoment;
+      }
+    }
+  }
+  if (!area) return bounds;
+  const [west, south, east, north] = bounds;
+  const footprintLat =
+    (Math.asin(Math.max(-1, Math.min(1, latitudeMoment / area))) * 180) /
+    Math.PI;
+  const top = MercatorCoordinate.fromLngLat([0, north]).y;
+  const bottom = MercatorCoordinate.fromLngLat([0, south]).y;
+  const footprintY = MercatorCoordinate.fromLngLat([
+    0,
+    Math.max(south, Math.min(footprintLat, north)),
+  ]).y;
+  // Give most of the weight to the footprint while retaining context for outlying islands.
+  const centerY = 0.75 * footprintY + (0.25 * (top + bottom)) / 2;
+  // The effective number of equal-area features discounts tiny island fragments.
+  const scale = (area * area) / areaSquared >= 100 ? 0.75 : 1;
+  const height = (bottom - top) * scale;
+  const northY = Math.max(0, Math.min(1 - height, centerY - height / 2));
+  const inset = ((east - west) * (1 - scale)) / 2;
+  return [
+    west + inset,
+    new MercatorCoordinate(0, northY + height).toLngLat().lat,
+    east - inset,
+    new MercatorCoordinate(0, northY).toLngLat().lat,
+  ];
+}
+
 function sampledFootprint(
   data: ArrayBuffer,
   header: Header
@@ -99,12 +160,12 @@ function sampledFootprint(
   // preserves detail and avoids fitting unnecessarily close to the poles.
   if (!compact) {
     if (!spansContinentalWindow(connected)) return;
-    return [
+    return polygonFrame(tile, [
       west - 3,
       Math.max(-MAX_MERCATOR_LAT, header.minLat - 2),
       east + 3,
       Math.min(MAX_MERCATOR_LAT, header.maxLat + 2),
-    ];
+    ]);
   }
   if (count < 3) return;
   const lonPad = Math.max(0.5, (east - west) * 0.1);
