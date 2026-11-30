@@ -189,5 +189,5 @@ accessories:
       memory: 18g
     env:
       clear:
-        REDIS_MAXMEMORY: "<%= ENV.fetch('REDIS_MAXMEMORY', '12gb') %>"
+        REDIS_MAXMEMORY: "<%= ENV.fetch('REDIS_MAXMEMORY', '14gb') %>"
         REDIS_SAVE: "<%= ENV.fetch('REDIS_SAVE', '') %>"

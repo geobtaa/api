@@ -55,6 +55,7 @@ def test_clean_cron_shell_restores_bridge_auth_and_pool_limits(tmp_path):
     expected = {
         "BTAA_GEOSPATIAL_API_KEY": "test-key-with spaces",
         "BTAA_GEOSPATIAL_API_KEYS": "key-one,key-two",
+        "VISUAL_ASSET_CACHE_TTL_SECONDS": "604800",
         "DB_POOL_MIN": "1",
         "DB_POOL_MAX": "2",
         "SQLALCHEMY_ASYNC_POOL_SIZE": "1",
