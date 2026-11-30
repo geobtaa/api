@@ -95,7 +95,7 @@ def test_storage_failure_never_publishes_cache_mapping(storage, monkeypatch):
 def test_redis_failure_does_not_lose_committed_thumbnail(storage):
     _, assets, _ = storage
     broken = MagicMock()
-    broken.set.side_effect = RuntimeError("Redis unavailable")
+    broken.setex.side_effect = RuntimeError("Redis unavailable")
     image_hash = capture.publish_thumbnail("source", "map", png(), "image/png", cache=broken)
     assert image_hash in assets
     assert capture.find_thumbnail("map", "source", cache=MemoryCache()) == image_hash
