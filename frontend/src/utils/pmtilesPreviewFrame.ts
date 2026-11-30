@@ -9,9 +9,9 @@ import {
   type Bounds,
 } from './mapFraming';
 
-// A world tile can omit generalized features. Use it only to tighten a
-// clearly regional frame, and keep the full north/south archive extent.
+// The sample establishes longitude coverage. Retain the full archive latitude span.
 const MAX_COMPACT_SPAN = 40;
+const CONTINENTAL_SPAN = 120;
 const MAX_MERCATOR_LAT = 85.051129;
 
 class PreviewSource extends FetchSource {
@@ -27,12 +27,27 @@ class PreviewSource extends FetchSource {
   }
 }
 
-function compactFootprint(
+// Project each connected line or ring onto longitude. Overlapping runs
+// count once, so clusters of separate features cannot inflate the result.
+function spansContinentalWindow(intervals: [number, number][]): boolean {
+  intervals.sort((a, b) => a[0] - b[0]);
+  let start = Infinity,
+    end = -Infinity;
+  for (const [west, east] of intervals) {
+    if (west > end) start = west;
+    end = Math.max(end, east);
+    if (end - start >= CONTINENTAL_SPAN) return true;
+  }
+  return false;
+}
+
+function sampledFootprint(
   data: ArrayBuffer,
   header: Header
 ): Bounds | undefined {
   if (data.byteLength > 1024 * 1024) return;
   const tile = new VectorTile(new PbfReader(new Uint8Array(data)));
+  const connected: [number, number][] = [];
   let west = Infinity,
     east = -Infinity,
     minY = Infinity,
@@ -44,6 +59,8 @@ function compactFootprint(
       const parts = feature.loadGeometry();
       if (parts.some((part) => part.length)) count++;
       for (const part of parts) {
+        let partWest = Infinity,
+          partEast = -Infinity;
         let previous: number | undefined;
         for (const point of part) {
           const raw = (point.x / layer.extent) * 360 - 180;
@@ -51,12 +68,16 @@ function compactFootprint(
           if (previous !== undefined && Math.abs(raw - previous) > 180) return;
           previous = raw;
           const lon = raw + 360 * Math.round((header.centerLon - raw) / 360);
-          west = Math.min(west, lon);
-          east = Math.max(east, lon);
+          partWest = Math.min(partWest, lon);
+          partEast = Math.max(partEast, lon);
           minY = Math.min(minY, point.y / layer.extent);
           maxY = Math.max(maxY, point.y / layer.extent);
-          if (east - west > MAX_COMPACT_SPAN) return;
         }
+        west = Math.min(west, partWest);
+        east = Math.max(east, partEast);
+        if (east - west > 180) return;
+        if (feature.type !== 1 && partWest < partEast)
+          connected.push([partWest, partEast]);
       }
     }
   }
@@ -65,13 +86,27 @@ function compactFootprint(
     header.centerLat,
   ]).y;
   if (
-    count < 3 ||
     header.centerLon < west ||
     header.centerLon > east ||
     centerY < minY ||
     centerY > maxY
   )
     return;
+  const compact =
+    east - west <= MAX_COMPACT_SPAN &&
+    header.maxLat - header.minLat <= MAX_COMPACT_SPAN;
+  // Broad layers already occupy much of a hemisphere. A small margin
+  // preserves detail and avoids fitting unnecessarily close to the poles.
+  if (!compact) {
+    if (!spansContinentalWindow(connected)) return;
+    return [
+      west - 3,
+      Math.max(-MAX_MERCATOR_LAT, header.minLat - 2),
+      east + 3,
+      Math.min(MAX_MERCATOR_LAT, header.maxLat + 2),
+    ];
+  }
+  if (count < 3) return;
   const lonPad = Math.max(0.5, (east - west) * 0.1);
   const latPad = Math.max(0.5, (header.maxLat - header.minLat) * 0.1);
   return [
@@ -122,12 +157,7 @@ export async function pmtilesOpeningBounds(
     return coverage;
 
   const budget = Math.min(1000, deadline - performance.now() - 50);
-  if (
-    budget > 0 &&
-    header.tileType === TileType.Mvt &&
-    header.minZoom === 0 &&
-    north - south <= MAX_COMPACT_SPAN
-  ) {
+  if (budget > 0 && header.tileType === TileType.Mvt && header.minZoom === 0) {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -140,8 +170,8 @@ export async function pmtilesOpeningBounds(
           }, budget);
         }),
       ]);
-      const compact = tile && compactFootprint(tile.data, header);
-      if (compact) return compact;
+      const frame = tile && sampledFootprint(tile.data, header);
+      if (frame) return frame;
     } catch {
       // The suggested camera is usable even if the optional tile is not.
     } finally {
@@ -155,9 +185,9 @@ export async function pmtilesOpeningBounds(
   const halfHeight = 1 / 10;
   const northY = Math.max(0, Math.min(1 - 2 * halfHeight, y - halfHeight));
   return [
-    centerLon - 60,
+    centerLon - CONTINENTAL_SPAN / 2,
     new MercatorCoordinate(0, northY + 2 * halfHeight).toLngLat().lat,
-    centerLon + 60,
+    centerLon + CONTINENTAL_SPAN / 2,
     new MercatorCoordinate(0, northY).toLngLat().lat,
   ];
 }

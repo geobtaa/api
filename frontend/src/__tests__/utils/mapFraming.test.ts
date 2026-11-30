@@ -263,21 +263,23 @@ describe('PMTiles preview framing', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  function samplePoints(points: number[][]) {
+  function sampleFeatures(features: number[][]) {
     const tile = new PbfWriter();
     tile.writeMessage(
       3,
       (_, layer) => {
         layer.writeStringField(1, 'sample');
         layer.writeVarintField(15, 2);
-        for (const point of points) {
+        for (const coordinates of features) {
           layer.writeMessage(
             2,
-            ([x, y], feature) => {
-              feature.writeVarintField(3, 1);
-              feature.writePackedVarint(4, [9, 2 * x, 2 * y]);
+            ([x, y, lineWidth], feature) => {
+              const geometry = [9, 2 * x, 2 * y]; // MoveTo
+              if (lineWidth) geometry.push(10, 2 * lineWidth, 0); // LineTo
+              feature.writeVarintField(3, lineWidth ? 2 : 1);
+              feature.writePackedVarint(4, geometry);
             },
-            point
+            coordinates
           );
         }
       },
@@ -286,9 +288,75 @@ describe('PMTiles preview framing', () => {
     return { data: new Uint8Array(tile.finish()).buffer };
   }
 
+  it('widens and recenters a broad layer when connected features cover the continental window', async () => {
+    // Three overlapping longitude intervals cross the date line, near 100°E.
+    vi.spyOn(PMTiles.prototype, 'getZxy').mockResolvedValue(
+      sampleFeatures([
+        [2320, 500, 800],
+        [3040, 1200, 780],
+        [3750, 2000, 410],
+      ])
+    );
+    const framed = await frameViewerRecord(record(), [
+      archive(-180, 180, 105, 21, 8, -7, 82),
+    ]);
+    const bounds = framed.getBounds();
+    expect(bounds.getWest()).toBeCloseTo((2320 / 4096) * 360 - 183);
+    expect(bounds.getEast()).toBeCloseTo((4160 / 4096) * 360 - 177);
+    expect(bounds.getSouth()).toBe(-9);
+    expect(bounds.getNorth()).toBe(84);
+  });
+
+  it.each([
+    {
+      name: 'isolated points',
+      features: [
+        [2320, 500],
+        [3050, 1200],
+        [4160, 2000],
+      ],
+    },
+    {
+      name: 'disconnected lines',
+      features: [
+        [2320, 500, 260],
+        [3010, 1200, 260],
+        [3900, 2000, 260],
+      ],
+    },
+    {
+      name: 'overlapping copies of one narrow line',
+      features: [
+        [2320, 500, 700],
+        [2320, 1200, 700],
+        [4000, 2000, 160],
+      ],
+    },
+    {
+      name: 'more than a hemisphere',
+      features: [
+        [1500, 500, 800],
+        [2250, 1200, 900],
+        [3090, 2000, 1010],
+      ],
+    },
+  ])(
+    'keeps the publisher camera for a broad envelope of $name',
+    async ({ features }) => {
+      vi.spyOn(PMTiles.prototype, 'getZxy').mockResolvedValue(
+        sampleFeatures(features)
+      );
+      const framed = await frameViewerRecord(record(), [
+        archive(-180, 180, 105, 21, 8, -7, 82),
+      ]);
+      expect(framed.getBounds().getWest()).toBeCloseTo(45);
+      expect(framed.getBounds().getEast()).toBeCloseTo(165);
+    }
+  );
+
   it('fits a compact date-line sample around the hint while preserving the archive latitude span', async () => {
     vi.spyOn(PMTiles.prototype, 'getZxy').mockResolvedValue(
-      samplePoints([
+      sampleFeatures([
         [3950, 2400],
         [4088, 2548],
         [42, 2690],
@@ -326,7 +394,7 @@ describe('PMTiles preview framing', () => {
     'keeps the continental view for an inconclusive sample $points',
     async ({ points }) => {
       vi.spyOn(PMTiles.prototype, 'getZxy').mockResolvedValue(
-        samplePoints(points)
+        sampleFeatures(points)
       );
       const framed = await frameViewerRecord(record(), [
         archive(-180, 180, 174, -40, 10, -53, -29),
