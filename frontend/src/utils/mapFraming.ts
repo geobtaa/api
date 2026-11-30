@@ -1,7 +1,9 @@
 import { LngLatBounds, type LngLatBoundsLike } from 'maplibre-gl';
 import type { OgmRecord, Resource } from 'ogm-viewer/lib';
 
-type Bounds = [number, number, number, number];
+export type Bounds = [number, number, number, number];
+
+export const NEAR_GLOBAL_LONGITUDE_SPAN = 350;
 
 export function validBounds(
   value: LngLatBoundsLike | undefined
@@ -151,7 +153,8 @@ export async function frameViewerRecord(
   } catch {
     /* Fall back to source metadata. */
   }
-  if (declared && declared[2] - declared[0] < 350) return record;
+  if (declared && declared[2] - declared[0] < NEAR_GLOBAL_LONGITUDE_SPAN)
+    return record;
   const candidates = resources.filter(
     (r) => !['location', 'iiif-image', 'iiif-manifest'].includes(r.kind)
   );
@@ -162,6 +165,18 @@ export async function frameViewerRecord(
       Promise.all(
         candidates.map(async (resource) => {
           try {
+            // A record-wide camera must not favor one of several map sources.
+            if (resource.kind === 'pmtiles' && candidates.length === 1) {
+              const { PMTilesPreviewFrame } =
+                await import('./pmtilesPreviewFrame');
+              const archive = new PMTilesPreviewFrame(
+                resource.id,
+                resource.url,
+                resource.declaredBounds,
+                resource.requestTransform
+              );
+              return await archive.openingBounds();
+            }
             if (
               (resource.kind === 'geojson' ||
                 resource.kind === 'openindexmap') &&

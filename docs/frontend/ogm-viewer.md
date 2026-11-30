@@ -68,6 +68,21 @@ through React context. The viewer fills the frame below the toolbar while expand
 and returns to its embedded height on exit. Browser tests cover map and image
 canvases, native fullscreen, and the viewport fallback.
 
+## Opening map extent
+
+On resource pages and in the standalone Geoportal viewer, regional records open
+at their catalog extent. When that extent is missing or spans at least 350° of
+longitude, the Geoportal checks the map source. If the only map source is a
+PMTiles archive and its footprint also spans at least 350°, the preview opens
+around the archive's suggested center. It fits a 120°-wide continental window
+to the viewport. For example, Stanford's U.S. airports open over North America
+even though the archive includes Pacific territories and suggests zoom 5.
+
+Regional archives use their source extent. An unusable center or the default
+zero longitude, latitude, and zoom falls back to the archive extent. Records
+with several map sources retain their combined coverage. Search and the
+Location panel use the record's original geometry.
+
 ## Basemap controls
 
 The top-right controls start with zoom and compass, then fullscreen, then the
