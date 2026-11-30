@@ -1,3 +1,4 @@
+import { publicImageUrl } from '../utils/publicImages';
 import yaml from 'js-yaml';
 
 // Single source of truth for app configuration + theming.
@@ -96,6 +97,11 @@ function parseThemeYaml(raw: string): ThemeRegistryConfig {
   const cfg = parsed as ThemeRegistryConfig;
   if (!cfg.themes || typeof cfg.themes !== 'object') {
     throw new Error('Invalid theme.yaml: expected `themes` map');
+  }
+  for (const theme of Object.values(cfg.themes)) {
+    if (theme.institution.logo_url) {
+      theme.institution.logo_url = publicImageUrl(theme.institution.logo_url);
+    }
   }
   return cfg;
 }

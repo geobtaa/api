@@ -215,7 +215,11 @@ resource-to-asset mappings are persisted in `generated_visual_asset_links`.
 On a Redis miss, the API can recover the resource alias, serve the durable
 asset, and rehydrate Redis. Redis is the hot serving layer; the database is the
 durable fallback across cache churn, restarts, and deploys.
-`VISUAL_ASSET_CACHE_TTL_SECONDS=0` stores these hot Redis keys without expiry.
+Set `VISUAL_ASSET_CACHE_TTL_SECONDS` to a positive lifetime in seconds.
+An unset, invalid or nonpositive value uses the seven-day default.
+The scheduled bridge inherits the same asset TTL as the web and worker when
+priming changed resources. The setting applies on write. Existing keys retain
+their previous expiry until rewritten.
 Deployed TTL, memory, and eviction settings are restricted operations material.
 
 Thumbnail lookup checks durable source mappings before queuing work. Older

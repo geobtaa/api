@@ -108,3 +108,39 @@ def test_turnstile_verify_does_not_issue_session_when_storage_fails(monkeypatch)
     assert response.status_code == 503
     assert response.json()["data"]["attributes"]["error_codes"] == ["session-store-unavailable"]
     assert "set-cookie" not in response.headers
+
+
+def test_new_session_round_trip_without_redis(monkeypatch):
+    from app.services.turnstile_service import TurnstileService
+
+    monkeypatch.setenv("TURNSTILE_ENABLED", "true")
+    monkeypatch.setenv("TURNSTILE_SECRET_KEY", "test-session-secret")
+    monkeypatch.setenv("TURNSTILE_COOKIE_SECURE", "true")
+
+    async def verified(*args, **kwargs):
+        return TurnstileValidationResult(success=True)
+
+    def unexpected(*args):
+        raise AssertionError("New browser sessions must not access Redis")
+
+    monkeypatch.setattr(TurnstileService, "verify_token", verified)
+    monkeypatch.setattr(TurnstileService, "_redis", unexpected)
+    client = TestClient(_make_app(), base_url="https://testserver")
+    response = client.post("/api/v1/turnstile/verify", json={"token": "verified-token"})
+    assert response.status_code == 200
+    token = response.json()["data"]["attributes"]["session_token"]
+    assert client.get("/api/v1/turnstile/status").json()["data"]["attributes"]["verified"]
+    client.cookies.clear()
+
+    def is_verified(value):
+        response = client.get("/api/v1/turnstile/status", headers={"X-Turnstile-Session": value})
+        return response.json()["data"]["attributes"]["verified"]
+
+    assert is_verified(token)
+    payload, signature = token.rsplit(".", 1)
+    replacement = "A" if signature[0] != "A" else "B"
+    assert not is_verified(f"{payload}.{replacement}{signature[1:]}")
+    monkeypatch.setenv("TURNSTILE_EXPECTED_ACTION", "different-action")
+    assert not is_verified(token)
+    monkeypatch.setenv("TURNSTILE_SECRET_KEY", "")
+    assert not is_verified(token)

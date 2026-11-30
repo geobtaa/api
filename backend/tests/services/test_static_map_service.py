@@ -1,5 +1,7 @@
 from unittest.mock import MagicMock, call, patch
 
+import pytest
+
 from app.services.static_map_service import StaticMapService
 from app.services.visual_asset_cache import cache_visual_asset
 
@@ -169,7 +171,7 @@ def test_cache_visual_asset_waits_through_redis_loading(monkeypatch):
     class LoadingOnceCache:
         calls = 0
 
-        def set(self, _key, _value):
+        def setex(self, _key, _ttl, _value):
             self.calls += 1
             if self.calls == 1:
                 raise Exception("Redis is loading the dataset in memory")
@@ -184,3 +186,18 @@ def test_cache_visual_asset_waits_through_redis_loading(monkeypatch):
 
     assert cache.calls == 2
     mock_sleep.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(None, 604800), ("0", 604800), ("-1", 604800), ("bad", 604800), ("60", 60)],
+)
+def test_visual_cache_writes_always_expire(monkeypatch, value, expected):
+    if value is None:
+        monkeypatch.delenv("VISUAL_ASSET_CACHE_TTL_SECONDS", raising=False)
+    else:
+        monkeypatch.setenv("VISUAL_ASSET_CACHE_TTL_SECONDS", value)
+    cache = MagicMock()
+    assert cache_visual_asset(cache, "asset-key", b"asset")
+    cache.setex.assert_called_once_with("asset-key", expected, b"asset")
+    cache.set.assert_not_called()

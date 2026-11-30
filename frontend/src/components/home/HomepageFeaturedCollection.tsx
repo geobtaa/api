@@ -1,3 +1,4 @@
+import { publicImageUrl } from '../../utils/publicImages';
 import { ArrowRight, ExternalLink } from 'lucide-react';
 import { primaryCtaClass, secondaryCtaClass } from '../../styles/cta';
 
@@ -139,7 +140,7 @@ function CollectionPreview({
       <TiltedPreviewCard
         href={SANBORN_FEATURED_ITEM_URL}
         ariaLabel="View Sanborn featured item"
-        imageSrc="/sanborn-featured-centralia.png"
+        imageSrc={publicImageUrl('/sanborn-featured-centralia.jpg')}
         imageAlt="Sanborn map sheet for Centralia, Illinois"
         featuredItemTitle={featuredItemTitle}
       />
@@ -151,7 +152,7 @@ function CollectionPreview({
       <TiltedPreviewCard
         href={BTAA_HISTORICAL_FEATURED_ITEM_URL}
         ariaLabel="View historical maps featured item"
-        imageSrc="/historical-maps-featured.png"
+        imageSrc={publicImageUrl('/historical-maps-featured.jpg')}
         imageAlt="Illustrated historical city map from the BTAA historical maps collection"
         featuredItemTitle={featuredItemTitle}
       />
@@ -163,7 +164,7 @@ function CollectionPreview({
       <TiltedPreviewCard
         href={URBAN_BASE_LAYERS_FEATURED_ITEM_URL}
         ariaLabel="View urban base layers featured item"
-        imageSrc="/urban-base-layers-featured.png"
+        imageSrc={publicImageUrl('/urban-base-layers-featured.jpg')}
         imageAlt="Building footprints map for Philadelphia, Pennsylvania"
         featuredItemTitle={featuredItemTitle}
       />

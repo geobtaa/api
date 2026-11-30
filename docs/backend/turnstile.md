@@ -11,7 +11,7 @@ Cloudflare.
    local dev/test mode.
 2. The browser posts the widget token to `POST /api/v1/turnstile/verify`.
 3. FastAPI validates the single-use token with Cloudflare Siteverify.
-4. On success, FastAPI creates an opaque Redis-backed browser session, returns
+4. On success, FastAPI signs an expiring browser session locally, returns
    the session token for frontend fetches, and sets an HttpOnly cookie for
    same-origin production traffic.
 5. `TurnstileMiddleware` requires that verified session only when a request to
@@ -141,6 +141,6 @@ npm test -- --run src/__tests__/services/turnstile.test.ts src/__tests__/compone
 ```
 
 These focused tests use fake upstream responses and do not require Cloudflare
-credentials or live databases. Session-store outages, shared anonymous rate
-limits, and stale requests remain separate from Cloudflare token validation;
-a successful widget challenge alone does not guarantee session establishment.
+credentials or live databases. New browser sessions use local signature and expiry
+checks. Older sessions use Redis until they expire. Rotating the Turnstile secret
+or changing the allowed hostnames or expected action invalidates signed sessions.

@@ -1,5 +1,5 @@
 {
-  "version": "0.16.1",
-  "release_date": "2026-11-24",
-  "summary": "Update OGM Viewer to render band-separate Cloud Optimized GeoTIFFs and IIIF manifests with linked georeference annotations. Map previews now support explicit view bounds and keep feature popups in view."
+  "version": "0.16.2",
+  "release_date": "2026-11-30",
+  "summary": "OGM Viewer now opens PMTiles previews around their data footprint, including layers that cross the date line. This release also improves verified browser session reliability and caching for public images."
 }

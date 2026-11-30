@@ -1,3 +1,4 @@
+import { publicImageUrl } from '../../utils/publicImages';
 import { Turnstile } from '@marsidev/react-turnstile';
 import {
   type ReactNode,
@@ -34,7 +35,8 @@ export function TurnstileGate({
   const action = getTurnstileAction();
   const { theme } = useTheme();
   const institutionName = theme.institution.name || 'BTAA Geoportal';
-  const logoUrl = theme.institution.logo_url || '/btaa-logo.png';
+  const logoUrl =
+    theme.institution.logo_url || publicImageUrl('/btaa-logo.png');
   const lockupText = theme.institution.logo_lockup?.right_text || 'Geoportal';
   const verificationPending = useRef(false);
   const [errorMessage, setErrorMessage] = useState(
