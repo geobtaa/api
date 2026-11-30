@@ -62,7 +62,9 @@ it('discards a pending adjustment when the user pans', async () => {
 it('discards a pending adjustment when the map switches sources', async () => {
   const { el, idle, map } = preview();
   idle();
-  el.previewer = { url: 'https://example.test/other.pmtiles' };
+  Object.assign(el, {
+    previewer: { url: 'https://example.test/other.pmtiles' },
+  });
   await Promise.resolve();
   expect(map.jumpTo).not.toHaveBeenCalled();
 });
