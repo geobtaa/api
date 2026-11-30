@@ -1,3 +1,4 @@
+import { publicImageUrl } from '../utils/publicImages';
 import { ArrowRight, Home, Mail, RefreshCw, Search } from 'lucide-react';
 import { isRouteErrorResponse, Link, useRouteError } from 'react-router';
 import { Seo } from '../components/Seo';
@@ -60,7 +61,7 @@ export function GeoportalErrorPage({
             className="flex min-w-0 items-center gap-3 text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-brand"
           >
             <img
-              src="/btaa-logo.png"
+              src={publicImageUrl('/btaa-logo.png')}
               alt="Big Ten Academic Alliance"
               className="h-10 w-auto shrink-0 object-contain sm:h-12"
             />
@@ -153,7 +154,7 @@ export function GeoportalErrorPage({
 
               <div className="relative hidden min-h-[24rem] overflow-hidden bg-brand md:block">
                 <img
-                  src="/urban-base-layers-featured.png"
+                  src={publicImageUrl('/urban-base-layers-featured.jpg')}
                   alt=""
                   aria-hidden="true"
                   className="absolute inset-0 h-full w-full object-cover opacity-75 mix-blend-luminosity"
@@ -187,7 +188,7 @@ export function GeoportalErrorPage({
         <div className="flex w-full flex-col gap-5 px-4 py-6 sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:px-8">
           <div className="flex items-center gap-4">
             <img
-              src="/gin-white.png"
+              src={publicImageUrl('/gin-white.png')}
               alt="Big Ten Academic Alliance Geospatial Information Network"
               className="h-10 w-auto"
             />

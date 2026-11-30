@@ -1,3 +1,4 @@
+import { publicImageUrl } from '../utils/publicImages';
 import { getStaticMapSearchEnvelope } from '../utils/bbox';
 
 export interface PartnerInstitution {
@@ -121,7 +122,7 @@ export const BTAA_PARTNER_INSTITUTIONS: PartnerInstitution[] = [
     slug: 'university-of-southern-california',
     name: 'University of Southern California',
     // Official monogram: https://identity.usc.edu/identity/logos-marks/
-    iconSrc: '/icons/university_of_southern_california.png',
+    iconSrc: publicImageUrl('/icons/university_of_southern_california.png'),
     campusMap: campusMap(34.0211, -118.2842, 16),
   },
   {

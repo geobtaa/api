@@ -1,3 +1,4 @@
+import { publicImageUrl } from '../../src/utils/publicImages';
 /* eslint-disable react-refresh/only-export-components */
 import {
   ArrowRight,
@@ -214,7 +215,7 @@ export default function AnalyticsLogin() {
             className="w-fit rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white"
           >
             <img
-              src="/gin-white.png"
+              src={publicImageUrl('/gin-white.png')}
               alt="Big Ten Academic Alliance Geospatial Information Network"
               width="580"
               height="160"

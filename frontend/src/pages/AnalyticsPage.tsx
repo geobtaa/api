@@ -1,3 +1,4 @@
+import { publicImageUrl } from '../utils/publicImages';
 import { RecordAccessPatterns } from '../components/analytics/RecordAccessPatterns';
 import manifest from '../../private-analytics-reports/manifest.json';
 import { CampusBrief } from '../components/analytics/CampusBrief';
@@ -449,7 +450,9 @@ export function AnalyticsPage() {
         (institution.slug === 'university-of-southern-california'
           ? 'USC'
           : institution.name),
-      iconSrc: institution.iconSrc ?? `/icons/${institution.iconSlug}.svg`,
+      iconSrc:
+        institution.iconSrc ??
+        publicImageUrl(`/icons/${institution.iconSlug}.svg`),
       available: Boolean(member),
     };
   }).sort((a, b) =>
@@ -910,7 +913,7 @@ export function AnalyticsPage() {
                       }}
                     >
                       <span className="analytics-campus-filter-mark analytics-campus-filter-mark--btaa">
-                        <img src="/btaa-logo.png" alt="" />
+                        <img src={publicImageUrl('/btaa-logo.png')} alt="" />
                       </span>
                       <span>All BTAA</span>
                     </button>

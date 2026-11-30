@@ -1,3 +1,4 @@
+import { publicImageUrl } from '../../utils/publicImages';
 import { ExternalLink } from 'lucide-react';
 import { useApi } from '../../context/ApiContext';
 
@@ -16,7 +17,7 @@ function BtaaFooter({ id }: FooterProps) {
           <div>
             <a href="https://gin.btaa.org">
               <img
-                src="/gin-white.png"
+                src={publicImageUrl('/gin-white.png')}
                 alt="Big Ten Academic Alliance Geospatial Information Network"
                 className="h-16 w-auto mb-4 rounded"
               />

@@ -29,6 +29,12 @@ Features:
   components un-prebundled and resolves their runtime theme and icon assets in
   development, then emits those assets during production builds.
 
+Image URLs in React components and theme configuration use
+`publicImageUrl` to resolve bundled artwork under `frontend/public`. Vite
+includes a hash of the file contents in each built URL. CSS can import the
+image by its source-relative path. The build also updates the install
+manifest to reference the fingerprinted icons.
+
 Configuration:
 
 - Deployed analytics and tag-manager configuration is restricted operations
