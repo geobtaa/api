@@ -43,14 +43,17 @@ function spansContinentalWindow(intervals: [number, number][]): boolean {
 
 // In equal-area coordinates (longitude, sine of latitude), polygon area is
 // proportional to surface coverage. Signed ring moments subtract interior holes.
-function polygonFrame(tile: VectorTile, bounds: Bounds): Bounds {
+function polygonFootprint(tile: VectorTile, polygonsOnly = false) {
   let area = 0,
     areaSquared = 0,
     latitudeMoment = 0;
   for (const layer of Object.values(tile.layers)) {
     for (let i = 0; i < layer.length; i++) {
       const feature = layer.feature(i);
-      if (feature.type !== 3) continue;
+      if (feature.type !== 3) {
+        if (polygonsOnly) return;
+        continue;
+      }
       let featureArea = 0,
         featureMoment = 0;
       for (const ring of feature.loadGeometry()) {
@@ -76,21 +79,31 @@ function polygonFrame(tile: VectorTile, bounds: Bounds): Bounds {
       }
     }
   }
-  if (!area) return bounds;
-  const [west, south, east, north] = bounds;
+  if (!area) return;
   const footprintLat =
     (Math.asin(Math.max(-1, Math.min(1, latitudeMoment / area))) * 180) /
     Math.PI;
+  return {
+    latitude: footprintLat,
+    effectiveCount: (area * area) / areaSquared,
+  };
+}
+
+function footprintCenterY(latitude: number, top: number, bottom: number) {
+  const y = MercatorCoordinate.fromLngLat([0, latitude]).y;
+  return (
+    0.75 * Math.max(top, Math.min(y, bottom)) + (0.25 * (top + bottom)) / 2
+  );
+}
+
+function polygonFrame(tile: VectorTile, bounds: Bounds): Bounds {
+  const footprint = polygonFootprint(tile);
+  if (!footprint) return bounds;
+  const [west, south, east, north] = bounds;
   const top = MercatorCoordinate.fromLngLat([0, north]).y;
   const bottom = MercatorCoordinate.fromLngLat([0, south]).y;
-  const footprintY = MercatorCoordinate.fromLngLat([
-    0,
-    Math.max(south, Math.min(footprintLat, north)),
-  ]).y;
-  // Give most of the weight to the footprint while retaining context for outlying islands.
-  const centerY = 0.75 * footprintY + (0.25 * (top + bottom)) / 2;
-  // The effective number of equal-area features discounts tiny island fragments.
-  const scale = (area * area) / areaSquared >= 100 ? 0.75 : 1;
+  const centerY = footprintCenterY(footprint.latitude, top, bottom);
+  const scale = footprint.effectiveCount >= 100 ? 0.75 : 1;
   const height = (bottom - top) * scale;
   const northY = Math.max(0, Math.min(1 - height, centerY - height / 2));
   const inset = ((east - west) * (1 - scale)) / 2;
@@ -103,11 +116,9 @@ function polygonFrame(tile: VectorTile, bounds: Bounds): Bounds {
 }
 
 function sampledFootprint(
-  data: ArrayBuffer,
+  tile: VectorTile,
   header: Header
 ): Bounds | undefined {
-  if (data.byteLength > 1024 * 1024) return;
-  const tile = new VectorTile(new PbfReader(new Uint8Array(data)));
   const connected: [number, number][] = [];
   let west = Infinity,
     east = -Infinity,
@@ -178,9 +189,41 @@ function sampledFootprint(
   ];
 }
 
+async function sampleWorldTile<T>(
+  archive: PMTiles,
+  header: Header,
+  deadline: number,
+  sample: (tile: VectorTile) => T
+) {
+  const budget = Math.min(1000, deadline - performance.now() - 50);
+  if (budget > 0 && header.tileType === TileType.Mvt && header.minZoom === 0) {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const tile = await Promise.race([
+        archive.getZxy(0, 0, 0, controller.signal),
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => {
+            controller.abort();
+            resolve(undefined);
+          }, budget);
+        }),
+      ]);
+      if (tile && tile.data.byteLength <= 1024 * 1024)
+        return sample(new VectorTile(new PbfReader(new Uint8Array(tile.data))));
+    } catch {
+      // The suggested camera is usable even if the optional tile is not.
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
 export async function pmtilesOpeningBounds(
   resource: Resource,
-  deadline: number
+  deadline: number,
+  catalogRegion?: Bounds,
+  onRegionalCenter?: (latitude: number) => void
 ): Promise<Bounds | undefined> {
   const request = resource.requestTransform?.(resource.url, 'tile');
   const archive = new PMTiles(
@@ -197,9 +240,37 @@ export async function pmtilesOpeningBounds(
     header.maxLon,
     header.maxLat,
   ]);
-  if (!coverage || coverage[2] - coverage[0] < NEAR_GLOBAL_LONGITUDE_SPAN) {
-    return coverage;
+  if (!coverage) return catalogRegion;
+  if (coverage[2] - coverage[0] < NEAR_GLOBAL_LONGITUDE_SPAN) {
+    const bounds = catalogRegion ?? coverage;
+    const [, south, , north] = bounds;
+    if (
+      onRegionalCenter &&
+      south > -MAX_MERCATOR_LAT &&
+      north < MAX_MERCATOR_LAT
+    ) {
+      const footprint = await sampleWorldTile(
+        archive,
+        header,
+        deadline,
+        (tile) => polygonFootprint(tile, true)
+      );
+      if (
+        footprint &&
+        footprint.latitude >= south &&
+        footprint.latitude <= north
+      ) {
+        const y = footprintCenterY(
+          footprint.latitude,
+          MercatorCoordinate.fromLngLat([0, north]).y,
+          MercatorCoordinate.fromLngLat([0, south]).y
+        );
+        onRegionalCenter(new MercatorCoordinate(0, y).toLngLat().lat);
+      }
+    }
+    return bounds;
   }
+  if (catalogRegion) return catalogRegion;
 
   const { centerLon, centerLat, centerZoom } = header;
   const [west, south, east, north] = coverage;
@@ -217,28 +288,10 @@ export async function pmtilesOpeningBounds(
   )
     return coverage;
 
-  const budget = Math.min(1000, deadline - performance.now() - 50);
-  if (budget > 0 && header.tileType === TileType.Mvt && header.minZoom === 0) {
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const tile = await Promise.race([
-        archive.getZxy(0, 0, 0, controller.signal),
-        new Promise<undefined>((resolve) => {
-          timer = setTimeout(() => {
-            controller.abort();
-            resolve(undefined);
-          }, budget);
-        }),
-      ]);
-      const frame = tile && sampledFootprint(tile.data, header);
-      if (frame) return frame;
-    } catch {
-      // The suggested camera is usable even if the optional tile is not.
-    } finally {
-      clearTimeout(timer);
-    }
-  }
+  const frame = await sampleWorldTile(archive, header, deadline, (tile) =>
+    sampledFootprint(tile, header)
+  );
+  if (frame) return frame;
 
   // Fit a continental window to the available pixels. Symmetric Mercator
   // offsets keep the suggested latitude centered when MapLibre fits bounds.

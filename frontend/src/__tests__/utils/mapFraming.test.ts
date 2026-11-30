@@ -300,6 +300,40 @@ describe('PMTiles preview framing', () => {
     return { data: new Uint8Array(tile.finish()).buffer };
   }
 
+  it('centers a dense regional polygon sample without shrinking its opening bounds', async () => {
+    const box: [number, number, number, number] = [20, 15, 160, 80];
+    const r = record(box);
+    const center = vi.fn();
+    vi.spyOn(PMTiles.prototype, 'getZxy').mockResolvedValue(
+      sampleFeatures(
+        Array.from({ length: 125 }, (_, i) => [2300 + i * 12, 1400, 12, 450])
+      )
+    );
+    const archiveSource = archive(20, 160, 100, 40, 3, 15, 80);
+    expect(await frameViewerRecord(r, [archiveSource], center)).toBe(r);
+    expect(center).toHaveBeenCalledOnce();
+    const [lat, bounds, url] = center.mock.calls[0];
+    expect(lat).toBeGreaterThan(15);
+    expect(lat).toBeLessThan(50);
+    expect(bounds).toEqual(box);
+    expect(url).toBe(archiveSource.url);
+  });
+
+  it('keeps the original camera for regional samples with mixed geometry', async () => {
+    const r = record([20, 15, 160, 80]);
+    const center = vi.fn();
+    vi.spyOn(PMTiles.prototype, 'getZxy').mockResolvedValue(
+      sampleFeatures([
+        [2300, 1400, 1500, 450],
+        [2900, 1200],
+      ])
+    );
+    expect(
+      await frameViewerRecord(r, [archive(20, 160, 100, 40, 3, 15, 80)], center)
+    ).toBe(r);
+    expect(center).not.toHaveBeenCalled();
+  });
+
   it('widens and recenters a broad layer when connected features cover the continental window', async () => {
     // Three overlapping longitude intervals cross the date line, near 100°E.
     vi.spyOn(PMTiles.prototype, 'getZxy').mockResolvedValue(

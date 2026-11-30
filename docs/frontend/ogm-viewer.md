@@ -71,7 +71,13 @@ canvases, native fullscreen, and the viewport fallback.
 ## Opening map extent
 
 On resource pages and in the standalone Geoportal viewer, regional records open
-at their catalog extent. When that extent is missing or spans at least 350° of
+at the zoom fitted to their catalog extent. For a single regional PMTiles vector
+source with a polygon-only zoom-0 sample, the viewer can pan once toward the
+area-weighted latitude after fitting. It keeps the fitted zoom and longitude,
+reduces the pan if visible extent edges would leave the viewport, and yields
+to user navigation. Missing or slow samples keep the original view.
+
+When the catalog extent is missing or spans at least 350° of
 longitude, the Geoportal checks the map source. If the only map source is a
 PMTiles archive and its footprint also spans at least 350°, the preview opens
 around the archive's suggested center. It fits a 120°-wide continental window
