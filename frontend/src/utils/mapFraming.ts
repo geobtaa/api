@@ -159,6 +159,7 @@ export async function frameViewerRecord(
     (r) => !['location', 'iiif-image', 'iiif-manifest'].includes(r.kind)
   );
   if (!candidates.length || candidates.length > 4) return record;
+  const deadline = performance.now() + 5000;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const bounds = await Promise.race([
@@ -167,15 +168,9 @@ export async function frameViewerRecord(
           try {
             // A record-wide camera must not favor one of several map sources.
             if (resource.kind === 'pmtiles' && candidates.length === 1) {
-              const { PMTilesPreviewFrame } =
+              const { pmtilesOpeningBounds } =
                 await import('./pmtilesPreviewFrame');
-              const archive = new PMTilesPreviewFrame(
-                resource.id,
-                resource.url,
-                resource.declaredBounds,
-                resource.requestTransform
-              );
-              return await archive.openingBounds();
+              return await pmtilesOpeningBounds(resource, deadline);
             }
             if (
               (resource.kind === 'geojson' ||

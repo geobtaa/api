@@ -1,4 +1,6 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
+import { PMTiles, TileType } from 'pmtiles';
+import { PbfWriter } from 'pbf';
 import { LngLatBounds } from 'maplibre-gl';
 import type { OgmRecord, Resource } from 'ogm-viewer/lib';
 import {
@@ -168,7 +170,10 @@ describe('shared data-informed framing', () => {
 });
 
 describe('PMTiles preview framing', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
 
   // PMTiles v3 header followed by an empty, uncompressed root directory.
   function archive(
@@ -176,7 +181,9 @@ describe('PMTiles preview framing', () => {
     east: number,
     lng: number,
     lat: number,
-    zoom: number
+    zoom: number,
+    south = -15,
+    north = 77
   ) {
     const bytes = new Uint8Array(128);
     bytes.set(new TextEncoder().encode('PMTiles'));
@@ -185,11 +192,12 @@ describe('PMTiles preview framing', () => {
     header.setBigUint64(8, 127n, true);
     header.setBigUint64(16, 1n, true);
     header.setUint8(97, 1);
+    header.setUint8(99, TileType.Mvt);
     for (const [offset, value] of [
       [102, west],
-      [106, -15],
+      [106, south],
       [110, east],
-      [114, 77],
+      [114, north],
       [119, lng],
       [123, lat],
     ]) {
@@ -253,6 +261,110 @@ describe('PMTiles preview framing', () => {
       [180, 77],
     ]);
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  function samplePoints(points: number[][]) {
+    const tile = new PbfWriter();
+    tile.writeMessage(
+      3,
+      (_, layer) => {
+        layer.writeStringField(1, 'sample');
+        layer.writeVarintField(15, 2);
+        for (const point of points) {
+          layer.writeMessage(
+            2,
+            ([x, y], feature) => {
+              feature.writeVarintField(3, 1);
+              feature.writePackedVarint(4, [9, 2 * x, 2 * y]);
+            },
+            point
+          );
+        }
+      },
+      undefined
+    );
+    return { data: new Uint8Array(tile.finish()).buffer };
+  }
+
+  it('fits a compact date-line sample around the hint while preserving the archive latitude span', async () => {
+    vi.spyOn(PMTiles.prototype, 'getZxy').mockResolvedValue(
+      samplePoints([
+        [3950, 2400],
+        [4088, 2548],
+        [42, 2690],
+      ])
+    );
+    const framed = await frameViewerRecord(record(), [
+      archive(-180, 180, 174, -40, 10, -53, -29),
+    ]);
+    const b = framed.getBounds();
+    expect(b.getWest()).toBeGreaterThan(155);
+    expect(b.getEast()).toBeGreaterThan(180);
+    expect(b.getEast() - b.getWest()).toBeLessThan(24);
+    expect(b.getNorth()).toBeGreaterThan(-29);
+    expect(b.getSouth()).toBeLessThan(-53);
+  });
+
+  it.each(
+    [
+      [
+        [3950, 2400],
+        [42, 2690],
+      ], // sparse
+      [
+        [500, 2400],
+        [600, 2500],
+        [800, 2690],
+      ], // far from the publisher center
+      [
+        [1300, 2400],
+        [4000, 2500],
+        [42, 2690],
+      ], // dispersed
+    ].map((points) => ({ points }))
+  )(
+    'keeps the continental view for an inconclusive sample $points',
+    async ({ points }) => {
+      vi.spyOn(PMTiles.prototype, 'getZxy').mockResolvedValue(
+        samplePoints(points)
+      );
+      const framed = await frameViewerRecord(record(), [
+        archive(-180, 180, 174, -40, 10, -53, -29),
+      ]);
+      expect(
+        framed.getBounds().getEast() - framed.getBounds().getWest()
+      ).toBeCloseTo(120);
+    }
+  );
+  it('keeps the suggested view when the optional world tile fails', async () => {
+    vi.spyOn(PMTiles.prototype, 'getZxy').mockRejectedValue(
+      new Error('Tile unavailable')
+    );
+    const framed = await frameViewerRecord(record(), [
+      archive(-180, 180, 174, -40, 10, -53, -29),
+    ]);
+    expect(framed.getBounds().getCenter().lng).toBeCloseTo(174);
+    expect(
+      framed.getBounds().getEast() - framed.getBounds().getWest()
+    ).toBeCloseTo(120);
+  });
+
+  it('returns the continental frame when the optional tile times out', async () => {
+    vi.useFakeTimers();
+    try {
+      const read = vi
+        .spyOn(PMTiles.prototype, 'getZxy')
+        .mockImplementation(() => new Promise(() => {}));
+      const result = frameViewerRecord(record(), [
+        archive(-180, 180, 174, -40, 10, -53, -29),
+      ]);
+      await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+      await vi.advanceTimersByTimeAsync(1001);
+      expect((await result).getBounds().getCenter().lng).toBeCloseTo(174);
+      expect(read.mock.calls[0][3]?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('frames a Pacific center across the dateline', async () => {
