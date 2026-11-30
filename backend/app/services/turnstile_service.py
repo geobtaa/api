@@ -1,15 +1,17 @@
 import asyncio
 import hashlib
+import hmac
 import json
 import logging
 import os
-import secrets
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
+import jwt
 import redis.asyncio as redis
 from fastapi import Request
 
@@ -122,26 +124,49 @@ class TurnstileService:
         if not session_token:
             return False
 
+        if "." in session_token:
+            key = self._session_signing_key()
+            if not key:
+                return False
+            try:
+                jwt.decode(
+                    session_token,
+                    key,
+                    algorithms=["HS256"],
+                    options={"require": ["exp", "iat", "jti"]},
+                )
+            except jwt.InvalidTokenError:
+                return False
+            return True
+
+        # Sessions issued by older servers live in Redis until their original expiry.
+        if not re.fullmatch(r"[A-Za-z0-9_-]{43}", session_token):
+            return False
         try:
             return bool(await self._redis().exists(self._session_key(session_token)))
         except Exception as exc:
             logger.warning("Turnstile session lookup failed: %s", exc)
             return False
 
-    async def create_session(self, request: Request) -> str:
-        session_token = secrets.token_urlsafe(32)
-        user_agent = request.headers.get("User-Agent", "")
-        payload = {
-            "created_at": int(time.time()),
-            "ip": _extract_ip_address(request),
-            "user_agent_sha256": _sha256_text(user_agent) if user_agent else None,
-        }
-        await self._redis().set(
-            self._session_key(session_token),
-            json.dumps(payload),
-            ex=self.session_ttl_seconds,
+    def _session_signing_key(self) -> bytes | None:
+        secret = os.getenv("TURNSTILE_SECRET_KEY", "").strip()
+        if not secret:
+            return None
+        scope = json.dumps(
+            ["geoportal-turnstile-session-v1", self.expected_action, sorted(self.allowed_hostnames)]
         )
-        return session_token
+        return hmac.digest(secret.encode(), scope.encode(), "sha256")
+
+    async def create_session(self, request: Request) -> str:
+        key = self._session_signing_key()
+        if not key:
+            raise RuntimeError("Turnstile session signing key unavailable")
+        now = int(time.time())
+        return jwt.encode(
+            {"iat": now, "exp": now + self.session_ttl_seconds, "jti": uuid.uuid4().hex},
+            key,
+            algorithm="HS256",
+        )
 
     async def verify_token(self, token: str, request: Request) -> TurnstileValidationResult:
         if not self.is_enabled():

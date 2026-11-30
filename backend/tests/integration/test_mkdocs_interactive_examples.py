@@ -517,6 +517,48 @@ def test_mkdocs_examples_live_requests(example_name: str, unavailable_example_re
 
 
 @pytest.mark.network
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/btaa-logo.png",
+        "/sanborn-featured-centralia.png",
+        "/historical-maps-featured.png",
+        "/urban-base-layers-featured.png",
+        "/icons/indiana_university.svg",
+    ],
+)
+def test_homepage_public_images(path):
+    if not _production_smoke_enabled():
+        pytest.skip("Set RUN_PRODUCTION_SMOKE_TESTS=true to check the public frontend images")
+
+    base_url = os.getenv("MKDOCS_EXAMPLES_BASE_URL", PRODUCTION_API_BASE_URL).rstrip("/")
+    response = _live_get(base_url + path, timeout=30)
+    assert response.status_code == 200, path
+    assert response.headers.get("Content-Type", "").startswith("image/"), path
+    if path.endswith(".svg"):
+        assert b"<svg" in response.content[:1024], path
+    else:
+        assert response.content.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")), path
+
+
+@pytest.mark.network
+def test_homepage_serves_fingerprinted_branding():
+    if not _production_smoke_enabled():
+        pytest.skip("Set RUN_PRODUCTION_SMOKE_TESTS=true to check fingerprinted branding")
+
+    base_url = os.getenv("MKDOCS_EXAMPLES_BASE_URL", PRODUCTION_API_BASE_URL).rstrip("/")
+    page = _live_get(base_url + "/", timeout=30)
+    page.raise_for_status()
+    # The browser gate and the homepage both include the touch icon in their document head.
+    match = re.search(r'href="(/assets/apple-touch-icon-180x180-[\w-]+\.png)"', page.text)
+    assert match, "Expected a content-hashed touch icon in the rendered page"
+    response = _live_get(base_url + match[1], timeout=30)
+    response.raise_for_status()
+    assert response.content.startswith(b"\x89PNG\r\n\x1a\n")
+    assert "immutable" in response.headers.get("Cache-Control", "")
+
+
+@pytest.mark.network
 def test_urban_base_layers_gallery_keeps_thumbnails():
     if not _production_smoke_enabled() and not os.getenv("MKDOCS_EXAMPLES_BASE_URL"):
         pytest.skip("Set RUN_PRODUCTION_SMOKE_TESTS=true to enable Urban Base Layers smoke test")

@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "NODE_OPTIONS='--require ./appsignal.cjs --require source-map-support/register' react-router dev",
     "build": "react-router build",
+    "postbuild": "node scripts/fingerprint-manifest.mjs",
     "start": "NODE_OPTIONS='--require ./appsignal.cjs --require source-map-support/register' react-router-serve ./build/server/index.js",
     "update-imports": "node scripts/update-react-router-imports.js",
     "lint": "eslint 'src/**/*.{ts,tsx}'",

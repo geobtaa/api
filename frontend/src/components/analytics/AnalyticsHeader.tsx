@@ -1,3 +1,4 @@
+import { publicImageUrl } from '../../utils/publicImages';
 import { CircleCheck, LogOut, X } from 'lucide-react';
 import { Form, Link, useSearchParams } from 'react-router';
 
@@ -30,7 +31,7 @@ export function AnalyticsHeader({
           className="analytics-brand"
         >
           <img
-            src="/btaa-logo.png"
+            src={publicImageUrl('/btaa-logo.png')}
             alt="Big Ten Academic Alliance"
             className="analytics-brand-logo"
           />

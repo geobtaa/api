@@ -107,7 +107,7 @@ def test_prd_memory_profile_protects_service_headroom():
 
     redis = prd_config["accessories"]["redis"]
     assert redis["options"]["memory"] == "18g"
-    assert "ENV.fetch('REDIS_MAXMEMORY', '12gb')" in config_text
+    assert "ENV.fetch('REDIS_MAXMEMORY', '14gb')" in config_text
 
 
 def test_appsignal_prd_identity():

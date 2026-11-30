@@ -4419,9 +4419,10 @@ h3.analytics-widget-heading {
   flex: 0 0 auto;
   background: currentColor;
   /* Crop the source logo’s transparent margins to align its visible ink. */
-  -webkit-mask: url('/btaa-logo.png') 50.538% 66.981% / 116.667% 138.267%
-    no-repeat;
-  mask: url('/btaa-logo.png') 50.538% 66.981% / 116.667% 138.267% no-repeat;
+  -webkit-mask: url('../../public/btaa-logo.png?no-inline') 50.538% 66.981% /
+    116.667% 138.267% no-repeat;
+  mask: url('../../public/btaa-logo.png?no-inline') 50.538% 66.981% / 116.667%
+    138.267% no-repeat;
 }
 .analytics-brief-lockup-name {
   padding-left: 17px;

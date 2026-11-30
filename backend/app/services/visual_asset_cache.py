@@ -18,14 +18,20 @@ logger = logging.getLogger(__name__)
 T = TypeVar("T")
 
 
-def visual_asset_ttl_seconds() -> int:
-    """TTL for generated thumbnail/static-map bytes.
+DEFAULT_VISUAL_ASSET_TTL_SECONDS = 7 * 24 * 60 * 60
 
-    A value <= 0 stores visual assets without Redis expiry. These assets are
-    content-addressed or source-signature addressed, so routine TTL eviction is
-    counterproductive once the priming tasks have made them hot.
-    """
-    return int(os.getenv("VISUAL_ASSET_CACHE_TTL_SECONDS", "0"))
+
+def visual_asset_ttl_seconds() -> int:
+    """Keep regenerable visual cache entries eligible for Redis eviction."""
+    configured = os.getenv("VISUAL_ASSET_CACHE_TTL_SECONDS")
+    if configured is not None:
+        try:
+            ttl = int(configured)
+        except ValueError:
+            ttl = 0
+        if ttl > 0:
+            return ttl
+    return DEFAULT_VISUAL_ASSET_TTL_SECONDS
 
 
 def _env_float(name: str, default: float) -> float:
@@ -91,16 +97,9 @@ def redis_operation_with_loading_retry(
 
 def cache_visual_asset(cache: Any, key: str, value: bytes | str) -> bool:
     ttl = visual_asset_ttl_seconds()
-    if ttl > 0:
-        return bool(
-            redis_operation_with_loading_retry(
-                lambda: cache.setex(key, ttl, value),
-                operation_name=f"cache visual asset {key}",
-            )
-        )
     return bool(
         redis_operation_with_loading_retry(
-            lambda: cache.set(key, value),
+            lambda: cache.setex(key, ttl, value),
             operation_name=f"cache visual asset {key}",
         )
     )
