@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from sqlalchemy import text
@@ -21,6 +21,7 @@ from app.services.analytics_reporting.contract import START, next_month  # noqa:
 from app.services.analytics_reporting.public_export import public_report  # noqa: E402
 from app.services.analytics_reporting.storage import checksum  # noqa: E402
 from db.migrations.analytics_storage import analytics_storage_engine  # noqa: E402
+from scripts import frontend_crawlers  # noqa: E402
 from scripts.capture_dashboard_month import capture  # noqa: E402
 from scripts.update_monthly_analytics import reporting_boundary, update  # noqa: E402
 
@@ -183,6 +184,12 @@ def publish(root, frontend, through, *, replay=False):
                 ],
                 check=True,
             )
+            if through > frontend_crawlers.START:
+                frontend_crawlers.rollup(root, datetime.now(timezone.utc).date())
+                snapshot_path = stage / "snapshot.json"
+                snapshot = read_json(snapshot_path)
+                snapshot["frontendCrawlerTraffic"] = frontend_crawlers.report(root, through)
+                frontend_crawlers.write_json(snapshot_path, snapshot)
             validate_generation(stage, supplemental, latest)
             # Immutable downloads stay reachable for readers holding an older generation.
             public = stage / "private-analytics-reports"

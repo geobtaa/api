@@ -1007,3 +1007,18 @@ formatted as a percentage. Rank by that ratio, then higher view count
 and resource ID for stable ties. The higher-ratio list requires a click. Ratios
 can exceed 100% and do not measure visit conversion or record quality. No new
 tracking or backend endpoint is introduced.
+
+## Frontend crawler traffic
+
+Beginning with December 2026, the monthly Platform report includes daily UTC
+counts of frontend GETs to single resource pages. All HTTP statuses count.
+Nginx classifies the user agent into a fixed family at request time. A resource
+page can make multiple internal API calls. This panel counts the incoming page
+request once. Other traffic includes browsers and unidentified automation.
+
+The report shows coverage in distinct UTC minutes with observed resource
+traffic or a health check. A missing day displays unavailable counts. Totals
+and percentages use observed requests, including those on partial days.
+Earlier snapshots can be read without this section. The local classifier,
+rollup and publication regression tests are in
+`backend/tests/scripts/test_frontend_crawlers.py`.

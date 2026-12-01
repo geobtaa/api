@@ -117,4 +117,10 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 echo "[start_web_singlehost] starting nginx (public) on 0.0.0.0:8000"
+if [ -d /var/spool/frontend-crawlers ]; then
+  chown root:www-data /var/spool/frontend-crawlers
+  chmod 0770 /var/spool/frontend-crawlers
+  /opt/venv/bin/python3 /app/scripts/frontend_crawlers.py nginx /etc/nginx
+  export TZ=UTC
+fi
 exec nginx -g 'daemon off;'
