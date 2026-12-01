@@ -5,6 +5,10 @@ import {
   reportingPeriods,
 } from '../../config/analyticsPeriods';
 export type AnalyticsData = {
+  frontendCrawlerTraffic?: Record<
+    string,
+    import('./CrawlerTrafficReport').CrawlerDay[]
+  >;
   manifest?: typeof bundledPeriods.manifest;
   memberCollectionViews: Record<
     string,

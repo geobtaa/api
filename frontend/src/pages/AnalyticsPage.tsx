@@ -42,6 +42,7 @@ import { ProviderReport } from '../components/analytics/ProviderReport';
 import { ReportSources } from '../components/analytics/ReportSources';
 
 import { FACET_LABELS } from '../utils/facetLabels';
+import { CrawlerTrafficReport } from '../components/analytics/CrawlerTrafficReport';
 import { ClientUsageReport } from '../components/analytics/ClientUsageReport';
 
 import {
@@ -1898,6 +1899,11 @@ export function AnalyticsPage() {
                 className="analytics-section analytics-platform-section"
               >
                 <div className="analytics-platform-grid">
+                  {analytics.frontendCrawlerTraffic?.[selectedPeriod] && (
+                    <CrawlerTrafficReport
+                      days={analytics.frontendCrawlerTraffic[selectedPeriod]}
+                    />
+                  )}
                   <article
                     className="analytics-panel analytics-reliability-card"
                     data-nav-label="Reliability summary"

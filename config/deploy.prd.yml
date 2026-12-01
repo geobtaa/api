@@ -20,7 +20,9 @@ servers:
       - lib-geoportal-prd-web-01.oit.umn.edu
     cmd: bash -lc "/app/scripts/start_web_singlehost.sh"
     options:
-      volume: /var/lib/btaa-geospatial-api/analytics-dashboard/delivery:/var/lib/analytics-dashboard/delivery:ro
+      volume:
+        - /var/lib/btaa-geospatial-api/analytics-dashboard/delivery:/var/lib/analytics-dashboard/delivery:ro
+        - /var/lib/btaa-geospatial-api/analytics-dashboard/crawler-spool:/var/spool/frontend-crawlers
       cpus: 8
       memory: 6144m
 
