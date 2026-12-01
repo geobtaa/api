@@ -1,5 +1,6 @@
 import { AnalyticsDataContext } from '../../src/components/analytics/AnalyticsData';
-import { analyticsSnapshot } from '../lib/analytics-data.server';
+import { publishedSnapshot } from '../lib/published-analytics.server';
+import { reportingPeriods } from '../../src/config/analyticsPeriods';
 import {
   analyticsHeaders,
   requireAnalyticsSession,
@@ -43,7 +44,12 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       headers: analyticsHeaders,
     });
   }
-  const report = selectedAnalyticsReport(url.searchParams, url.pathname);
+  const snapshot = await publishedSnapshot();
+  const report = selectedAnalyticsReport(
+    url.searchParams,
+    url.pathname,
+    reportingPeriods(snapshot.manifest)
+  );
   const canonicalPath = analyticsReportHref(report.id);
   if (url.searchParams.has('report') || url.pathname !== canonicalPath) {
     url.searchParams.delete('report');
@@ -53,7 +59,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     });
   }
   return data(
-    { currentUrl: url.href, report, snapshot: analyticsSnapshot },
+    { currentUrl: url.href, report, snapshot },
     { headers: analyticsHeaders }
   );
 }

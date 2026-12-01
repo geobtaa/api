@@ -1,8 +1,5 @@
-import {
-  publishedMonths,
-  monthLabel,
-  comparisonLabel,
-} from '../../config/analyticsPeriods';
+import { useReportingPeriods } from './AnalyticsData';
+import { monthLabel } from '../../config/analyticsPeriods';
 import { CalendarDays } from 'lucide-react';
 
 export function ReportingPeriodPicker({
@@ -20,6 +17,7 @@ export function ReportingPeriodPicker({
   comparison?: boolean;
   includeThreeMonths?: boolean;
 }) {
+  const { publishedMonths, comparisonLabel } = useReportingPeriods();
   return (
     <div className="analytics-month-picker">
       <CalendarDays className="h-4 w-4" aria-hidden />

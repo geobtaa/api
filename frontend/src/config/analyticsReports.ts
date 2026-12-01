@@ -2,8 +2,7 @@ import {
   latestMonth,
   monthLabel,
   comparisonLabel,
-  selectedSnapshotPeriod,
-  selectedSummaryPeriod,
+  bundledPeriods,
 } from './analyticsPeriods';
 export const analyticsReports = [
   {
@@ -88,17 +87,21 @@ export function analyticsReportHref(
   return `${path}${params.size ? `?${params}` : ''}`;
 }
 
-export function analyticsMonth(params: URLSearchParams) {
+export function analyticsMonth(
+  params: URLSearchParams,
+  periods = bundledPeriods
+) {
   return monthLabel(
     params.get('month') === 'all'
-      ? latestMonth
-      : selectedSnapshotPeriod(params.get('month'))
+      ? periods.latestMonth
+      : periods.selectedSnapshotPeriod(params.get('month'))
   ).replace(/ \d{4}$/, '');
 }
 
 export function selectedAnalyticsReport(
   params: URLSearchParams,
-  pathname?: string
+  pathname?: string,
+  periods = bundledPeriods
 ) {
   // Preserve existing Daily activity links as aliases for the merged overview.
   const requested = pathname?.split('/')[2] || params.get('report');
@@ -112,7 +115,7 @@ export function selectedAnalyticsReport(
     analyticsReports.find((entry) => entry.id === reportId) ??
     analyticsReports[0];
   if (report.id === 'summary') {
-    const period = selectedSummaryPeriod(params.get('month'));
+    const period = periods.selectedSummaryPeriod(params.get('month'));
     return {
       ...report,
       period:
@@ -124,12 +127,12 @@ export function selectedAnalyticsReport(
     };
   }
   return report.id === 'comparison'
-    ? report
+    ? { ...report, period: periods.comparisonLabel }
     : {
         ...report,
         period:
           params.get('month') === 'all'
             ? 'All time'
-            : monthLabel(selectedSnapshotPeriod(params.get('month'))),
+            : monthLabel(periods.selectedSnapshotPeriod(params.get('month'))),
       };
 }

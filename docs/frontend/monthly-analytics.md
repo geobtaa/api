@@ -4,6 +4,27 @@ The authenticated `/analytics` landing page shows the selected month’s highlig
 An analytics-specific header replaces the Geoportal search form and navigation,
 with a single link back to the Geoportal. Only the selected report is rendered.
 
+The period selector defaults to the latest verified month. Each publication includes
+that month's reports, updated comparisons, and cumulative rankings calculated from
+the preserved inputs. The authenticated page and downloads read the active snapshot.
+Local development falls back to the bundled July–October 2026 data.
+
+## November 2026
+
+November records cover all 30 UTC dates in each of the four sources. The source
+counts are 6,110,849 API requests, 6,830 searches, 113,216 search appearances, and
+13,686 interaction events. The events include 9,612 resource views, 901 source-site
+clicks, and 757 download clicks. There were 6,058 distinct engaged visit tokens.
+November is the first full month with the expanded server-side API request logging
+introduced October 14.
+
+The publisher verifies archived source receipts, reconciles daily and monthly
+counts, checks the generated dashboard against its downloads, and activates the
+generation in one filesystem operation. A failed validation leaves readers on the
+previous generation. The restricted operations guide covers scheduling and storage.
+
+### Bundled snapshot reference
+
 Report links preserve selection in the URL and support reloads and browser history:
 
 | URL                                       | Report                                               | Period           |

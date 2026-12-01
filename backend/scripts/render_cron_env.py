@@ -9,6 +9,7 @@ from pathlib import Path
 DEFAULT_OUTPUT_PATH = "/tmp/cron-container-env.sh"
 
 ALLOWED_EXACT_KEYS = {
+    "ANALYTICS_DASHBOARD_ROOT",
     "APPLICATION_URL",
     "BTAA_GEOSPATIAL_API_KEY",
     "BTAA_GEOSPATIAL_API_KEYS",

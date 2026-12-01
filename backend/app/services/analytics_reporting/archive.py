@@ -251,12 +251,7 @@ def validate_document(document):
     from collections import Counter, defaultdict
     from datetime import date
 
-    from .contract import Visits, legacy_daily_requests
-
-    if document["schemaVersion"] != 1:
-        raise ValueError("Unsupported archive version")
     month = date.fromisoformat(str(document["month"]))
-    legacy_daily_requests(document)
     end = next_month(month)
     expected = defaultdict(Counter)
     for row in document["receipts"]:
@@ -264,16 +259,35 @@ def validate_document(document):
         if row["source"] not in SOURCES or not str(month) <= day < str(end):
             raise ValueError("Receipt outside archive bounds")
         expected[(day, row["dimension_key"])].update(row["contribution"])
-    actual = {}
-    for row in document["daily"]:
-        key = (str(row["metric_date"]), row["dimension_key"])
-        if key in actual or checksum(row["dimensions"]) != row["dimension_key"]:
-            raise ValueError("Invalid or duplicate archive dimension")
-        actual[key] = Counter(row["metrics"])
-    if dict(expected) != actual:
-        raise ValueError("Reporting dimensions do not reconcile with receipts")
+    validate_dimensions(document, expected)
+
+
+def validate_dimensions(document, expected):
+    validate_dimension_metadata(document)
+    reconcile_dimension_rows(document["daily"], expected)
+
+
+def validate_dimension_metadata(document):
+    from .contract import Visits, legacy_daily_requests
+
+    if document["schemaVersion"] != 1:
+        raise ValueError("Unsupported archive version")
+    legacy_daily_requests(document)
     for row in document["visits"]:
         Visits(row["registers"])
+
+
+def reconcile_dimension_rows(rows, expected):
+    from collections import Counter
+
+    for row in rows:
+        key = (str(row["metric_date"]), row["dimension_key"])
+        if checksum(row["dimensions"]) != row["dimension_key"]:
+            raise ValueError("Invalid or duplicate archive dimension")
+        if expected.pop(key, None) != Counter(row["metrics"]):
+            raise ValueError("Reporting dimensions do not reconcile with receipts")
+    if expected:
+        raise ValueError("Reporting dimensions do not reconcile with receipts")
 
 
 def restore(conn, document, expected_checksum):

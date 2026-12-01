@@ -12,7 +12,7 @@ import {
   YAxis,
 } from 'recharts';
 import { AnalyticsHeader } from './AnalyticsHeader';
-import { useAnalyticsData } from './AnalyticsData';
+import { useAnalyticsData, useReportingPeriods } from './AnalyticsData';
 import { chartTheme } from './chartTheme';
 import { Footer } from '../layout/Footer';
 import { Seo } from '../Seo';
@@ -22,11 +22,6 @@ import {
   summaryDate,
 } from '../../utils/analyticsSummary';
 import '../../styles/analytics.css';
-import {
-  latestMonth,
-  selectedSummaryPeriod,
-  summaryHasThreeMonths,
-} from '../../config/analyticsPeriods';
 import { ReportingPeriodPicker } from './ReportingPeriodPicker';
 import { SearchCategoryDistribution } from './SearchCategoryChart';
 
@@ -315,6 +310,8 @@ function DiscoveryChart({
 
 export function SummaryAnalyticsPage() {
   const analytics = useAnalyticsData();
+  const { latestMonth, selectedSummaryPeriod, summaryHasThreeMonths } =
+    useReportingPeriods();
   const [params, setParams] = useSearchParams();
   const period = selectedSummaryPeriod(params.get('month'));
   const selection =

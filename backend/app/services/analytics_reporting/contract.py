@@ -34,6 +34,12 @@ def next_month(value: date) -> date:
     return date(value.year + value.month // 12, value.month % 12 + 1, 1)
 
 
+def month_day_labels(month: date) -> set[str]:
+    return {
+        month.replace(day=day).isoformat() for day in range(1, (next_month(month) - month).days + 1)
+    }
+
+
 def period_bounds(period: str, through: date) -> tuple[date, date]:
     """End is exclusive; only complete months are eligible."""
     if period == "all":

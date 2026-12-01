@@ -20,6 +20,10 @@ from app.services.analytics_reporting.evidence import build_evidence, evidence_t
 from app.services.analytics_reporting.public_export import public_report  # noqa: E402
 from app.services.analytics_reporting.reports import build_report  # noqa: E402
 from app.services.analytics_reporting.storage import canonical, checksum  # noqa: E402
+from app.services.analytics_reporting.verified_input import (  # noqa: E402
+    VerifiedInput,
+    read_verified_input,
+)
 
 RANKINGS = {"queries", "zeroQueries", "resources", "outlinks", "downloads", "endpoints"}
 
@@ -91,11 +95,16 @@ def load_archives(archives):
     documents = []
     seen = set()
     for path in archives:
-        document = json.loads(gzip.decompress(path.read_bytes()))
-        digest = re.search(r"-([a-f0-9]{64})\.json\.gz$", path.name)
-        if digest and checksum(document) != digest[1]:
-            raise ValueError(f"Archive checksum mismatch: {path.name}")
-        validate_document(document)
+        if isinstance(path, VerifiedInput):
+            document = path
+        elif re.fullmatch(r"\d{4}-\d{2}-[a-f0-9]{64}\.json\.gz", path.name):
+            document = read_verified_input(path)
+        else:
+            document = json.loads(gzip.decompress(path.read_bytes()))
+            digest = re.search(r"-([a-f0-9]{64})\.json\.gz$", path.name)
+            if digest and checksum(document) != digest[1]:
+                raise ValueError("Archive checksum mismatch")
+            validate_document(document)
         if document["month"] in seen:
             raise ValueError("Supply exactly one archive revision per month")
         seen.add(document["month"])
