@@ -154,13 +154,15 @@ def publish(root, frontend, through):
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (root / "publish.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        current = root / "current"
+        delivery = root / "delivery"
+        delivery.mkdir(exist_ok=True)
+        current = delivery / "current"
         if current.exists():
             existing = read_json(current / "private-analytics-reports/manifest.json")
             if existing["latest"] >= latest:
                 print(f"Dashboard already includes {latest}")
                 return
-        generations = root / "generations"
+        generations = delivery / "generations"
         generations.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=root) as temporary:
             temporary = Path(temporary)
@@ -185,7 +187,7 @@ def publish(root, frontend, through):
             # Immutable downloads stay reachable for readers holding an older generation.
             public = stage / "private-analytics-reports"
             for file in public.glob("*/*/*"):
-                dest = root / "downloads" / file.relative_to(public)
+                dest = delivery / "downloads" / file.relative_to(public)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 if dest.exists():
                     if dest.read_bytes() != file.read_bytes():
@@ -201,7 +203,7 @@ def publish(root, frontend, through):
             for path in pending_counts.iterdir():
                 path.replace(root / "inputs" / path.name)
             pending = temporary / "current"
-            pending.symlink_to(generation)
+            pending.symlink_to(generation.relative_to(delivery))
             pending.replace(current)
         print(f"Published verified dashboard through {latest}", flush=True)
 

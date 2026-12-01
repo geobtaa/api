@@ -26,7 +26,7 @@ it('switches the authenticated snapshot and period selector to a new disk genera
   try {
     expect(await publishedSnapshot()).toBe(analyticsSnapshot);
     for (const latest of ['2027-01', '2027-02']) {
-      const dir = path.join(root, latest);
+      const dir = path.join(root, 'delivery', latest);
       await mkdir(path.join(dir, 'private-analytics-reports'), {
         recursive: true,
       });
@@ -47,7 +47,10 @@ it('switches the authenticated snapshot and period selector to a new disk genera
         JSON.stringify(manifest)
       );
       await symlink(dir, path.join(root, 'pending'));
-      await rename(path.join(root, 'pending'), path.join(root, 'current'));
+      await rename(
+        path.join(root, 'pending'),
+        path.join(root, 'delivery', 'current')
+      );
       const snapshot = await publishedSnapshot();
       expect(snapshot.manifest.latest).toBe(latest);
       expect(

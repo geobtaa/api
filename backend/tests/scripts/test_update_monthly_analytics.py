@@ -152,11 +152,11 @@ def test_scheduled_publish_retains_active_generation_on_failure_and_skips_comple
 ):
     from scripts import publish_dashboard_month as publisher
 
-    generation = tmp_path / "generations/october"
+    generation = tmp_path / "delivery/generations/october"
     reports = generation / "private-analytics-reports"
     reports.mkdir(parents=True)
     (reports / "manifest.json").write_text('{"latest":"2026-10"}')
-    (tmp_path / "current").symlink_to(generation)
+    (tmp_path / "delivery/current").symlink_to(generation)
 
     def failed_inputs(*args):
         raise ValueError("Missing monthly source")
@@ -165,4 +165,4 @@ def test_scheduled_publish_retains_active_generation_on_failure_and_skips_comple
     publisher.publish(tmp_path, tmp_path / "frontend", date(2026, 11, 1))
     with pytest.raises(ValueError, match="Missing monthly source"):
         publisher.publish(tmp_path, tmp_path / "frontend", date(2026, 12, 1))
-    assert (tmp_path / "current").resolve() == generation
+    assert (tmp_path / "delivery/current").resolve() == generation

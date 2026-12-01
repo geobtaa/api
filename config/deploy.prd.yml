@@ -20,6 +20,7 @@ servers:
       - lib-geoportal-prd-web-01.oit.umn.edu
     cmd: bash -lc "/app/scripts/start_web_singlehost.sh"
     options:
+      volume: /var/lib/btaa-geospatial-api/analytics-dashboard/delivery:/var/lib/analytics-dashboard/delivery:ro
       cpus: 8
       memory: 6144m
 
@@ -45,6 +46,7 @@ servers:
       - lib-geoportal-prd-web-01.oit.umn.edu
     cmd: bash -lc '/app/scripts/start_cron.sh /app/config/dashboard-crontab'
     options:
+      volume: /var/lib/btaa-geospatial-api/analytics-dashboard:/var/lib/analytics-dashboard
       cpus: 1
       memory: 6144m
       user: root
@@ -53,7 +55,6 @@ proxy:
   host: geo.btaa.org,lib-geoportal-prd-web-01.oit.umn.edu
 
 volumes:
-  - /var/lib/btaa-geospatial-api/analytics-dashboard:/var/lib/analytics-dashboard
   - /var/lib/btaa-geospatial-api/backups:/var/backups/btaa-geospatial-api
 
 builder:
