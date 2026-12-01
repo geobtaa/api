@@ -141,10 +141,22 @@ def test_monthly_capture_roundtrip_and_reconciled_source_count(tmp_path):
     archive = read_verified_input(path)
     assert archive.source_counts == {source: 1}
     assert archive["daily"][0]["metrics"] == {"count": 1}
+    records = [record, {**record, "id": 2, "day": "2026-11-01"}, {**record, "id": 3}]
+    metadata["expected"] = {source: 3}
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    multiday = write_archive([*records, metadata], date(2026, 11, 1), tmp_path)
+    replay = read_verified_input(multiday, scratch)
+    assert [row["metrics"]["count"] for row in replay["daily"]] == [1, 2]
+    assert list(replay["daily"].on("2026-11-03"))[0]["metrics"] == {"count": 2}
+    with pytest.raises(ValueError, match="Invalid capture date"):
+        write_archive(
+            [{**record, "day": "2026-11-02/unsafe"}, metadata], date(2026, 11, 1), tmp_path
+        )
     metadata["expected"] = {source: 2}
     with pytest.raises(ValueError, match="source counts"):
         write_archive([record, metadata], date(2026, 11, 1), tmp_path)
-    assert list(tmp_path.glob("*.gz")) == [path]
+    assert set(tmp_path.glob("*.gz")) == {path, multiday}
 
 
 def test_scheduled_publish_retains_active_generation_on_failure_and_skips_completed(
@@ -163,6 +175,8 @@ def test_scheduled_publish_retains_active_generation_on_failure_and_skips_comple
 
     monkeypatch.setattr(publisher, "inputs_for", failed_inputs)
     publisher.publish(tmp_path, tmp_path / "frontend", date(2026, 11, 1))
+    with pytest.raises(ValueError, match="Missing monthly source"):
+        publisher.publish(tmp_path, tmp_path / "frontend", date(2026, 11, 1), replay=True)
     with pytest.raises(ValueError, match="Missing monthly source"):
         publisher.publish(tmp_path, tmp_path / "frontend", date(2026, 12, 1))
     assert (tmp_path / "delivery/current").resolve() == generation

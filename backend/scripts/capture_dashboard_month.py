@@ -3,6 +3,7 @@
 import argparse
 import gzip
 import hashlib
+import json
 import os
 import sys
 import tempfile
@@ -14,7 +15,12 @@ from sqlalchemy import text
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.services.analytics_reporting.contract import SOURCES, Visits, next_month  # noqa: E402
+from app.services.analytics_reporting.contract import (  # noqa: E402
+    SOURCES,
+    Visits,
+    month_day_labels,
+    next_month,
+)
 from app.services.analytics_reporting.pipeline import read_catalog  # noqa: E402
 from app.services.analytics_reporting.storage import (  # noqa: E402
     FIELDS,
@@ -30,7 +36,7 @@ def source_records(conn, month, expected):
     """Keep identifiers and fingerprints private. Never write raw tokens or user agents."""
     fields = ",".join(f"'{field}'" for field in FIELDS)
     sketches = {}
-    start, end = str(month), str(next_month(month))
+    valid_days = month_day_labels(month)
     for source, timestamp in sorted(SOURCES.items()):
         query = text(f"""
             SELECT r.id, b.body, md5(b.body::text) AS fingerprint
@@ -49,7 +55,7 @@ def source_records(conn, month, expected):
             for row in result.mappings():
                 body = row["body"]
                 day = body[timestamp][:10]
-                if not start <= day < end:
+                if day not in valid_days:
                     raise ValueError(f"Timestamp outside the selected partition: {source}")
                 if source != "analytics_search_impressions":
                     key = (day, "api" if source == "analytics_api_usage_logs" else "discovery")
@@ -81,22 +87,53 @@ def source_records(conn, month, expected):
     }
 
 
+def spill_dimensions(grouped, stage):
+    by_day = {}
+    try:
+        for (day, _), row in grouped.items():
+            if day not in by_day:
+                by_day[day] = (stage / f"daily-{day}").open("ab")
+            by_day[day].write(canonical(row) + b"\n")
+    finally:
+        for stream in by_day.values():
+            stream.close()
+    grouped.clear()
+
+
+def merged_dimensions(stage):
+    for path in sorted(stage.glob("daily-*")):
+        rows = {}
+        with path.open("rb") as stream:
+            for row in map(json.loads, stream):
+                key = row["dimension_key"]
+                if key in rows:
+                    rows[key]["metrics"].update(row["metrics"])
+                else:
+                    row["metrics"] = Counter(row["metrics"])
+                    rows[key] = row
+        for key in sorted(rows):
+            yield rows[key]
+
+
 def write_archive(records, month, destination):
     """Spool receipts to disk so archive size does not determine peak memory."""
     grouped = {}
     counts = Counter()
     metadata = None
+    valid_days = month_day_labels(month)
     with tempfile.TemporaryDirectory(dir=destination) as temp:
         stage = Path(temp)
         receipts = {source: (stage / source).open("wb") for source in SOURCES}
         try:
-            for record in records:
+            for number, record in enumerate(records, 1):
                 if record["kind"] == "metadata":
                     metadata = record
                     continue
                 dim = record["dimensions"]
                 source = dim["source"]
                 day = record["day"]
+                if day not in valid_days:
+                    raise ValueError("Invalid capture date")
                 key = (day, checksum(dim))
                 if key not in grouped:
                     grouped[key] = {
@@ -118,6 +155,9 @@ def write_archive(records, month, destination):
                     receipts[source].write(b",")
                 receipts[source].write(canonical(receipt))
                 counts[source] += 1
+                if number % 20000 == 0:
+                    spill_dimensions(grouped, stage)
+            spill_dimensions(grouped, stage)
         finally:
             for stream in receipts.values():
                 stream.close()
@@ -138,7 +178,7 @@ def write_archive(records, month, destination):
             },
             "catalog": metadata["catalog"],
             "catalogCapturedAt": metadata["catalogCapturedAt"],
-            "daily": [grouped[key] for key in sorted(grouped)],
+            "daily": merged_dimensions(stage),
             "visits": metadata["visits"],
             "receipts": None,
         }

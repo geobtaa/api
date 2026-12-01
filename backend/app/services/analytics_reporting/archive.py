@@ -263,14 +263,24 @@ def validate_document(document):
 
 
 def validate_dimensions(document, expected):
-    from collections import Counter
+    validate_dimension_metadata(document)
+    reconcile_dimension_rows(document["daily"], expected)
 
+
+def validate_dimension_metadata(document):
     from .contract import Visits, legacy_daily_requests
 
     if document["schemaVersion"] != 1:
         raise ValueError("Unsupported archive version")
     legacy_daily_requests(document)
-    for row in document["daily"]:
+    for row in document["visits"]:
+        Visits(row["registers"])
+
+
+def reconcile_dimension_rows(rows, expected):
+    from collections import Counter
+
+    for row in rows:
         key = (str(row["metric_date"]), row["dimension_key"])
         if checksum(row["dimensions"]) != row["dimension_key"]:
             raise ValueError("Invalid or duplicate archive dimension")
@@ -278,8 +288,6 @@ def validate_dimensions(document, expected):
             raise ValueError("Reporting dimensions do not reconcile with receipts")
     if expected:
         raise ValueError("Reporting dimensions do not reconcile with receipts")
-    for row in document["visits"]:
-        Visits(row["registers"])
 
 
 def restore(conn, document, expected_checksum):

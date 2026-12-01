@@ -149,7 +149,7 @@ def validate_generation(stage, supplemental, latest):
                 raise ValueError(f"Visit count mismatch for {period}")
 
 
-def publish(root, frontend, through):
+def publish(root, frontend, through, *, replay=False):
     latest = (through - timedelta(days=1)).strftime("%Y-%m")
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (root / "publish.lock").open("a") as lock:
@@ -159,7 +159,7 @@ def publish(root, frontend, through):
         current = delivery / "current"
         if current.exists():
             existing = read_json(current / "private-analytics-reports/manifest.json")
-            if existing["latest"] >= latest:
+            if existing["latest"] > latest or (existing["latest"] == latest and not replay):
                 print(f"Dashboard already includes {latest}")
                 return
         generations = delivery / "generations"
@@ -212,8 +212,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=os.environ.get("ANALYTICS_DASHBOARD_ROOT"))
     parser.add_argument("--frontend", type=Path, default=Path("/app/frontend"))
+    parser.add_argument(
+        "--replay", action="store_true", help="Rebuild and validate an already published month"
+    )
     args = parser.parse_args()
     if args.root is None:
         parser.error("Configure a private persistent dashboard directory")
     os.umask(0o077)
-    publish(args.root.resolve(), args.frontend.resolve(), reporting_boundary())
+    publish(args.root.resolve(), args.frontend.resolve(), reporting_boundary(), replay=args.replay)
