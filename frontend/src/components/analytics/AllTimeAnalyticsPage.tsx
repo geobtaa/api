@@ -1,8 +1,6 @@
 import { RecordAccessPatterns } from './RecordAccessPatterns';
 import { ReportProvenance } from './ReportProvenance';
-import { useAnalyticsData } from './AnalyticsData';
-import { allTimeRange } from '../../config/analyticsPeriods';
-import manifest from '../../../private-analytics-reports/manifest.json';
+import { useAnalyticsData, useReportingPeriods } from './AnalyticsData';
 import { ReportingPeriodPicker } from './ReportingPeriodPicker';
 import { ReportContentLayout } from './ReportContentLayout';
 
@@ -18,14 +16,13 @@ import {
 } from '../../config/analyticsReports';
 import { AnalyticsHeader } from './AnalyticsHeader';
 
-const range = allTimeRange;
-
 export function AllTimeAnalyticsPage({
   reportId,
 }: {
   reportId: AnalyticsReport;
 }) {
   const analytics = useAnalyticsData();
+  const { allTimeRange: range, manifest } = useReportingPeriods();
   const collectionViews = analytics['collectionViewsCurrent.json'].default;
   const outcomes = analytics['outcomes'].outcomes;
   const data = analytics['allTimeCurrent.json'].default;

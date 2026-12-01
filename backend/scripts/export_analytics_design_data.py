@@ -1,7 +1,6 @@
 """Adapt preserved reports to the established dashboard's presentation data."""
 
 import argparse
-import gzip
 import json
 import sys
 from collections import Counter, defaultdict
@@ -9,7 +8,6 @@ from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from app.services.analytics_reporting.archive import validate_document  # noqa: E402
 from app.services.analytics_reporting.collection_searches import collection_searches  # noqa: E402
 from app.services.analytics_reporting.collection_views import (  # noqa: E402
     collection_views,
@@ -22,7 +20,6 @@ from app.services.analytics_reporting.metadata import (  # noqa: E402
 )
 from app.services.analytics_reporting.popular_momentum import popular_momentum  # noqa: E402
 from app.services.analytics_reporting.reports import build_report  # noqa: E402
-from app.services.analytics_reporting.storage import checksum  # noqa: E402
 
 COLORS = ["#003C5B", "#1E40AF", "#2563EB", "#3B82F6", "#60A5FA", "#93C5FD", "#BFDBFE"]
 ENDPOINT_METHOD = (
@@ -320,14 +317,37 @@ def popular_content(document, previous=None):
     )
 
 
-def run(archives, public, output, supplemental, period=None):
-    docs = []
-    for path in archives:
-        doc = json.loads(gzip.decompress(path.read_bytes()))
-        validate_document(doc)
-        if path.name.split("-", 2)[-1].split(".")[0] != checksum(doc):
-            raise ValueError("Archive checksum mismatch")
-        docs.append(doc)
+def design_reports(manifest, docs):
+    """Keep only the data needed by the dashboard after ranking the complete inputs."""
+    reports = {}
+    through = date.fromisoformat(manifest["throughExclusive"])
+    for entry in manifest["periods"]:
+        report = build_report(entry["id"], through, docs)
+        report["memberProjection"] = member_report(report)
+        report["leadingContent"] = member_content(report)
+        del report["memberResources"]
+        # The first 50 feed the table. All additional clicked resources feed momentum.
+        report["resources"] = [
+            row
+            for index, row in enumerate(report["resources"])
+            if index < 50 or row["downloads"] or row["sourceClicks"]
+        ]
+        report["downloadResources"] = len(report["downloads"])
+        report["downloads"] = report["downloads"][:50]
+        report["outlinks"] = report["outlinks"][:50]
+        report["endpointRows"] = endpoint_rows(report.pop("endpoints"))
+        reports[entry["id"]] = report
+    return reports
+
+
+def run(archives, public, output, supplemental, period=None, reports=None):
+    from app.services.analytics_reporting.verified_input import VerifiedInput, read_verified_input
+    from scripts.export_analytics_snapshots import load_archives
+
+    docs = load_archives(
+        archive if isinstance(archive, VerifiedInput) else read_verified_input(archive)
+        for archive in archives
+    )
     docs.sort(key=lambda d: d["month"])
     months = [d["month"][:7] for d in docs]
     expected = []
@@ -342,14 +362,11 @@ def run(archives, public, output, supplemental, period=None):
     if period not in months[2:]:
         raise ValueError("Projection period must be a supplied month from September 2026 onward")
     manifest = json.loads((public / "manifest.json").read_text())
-    reports = {}
-    for entry in manifest["periods"]:
-        # Build presentation input privately; public downloads deliberately omit
-        # visitor-controlled dimensions needed by the separate dashboard adapter.
-        reports[entry["id"]] = build_report(
-            entry["id"], date.fromisoformat(manifest["throughExclusive"]), docs
-        )
-    sep = reports[period]
+    if reports is None:
+        reports = design_reports(manifest, docs)
+    reusable_reports = reports
+    sep = {**reports[period], "daily": [row.copy() for row in reports[period]["daily"]]}
+    reports = {**reports, period: sep}
     all_report = reports["all"]
     doc = docs[months.index(period)]
     daily_extra = defaultdict(Counter)
@@ -372,7 +389,7 @@ def run(archives, public, output, supplemental, period=None):
             distinctQueries=verified[verified_period]["distinct_queries"],
             zeroWithQuery=verified[verified_period]["zero_with_query"],
         )
-    member = member_report(sep)
+    member = sep["memberProjection"]
     dates = [r["date"] for r in sep["daily"]]
     providers = [r for r in member["groups"] if r["grouping"] == "provider"]
     provider = dict(
@@ -565,7 +582,7 @@ def run(archives, public, output, supplemental, period=None):
             )
             for r in sep["downloads"][:50]
         ],
-        downloadResources=len(sep["downloads"]),
+        downloadResources=sep["downloadResources"],
         discoveryViews=[
             dict(
                 label=k.title(),
@@ -762,7 +779,7 @@ def run(archives, public, output, supplemental, period=None):
     for row in endpoints["periods"]["all"]:
         totals[row["label"]].update({k: row[k] for k in ("requests", "errors")})
     for month in months[2:]:
-        endpoints["periods"][month] = endpoint_rows(reports[month]["endpoints"])
+        endpoints["periods"][month] = reports[month]["endpointRows"]
         for row in endpoints["periods"][month]:
             totals[row["label"]].update({k: row[k] for k in ("requests", "errors")})
     endpoints["periods"]["all"] = [
@@ -791,7 +808,7 @@ def run(archives, public, output, supplemental, period=None):
             "all": member_collection_views(docs, collection_titles),
         },
         "memberLeadingContent.json": {
-            period: member_content(report) for period, report in reports.items()
+            period: report["leadingContent"] for period, report in reports.items()
         },
         "popularHistory2026.json": {
             d["month"][:7]: popular_content(d, docs[i - 1] if i else None)
@@ -799,7 +816,7 @@ def run(archives, public, output, supplemental, period=None):
         },
         f"month-{period}.json": september,
         "allTimeCurrent.json": all_data,
-        "memberAllTimeCurrent.json": member_report(all_report),
+        "memberAllTimeCurrent.json": all_report["memberProjection"],
         "outcomesCurrent.json": {
             "contentCatalogCapturedAt": doc.get(
                 "contentCatalogCapturedAt", doc["catalogCapturedAt"]
@@ -835,6 +852,7 @@ def run(archives, public, output, supplemental, period=None):
             json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n"
         )
     print(f"Exported {period} and cumulative data for the established dashboard components.")
+    return reusable_reports
 
 
 if __name__ == "__main__":

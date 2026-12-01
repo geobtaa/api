@@ -1,6 +1,11 @@
 import { createContext, useContext, useMemo } from 'react';
 import { restoreAnalyticsHelpers } from './analyticsHelpers';
+import {
+  bundledPeriods,
+  reportingPeriods,
+} from '../../config/analyticsPeriods';
 export type AnalyticsData = {
+  manifest?: typeof bundledPeriods.manifest;
   memberCollectionViews: Record<
     string,
     Record<string, { id: string; title: string; views: number }[]>
@@ -60,4 +65,12 @@ export function useAnalyticsData(): AnalyticsData {
   const snapshot = useContext(AnalyticsDataContext);
   if (!snapshot) throw new Error('Authenticated analytics data is required');
   return useMemo(() => restoreAnalyticsHelpers(snapshot), [snapshot]);
+}
+
+export function useReportingPeriods() {
+  const manifest = useContext(AnalyticsDataContext)?.manifest;
+  return useMemo(
+    () => (manifest ? reportingPeriods(manifest) : bundledPeriods),
+    [manifest]
+  );
 }

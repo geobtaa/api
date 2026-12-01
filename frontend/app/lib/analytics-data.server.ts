@@ -1,3 +1,4 @@
+import manifest from '../../private-analytics-reports/manifest.json';
 import memberLeadingContent from '../../src/data/analytics/memberLeadingContent.json';
 import memberCollectionViews from '../../src/data/analytics/memberCollectionViews.json';
 import queryTranslations from '../../src/data/analytics/queryTranslations.json';
@@ -27,6 +28,7 @@ import zeroQueryCategories from '../../src/data/analytics/zeroQueryCategories.js
 
 export const analyticsSnapshot = JSON.parse(
   JSON.stringify({
+    manifest,
     'collectionViewsCurrent.json': { default: collectionViewsCurrent },
     queryTranslations,
     memberLeadingContent,

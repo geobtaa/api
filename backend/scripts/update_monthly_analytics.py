@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from app.services.analytics_reporting.verified_input import read_verified_input  # noqa: E402
 from scripts.export_analytics_design_data import run  # noqa: E402
 from scripts.export_analytics_snapshots import export  # noqa: E402
 
@@ -19,7 +20,7 @@ def reporting_boundary(today=None):
     return (today or datetime.now(timezone.utc).date()).replace(day=1)
 
 
-def update(archives, supplemental, frontend, through):
+def update(archives, supplemental, frontend, through, *, disk_backed=False):
     if through.day != 1 or through > reporting_boundary():
         raise ValueError("Through must be the first day of a completed reporting boundary")
     months = []
@@ -29,10 +30,13 @@ def update(archives, supplemental, frontend, through):
         cursor = date(cursor.year + (cursor.month == 12), cursor.month % 12 + 1, 1)
     if len(months) < 3:
         raise ValueError("Monthly refresh requires coverage through September 2026 or later")
-    with tempfile.TemporaryDirectory(prefix="analytics-refresh-") as temp:
+    with tempfile.TemporaryDirectory(
+        prefix="analytics-refresh-", dir=frontend.parent if disk_backed else None
+    ) as temp:
         stage = Path(temp)
         public, data = stage / "public", stage / "data"
         shutil.copytree(frontend / "src/data/analytics", data)
+        archives = [read_verified_input(path, stage if disk_backed else None) for path in archives]
         export(archives, through, public, [*months, "all"])
         manifest = json.loads((public / "manifest.json").read_text())
         incomplete = [
@@ -43,8 +47,12 @@ def update(archives, supplemental, frontend, through):
         if incomplete:
             raise ValueError(f"Incomplete monthly source coverage: {incomplete}")
         snapshots = {}
+        reports = None
         for month in months[2:]:
-            run(archives, public, data, supplemental, month)
+            if reports is None:
+                reports = run(archives, public, data, supplemental, month)
+            else:
+                run(archives, public, data, supplemental, month, reports=reports)
             snapshots[month] = json.loads((data / f"month-{month}.json").read_text())
         (data / "monthlySnapshots.json").write_text(
             json.dumps(snapshots, ensure_ascii=False) + "\n"

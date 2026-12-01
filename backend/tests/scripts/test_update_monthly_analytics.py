@@ -115,3 +115,54 @@ def test_successful_refresh_installs_member_rankings(tmp_path, monkeypatch):
     }
     assert json.loads((destination / "manifest.json").read_text())["latest"] == "2026-10"
     assert set(json.loads((data / "monthlySnapshots.json").read_text())) == set(months[2:])
+
+
+def test_monthly_capture_roundtrip_and_reconciled_source_count(tmp_path):
+    from app.services.analytics_reporting.verified_input import read_verified_input
+    from scripts.capture_dashboard_month import write_archive
+
+    source = "analytics_events"
+    record = {
+        "kind": "record",
+        "id": 1,
+        "day": "2026-11-03",
+        "fingerprint": "private",
+        "dimensions": {"source": source, "event": "resource_view"},
+        "contribution": {"count": 1},
+    }
+    metadata = {
+        "kind": "metadata",
+        "expected": {source: 1},
+        "catalog": {},
+        "catalogCapturedAt": "2026-12-01T00:00:00+00:00",
+        "visits": [],
+    }
+    path = write_archive([record, metadata], date(2026, 11, 1), tmp_path)
+    archive = read_verified_input(path)
+    assert archive.source_counts == {source: 1}
+    assert archive["daily"][0]["metrics"] == {"count": 1}
+    metadata["expected"] = {source: 2}
+    with pytest.raises(ValueError, match="source counts"):
+        write_archive([record, metadata], date(2026, 11, 1), tmp_path)
+    assert list(tmp_path.glob("*.gz")) == [path]
+
+
+def test_scheduled_publish_retains_active_generation_on_failure_and_skips_completed(
+    tmp_path, monkeypatch
+):
+    from scripts import publish_dashboard_month as publisher
+
+    generation = tmp_path / "generations/october"
+    reports = generation / "private-analytics-reports"
+    reports.mkdir(parents=True)
+    (reports / "manifest.json").write_text('{"latest":"2026-10"}')
+    (tmp_path / "current").symlink_to(generation)
+
+    def failed_inputs(*args):
+        raise ValueError("Missing monthly source")
+
+    monkeypatch.setattr(publisher, "inputs_for", failed_inputs)
+    publisher.publish(tmp_path, tmp_path / "frontend", date(2026, 11, 1))
+    with pytest.raises(ValueError, match="Missing monthly source"):
+        publisher.publish(tmp_path, tmp_path / "frontend", date(2026, 12, 1))
+    assert (tmp_path / "current").resolve() == generation
