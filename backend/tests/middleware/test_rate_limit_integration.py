@@ -109,7 +109,7 @@ def rate_limited_client(monkeypatch):
     )
 
     # Force the middleware to use a simple, fixed tier
-    async def fake_get_tier_info(self, api_key, request_ip):  # pragma: no cover - small shim
+    async def fake_get_tier_info(self, api_key, request_ip, origin=None):
         return {
             "tier_id": 1,
             "tier_name": "anonymous",
@@ -137,7 +137,7 @@ def unlimited_key_client(monkeypatch):
         lambda: dummy_rate_limit,
     )
 
-    async def fake_get_tier_info(self, api_key, request_ip):  # pragma: no cover - small shim
+    async def fake_get_tier_info(self, api_key, request_ip, origin=None):
         if api_key == "frontend-server-key":
             return {
                 "tier_id": None,

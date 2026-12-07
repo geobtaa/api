@@ -91,9 +91,28 @@ https://api.example.com/api/v1/search?q=roads&api_key=your-api-key-here
 
 **Note**: The header methods (1 and 2) are preferred because they don't expose the API key in URLs, which can be logged or shared accidentally.
 
+### Browser applications with a registered origin
+
+A static site can use the BTAA Member Affiliated quota without putting a key in
+its JavaScript. An administrator registers the application's HTTPS origin,
+display name and owner email through `POST /api/v1/admin/api-key-origins`. The
+response contains the key ID. Administrators can use that ID to look up or
+deactivate the registration through the existing API key management endpoints.
+
+For cross-origin GET and HEAD requests to the public v1 API, the browser supplies
+the `Origin` header automatically. Visitors share one quota for the registered
+application. An explicit API key takes precedence. Requests without a matching
+active registration follow the usual anonymous limits.
+
+Register the scheme, hostname and optional port, for example
+`https://maps.example.edu`. All projects on that origin share the allocation.
+Browser origins omit paths and URL fragments. Clients outside a browser can supply
+their own Origin header, so the registration is only suitable for metering public
+data. Protected endpoints continue to require their own credentials.
+
 ### What Happens Without an API Key?
 
-If you make a request without an API key (or with an invalid key), the API will still work, but you'll be automatically assigned to the **Anonymous** tier with a limit of 10 requests per minute. This is fine for casual browsing or testing, but if you need more access, you should register for an API key.
+If you make a request without an API key or a matching browser registration (or with an invalid key), the API will still work, but you'll be automatically assigned to the **Anonymous** tier with a limit of 10 requests per minute. This is fine for casual browsing or testing, but if you need more access, you should register for an API key.
 
 ## Requesting an API Key
 

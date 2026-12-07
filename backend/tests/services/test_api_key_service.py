@@ -11,6 +11,7 @@ from app.services import api_key_service as api_key_service_module
 from app.services.api_key_service import (
     API_KEY_HASH_ITERATIONS,
     APIKeyService,
+    normalize_https_origin,
 )
 
 
@@ -178,3 +179,29 @@ class TestAPIKeyService:
         now = 3061.0
 
         assert api_key_service._last_used_update_due(42) is True
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "null",
+        "*",
+        "https://*.example.edu",
+        "http://maps.example.edu",
+        "https://maps.example.edu/path",
+        "https://maps.example.edu?q",
+        "https://maps.example.edu#map",
+        "https://user@maps.example.edu",
+        "https://maps.example.edu:65536",
+        "https://maps.example.edu,https://example.edu",
+    ],
+)
+def test_reject_invalid_origin(raw):
+    assert normalize_https_origin(raw) is None
+
+
+def test_normalize_https_origin():
+    assert normalize_https_origin("https://MAPS.example.edu:443") == "https://maps.example.edu"
+    assert (
+        normalize_https_origin("https://maps.example.edu:8443") == "https://maps.example.edu:8443"
+    )

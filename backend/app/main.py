@@ -260,12 +260,15 @@ class AppSignalRouteNameMiddleware(BaseHTTPMiddleware):
             _set_appsignal_route_name(request)
 
 
+# Wrap quota responses in CORS so browser clients can read a 429 and its headers.
+app.add_middleware(RateLimitMiddleware)
+
 # Add CORS middleware - Permissive for public API
 app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins,
     allow_credentials=False,  # Must be False when allow_origins=["*"]
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
+    allow_methods=["GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
     allow_headers=[
         "Content-Type",
         "Authorization",
@@ -287,6 +290,10 @@ app.add_middleware(
         "Content-Type",
         "Content-Length",
         "X-Total-Count",
+        "X-RateLimit-Limit",
+        "X-RateLimit-Remaining",
+        "X-RateLimit-Reset",
+        "Retry-After",
         "Link",
         "X-Turnstile-Required",
     ],
@@ -295,9 +302,6 @@ app.add_middleware(
 
 # Add cross-origin headers middleware
 app.add_middleware(CrossOriginHeadersMiddleware)
-
-# Add rate limiting middleware
-app.add_middleware(RateLimitMiddleware)
 
 # Add Cloudflare Turnstile browser gate middleware
 app.add_middleware(TurnstileMiddleware)

@@ -628,6 +628,15 @@ api_keys = Table(
     Column("allowed_ips", JSON, nullable=True),  # JSON array of allowed IP addresses
 )
 
+# One browser origin shares the quota and usage identity of one server-managed key.
+api_key_origins = Table(
+    "api_key_origins",
+    metadata,
+    Column("origin", String(270), primary_key=True),
+    Column("api_key_id", ForeignKey("api_keys.id", ondelete="CASCADE"), nullable=False, unique=True),
+    Column("owner_email", String(254), nullable=False),
+)
+
 # Analytics request log table (inspired by Ahoy's comprehensive tracking)
 analytics_api_usage_logs = Table(
     "analytics_api_usage_logs",

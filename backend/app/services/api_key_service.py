@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import logging
 import os
+import re
 import time
 import uuid
 from datetime import datetime
@@ -9,8 +10,9 @@ from functools import lru_cache
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 
-from db.models import api_keys, api_service_tiers
+from db.models import api_key_origins, api_keys, api_service_tiers
 from db.session import async_session
 
 logger = logging.getLogger(__name__)
@@ -25,6 +27,32 @@ API_KEY_TIER_CACHE_MAX_ENTRIES = int(os.getenv("API_KEY_TIER_CACHE_MAX_ENTRIES",
 _tier_cache: dict[str, tuple[float, Dict[str, Any]]] = {}
 _anonymous_tier_cache: tuple[float, Dict[str, Any]] | None = None
 _last_used_updates: dict[int, float] = {}
+
+
+ORIGIN_TIER = "btaa_member_affiliated"
+_DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+_HTTPS_ORIGIN = re.compile(
+    rf"https://(?P<host>{_DNS_LABEL}(?:\.{_DNS_LABEL})*)(?::(?P<port>[0-9]{{1,5}}))?",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+class OriginAlreadyRegistered(ValueError):
+    """A client already owns the registration for this origin."""
+
+
+def normalize_https_origin(value: str) -> str | None:
+    """Accept a single HTTPS browser origin, including an optional non-default port."""
+    if len(value) > 270:
+        return None
+    match = _HTTPS_ORIGIN.fullmatch(value)
+    if not match or len(match["host"]) > 253:
+        return None
+    port = int(match["port"] or 443)
+    if not 1 <= port <= 65535:
+        return None
+    origin = "https://" + match["host"].lower()
+    return origin if port == 443 else f"{origin}:{port}"
 
 
 @lru_cache(maxsize=16)
@@ -322,11 +350,49 @@ class APIKeyService:
                 logger.error(f"Error getting tier for key: {e}", exc_info=True)
                 return None
 
+    async def get_origin_tier(
+        self, origin: str, request_ip: str | None
+    ) -> Optional[Dict[str, Any]]:
+        """Resolve a browser quota from active, finite member-affiliated registrations."""
+        origin = normalize_https_origin(origin)
+        if origin is None:
+            return None
+        stmt = (
+            select(
+                api_keys.c.id.label("api_key_id"),
+                api_keys.c.key_hash,
+                api_keys.c.allowed_ips,
+                api_keys.c.tier_id,
+                api_service_tiers.c.tier_name,
+                api_service_tiers.c.requests_per_minute,
+            )
+            .select_from(api_key_origins.join(api_keys))
+            .join(api_service_tiers, api_keys.c.tier_id == api_service_tiers.c.id)
+            .where(
+                api_key_origins.c.origin == origin,
+                api_keys.c.is_active,
+                api_service_tiers.c.tier_name == ORIGIN_TIER,
+                api_service_tiers.c.requests_per_minute > 0,
+            )
+        )
+        async with async_session() as session:
+            try:
+                row = (await session.execute(stmt)).mappings().one_or_none()
+            except Exception:
+                logger.exception("Could not resolve browser quota")
+                return None
+        if row is None or (row["allowed_ips"] and request_ip not in row["allowed_ips"]):
+            return None
+        return dict(row)
+
     async def create_api_key(
         self,
         tier_name: str,
         name: Optional[str] = None,
         allowed_ips: Optional[List[str]] = None,
+        *,
+        origin: str | None = None,
+        owner_email: str | None = None,
     ) -> Optional[Dict[str, Any]]:
         """Create a new API key for the given tier name.
 
@@ -337,14 +403,20 @@ class APIKeyService:
 
         Returns:
             A dict with `api_key`, `key_id`, and `tier_name` if successful,
-            or None on error.
+            or None on error. Origin registrations return the origin in place of the key.
         """
+        if origin is not None:
+            origin = normalize_https_origin(origin)
+            if not origin or not owner_email or tier_name != ORIGIN_TIER:
+                raise ValueError("Expected an HTTPS origin, owner and member-affiliated tier")
         async with async_session() as session:
             try:
                 # Resolve tier ID by name
                 stmt = select(api_service_tiers.c.id).where(
                     api_service_tiers.c.tier_name == tier_name
                 )
+                if origin is not None:
+                    stmt = stmt.where(api_service_tiers.c.requests_per_minute > 0)
                 result = await session.execute(stmt)
                 tier = result.first()
 
@@ -379,19 +451,33 @@ class APIKeyService:
 
                 result = await session.execute(insert_stmt)
                 key_id = result.scalar_one_or_none()
+                if origin is not None:
+                    registration = await session.execute(
+                        insert(api_key_origins)
+                        .values(origin=origin, api_key_id=key_id, owner_email=owner_email)
+                        .on_conflict_do_nothing(index_elements=[api_key_origins.c.origin])
+                        .returning(api_key_origins.c.origin)
+                    )
+                    if registration.scalar_one_or_none() is None:
+                        raise OriginAlreadyRegistered(origin)
                 await session.commit()
 
                 logger.info(f"Created API key with ID {key_id} for tier {tier_name}")
                 self.clear_cache()
 
+                if origin is not None:
+                    return {"origin": origin, "key_id": key_id, "tier_name": tier_name}
                 return {
                     "api_key": api_key,  # Only shown once!
                     "key_id": key_id,
                     "tier_name": tier_name,
                 }
 
-            except Exception as e:
-                logger.error(f"Error creating API key: {e}", exc_info=True)
+            except OriginAlreadyRegistered:
+                await session.rollback()
+                raise
+            except Exception:
+                logger.error("Error creating API key")
                 await session.rollback()
                 return None
 
@@ -485,8 +571,12 @@ class APIKeyService:
                         api_keys.c.created_at,
                         api_keys.c.last_used_at,
                         api_keys.c.allowed_ips,
+                        api_key_origins.c.origin,
+                        api_key_origins.c.owner_email,
                     )
+                    .select_from(api_keys)
                     .join(api_service_tiers, api_keys.c.tier_id == api_service_tiers.c.id)
+                    .outerjoin(api_key_origins, api_key_origins.c.api_key_id == api_keys.c.id)
                     .order_by(api_keys.c.created_at.desc())
                 )
                 result = await session.execute(stmt)
@@ -507,7 +597,9 @@ class APIKeyService:
                             "last_used_at": m["last_used_at"].isoformat()
                             if m["last_used_at"]
                             else None,
-                            "allowed_ips": m["allowed_ips"],  # Include IP whitelist
+                            "allowed_ips": m["allowed_ips"],
+                            "origin": m["origin"],
+                            "owner_email": m["owner_email"],
                         }
                     )
 
