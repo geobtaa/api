@@ -50,16 +50,6 @@ def test_bridge_restarts_with_same_receipt_and_separate_watermark(tmp_path, monk
     assert client.fetch_page.call_args.kwargs["changed_since"]
 
 
-def test_live_verification_uses_only_a_configured_private_origin(monkeypatch):
-    origin = "http://geospatial-api-alpha-v2:8000"
-    monkeypatch.delenv("BTAA_GEOSPATIAL_API_KEY", raising=False)
-    assert projector.live_read_headers(origin) == {}
-    monkeypatch.setenv("BTAA_GEOSPATIAL_API_KEY", "fixture")
-    assert projector.live_read_headers(origin) == {"X-API-Key": "fixture"}
-    assert projector.live_read_headers(origin + ".example.test") == {}
-    assert projector.live_read_headers("https://example.test") == {}
-
-
 @pytest.mark.asyncio
 async def test_visible_requires_current_detail_search_and_index(monkeypatch):
     doc = {"id": "record", "meta": {"catalogVersion": 3}}

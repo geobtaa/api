@@ -4,6 +4,7 @@ import asyncio
 import logging
 import os
 from datetime import datetime
+from pathlib import Path
 from urllib.parse import quote
 
 import httpx
@@ -40,11 +41,10 @@ RETURNING claim.*,p.next_attempt_at AS lease
 """)
 
 
-async def visible(client, resource_id, version, *, published, searchable, headers=None):
-    detail = await client.get("/api/v1/resources/" + quote(resource_id, safe=""), headers=headers)
+async def visible(client, resource_id, version, *, published, searchable):
+    detail = await client.get("/api/v1/resources/" + quote(resource_id, safe=""))
     search = await client.post(
         "/api/v1/search",
-        headers=headers,
         json={
             "adv_q": [{"op": "AND", "f": "id", "q": resource_id}],
             "per_page": 10,
@@ -73,15 +73,17 @@ async def visible(client, resource_id, version, *, published, searchable, header
     return indexed["_source"].get("lock_version") == version and any(current(hit) for hit in hits)
 
 
-def live_read_headers(origin):
-    """Use the dev2 server API credential only for its configured private verifier."""
+def geomg_api_headers(origin):
+    """Authenticate every queue verification against the configured internal API."""
     if origin not in {"http://geospatial-api-alpha:8000", "http://geospatial-api-alpha-v2:8000"}:
-        return {}
-    key = os.getenv("BTAA_GEOSPATIAL_API_KEY")
-    return {"X-API-Key": key} if key else {}
+        raise ValueError("Unexpected GEOMG API origin")
+    key = os.getenv("GEOMG_API_KEY") or Path("/run/secrets/geomg/api_key").read_text().strip()
+    if not key:
+        raise ValueError("GEOMG API key is empty")
+    return {"X-API-Key": key, "X-BTAA-Client-Name": "GEOMG"}
 
 
-async def deliver_one(client, live_headers=None, baseline_end=None):
+async def deliver_one(client, baseline_end=None):
     row = await database.fetch_one(CLAIM_NEXT_PROJECTION.bindparams(baseline_end=baseline_end))
     if not row:
         return False
@@ -104,7 +106,6 @@ async def deliver_one(client, live_headers=None, baseline_end=None):
                     client,
                     rid,
                     version,
-                    headers=live_headers if row["staff_edit"] or row["after_baseline"] else None,
                     published=published,
                     searchable=published and not row["gbl_suppressed_b"],
                 )
@@ -132,14 +133,15 @@ async def main():
         raise RuntimeError("The unified catalog migration must complete first")
     try:
         origin = os.environ["GEOMG_CANDIDATE_API_ORIGIN"]
-        live_headers = live_read_headers(origin)
         cutoff = os.getenv("GEOMG_PROJECTION_BASELINE_END")
         baseline_end = datetime.fromisoformat(cutoff) if cutoff else None
         if baseline_end is not None and baseline_end.tzinfo is None:
             raise ValueError("GEOMG_PROJECTION_BASELINE_END requires a timezone")
-        async with httpx.AsyncClient(base_url=origin, timeout=20) as client:
+        async with httpx.AsyncClient(
+            base_url=origin, headers=geomg_api_headers(origin), timeout=20
+        ) as client:
             while True:
-                if not await deliver_one(client, live_headers, baseline_end):
+                if not await deliver_one(client, baseline_end):
                     await asyncio.sleep(1)
     finally:
         await database.disconnect()

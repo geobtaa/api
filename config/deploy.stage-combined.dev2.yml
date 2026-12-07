@@ -10,3 +10,4 @@ servers:
   projector:
     options:
       memory: 768m
+      volume: geomg_dev2_api_identity:/run/secrets/geomg:ro
