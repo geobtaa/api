@@ -57,8 +57,16 @@ async def page(conn, actor, q, rid, inbox, offset, limit):
     )
     rows = await conn.execute(
         text(
-            "SELECT a.*,CASE WHEN a.resource_id IS NULL THEN a.set_id ELSE r.set_id END"
-            " AS current_set"
+            """SELECT a.*, r.dct_title_s AS resource_title,
+                CASE WHEN a.resource_id IS NULL THEN a.set_id ELSE r.set_id END AS current_set,
+                CASE WHEN NOT a.has_preview AND NOT a.thumbnail THEN (
+                    SELECT t.file_url FROM resource_assets t
+                    WHERE t.resource_id=a.resource_id AND t.thumbnail
+                      AND t.id IS DISTINCT FROM a.attachment_id AND t.file_url IS NOT NULL
+                      AND t.file_mime_type IN ('image/jpeg','image/png','image/webp','image/avif')
+                      AND t.file_size BETWEEN 1 AND 4194304
+                    ORDER BY t.position,t.id LIMIT 1
+                ) END AS resource_thumbnail_url"""
             + source
             + where
             + " ORDER BY "

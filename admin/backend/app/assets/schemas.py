@@ -11,6 +11,8 @@ class AssetRecord(BaseModel):
     legacy_id: str | None
     friendly_id: str | None
     resource_id: str | None
+    resource_title: str | None = None
+    resource_thumbnail_url: str | None = None
     set_id: str | None
     title: str
     filename: str

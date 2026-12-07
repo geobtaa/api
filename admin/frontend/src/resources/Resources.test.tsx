@@ -115,7 +115,7 @@ it('opens standalone metadata and offers first assignment to authorized staff', 
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
-      if (url.includes('/relationships?'))
+      if (url.includes('/relationships?') || url.includes('/admin/assets?'))
         return ok({ items: [], total: 0, offset: 0, limit: 25 });
       if (url.includes('/contracts/resources'))
         return ok({ ...editorContract, can_update: false });
