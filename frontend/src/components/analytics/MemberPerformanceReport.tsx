@@ -1,3 +1,4 @@
+import { publicImageUrl } from '../../utils/publicImages';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { Trophy } from 'lucide-react';
@@ -109,7 +110,7 @@ export function MemberPerformanceReport({
               thumbnail={
                 <span className="analytics-member-logo">
                   <img
-                    src={`/icons/${member.iconSlug}.svg`}
+                    src={publicImageUrl(`/icons/${member.iconSlug}.svg`)}
                     alt=""
                     loading="lazy"
                   />
@@ -147,7 +148,7 @@ export function MemberPerformanceReport({
                 <img
                   src={
                     institution!.iconSrc ??
-                    `/icons/${institution!.iconSlug}.svg`
+                    publicImageUrl(`/icons/${institution!.iconSlug}.svg`)
                   }
                   alt=""
                   loading="lazy"

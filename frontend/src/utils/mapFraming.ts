@@ -1,7 +1,9 @@
 import { LngLatBounds, type LngLatBoundsLike } from 'maplibre-gl';
 import type { OgmRecord, Resource } from 'ogm-viewer/lib';
 
-type Bounds = [number, number, number, number];
+export type Bounds = [number, number, number, number];
+
+export const NEAR_GLOBAL_LONGITUDE_SPAN = 350;
 
 export function validBounds(
   value: LngLatBoundsLike | undefined
@@ -143,7 +145,8 @@ export function geojsonFramingBounds(data: unknown): Bounds | undefined {
 /** Override only the preview camera accessor; retain original JSON and coverage geometry. */
 export async function frameViewerRecord(
   record: OgmRecord,
-  resources: Resource[]
+  resources: Resource[],
+  onRegionalCenter?: (latitude: number, bounds: Bounds, url: string) => void
 ): Promise<OgmRecord> {
   let declared: Bounds | undefined;
   try {
@@ -151,17 +154,44 @@ export async function frameViewerRecord(
   } catch {
     /* Fall back to source metadata. */
   }
-  if (declared && declared[2] - declared[0] < 350) return record;
+  const region =
+    declared && declared[2] - declared[0] < NEAR_GLOBAL_LONGITUDE_SPAN
+      ? declared
+      : undefined;
   const candidates = resources.filter(
     (r) => !['location', 'iiif-image', 'iiif-manifest'].includes(r.kind)
   );
   if (!candidates.length || candidates.length > 4) return record;
+  if (
+    region &&
+    (!onRegionalCenter ||
+      candidates.length !== 1 ||
+      candidates[0].kind !== 'pmtiles')
+  )
+    return record;
+  const wait = region ? 1000 : 5000;
+  const deadline = performance.now() + wait;
+  let regionalLatitude: number | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const bounds = await Promise.race([
       Promise.all(
         candidates.map(async (resource) => {
           try {
+            // A record-wide camera must not favor one of several map sources.
+            if (resource.kind === 'pmtiles' && candidates.length === 1) {
+              const { pmtilesOpeningBounds } =
+                await import('./pmtilesPreviewFrame');
+              return await pmtilesOpeningBounds(
+                resource,
+                deadline,
+                region,
+                onRegionalCenter &&
+                  ((latitude) => {
+                    regionalLatitude = latitude;
+                  })
+              );
+            }
             if (
               (resource.kind === 'geojson' ||
                 resource.kind === 'openindexmap') &&
@@ -180,13 +210,16 @@ export async function frameViewerRecord(
         })
       ),
       new Promise<undefined>((resolve) => {
-        timer = setTimeout(() => resolve(undefined), 5000);
+        timer = setTimeout(() => resolve(undefined), wait);
       }),
     ]);
     // Do not crop a multi-source record when one source's coverage is unknown.
     if (!bounds || bounds.some((b) => !b)) return record;
     const chosen = unionFramingBounds(bounds as Bounds[]);
     if (!chosen) return record;
+    if (regionalLatitude !== undefined)
+      onRegionalCenter?.(regionalLatitude, region ?? chosen, candidates[0].url);
+    if (region) return record;
     const originalGeometry = record.getGeometry.bind(record);
     const framed = Object.create(record) as OgmRecord;
     // Let OGM Viewer construct its own bounds instance. Passing an instance

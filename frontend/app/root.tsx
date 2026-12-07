@@ -1,3 +1,4 @@
+import { publicImageUrl } from '../src/utils/publicImages';
 import {
   Links,
   useLoaderData,
@@ -45,8 +46,11 @@ function RootDocument({
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <link rel="manifest" href="/manifest.webmanifest" />
-        <link rel="icon" href="/favicon.ico" sizes="48x48" />
-        <link rel="apple-touch-icon" href="/apple-touch-icon-180x180.png" />
+        <link rel="icon" href={publicImageUrl('/favicon.ico')} sizes="48x48" />
+        <link
+          rel="apple-touch-icon"
+          href={publicImageUrl('/apple-touch-icon-180x180.png')}
+        />
         <Meta />
         <Links />
       </head>

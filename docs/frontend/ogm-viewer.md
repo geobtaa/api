@@ -68,6 +68,47 @@ through React context. The viewer fills the frame below the toolbar while expand
 and returns to its embedded height on exit. Browser tests cover map and image
 canvases, native fullscreen, and the viewport fallback.
 
+## Opening map extent
+
+On resource pages and in the standalone Geoportal viewer, regional records open
+at the zoom fitted to their catalog extent. For a single regional PMTiles vector
+source with a polygon-only zoom-0 sample, the viewer can pan once toward the
+area-weighted latitude after fitting. It keeps the fitted zoom and longitude,
+reduces the pan if visible extent edges would leave the viewport, and yields
+to user navigation. Missing or slow samples keep the original view.
+
+When the catalog extent is missing or spans at least 350° of
+longitude, the Geoportal checks the map source. If the only map source is a
+PMTiles archive and its footprint also spans at least 350°, the preview opens
+around the archive's suggested center. It fits a 120°-wide continental window
+to the viewport. For example, Stanford's U.S. airports open over North America
+even though the archive includes Pacific territories and suggests zoom 5.
+
+For nearly global MVT archives, the viewer checks the zoom-0 world tile when
+available. A compact frame requires at least three sampled features, a longitude
+span up to 40°, an archive latitude span up to 40°, and a suggested center
+inside the sample. The viewer fits the wrapped longitude span and the full
+archive latitude span with padding.
+This brings both main islands into view for New Zealand records spanning the
+date line.
+
+For a broader sample around the suggested center, the viewer fits the sampled
+longitude span and full archive latitude span when connected lines or polygons
+cover at least 120° of longitude without a gap and the sample fits within 180°.
+The initial margins are 3° east and west and 2° north and south. For polygons,
+the latitude of the opening view gives 75% weight to the area-weighted footprint
+and 25% to the bounds midpoint in map coordinates. Tiny polar islands have
+little influence. The viewer also estimates the effective number of polygons
+by dividing the squared total area by the sum of the squared feature areas.
+At 100 or more, it uses 75% of the original frame width and height so densely
+subdivided regions open closer. Scattered airport
+points, worldwide layers, and missing or slow tiles retain the continental view.
+
+Regional archives use their source extent. An unusable center or the default
+zero longitude, latitude, and zoom falls back to the archive extent. Records
+with several map sources retain their combined coverage. Search and the
+Location panel use the record's original geometry.
+
 ## Basemap controls
 
 The top-right controls start with zoom and compass, then fullscreen, then the

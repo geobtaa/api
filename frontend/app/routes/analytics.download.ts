@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { publishedDownload } from '../lib/published-analytics.server';
 import path from 'node:path';
 import type { LoaderFunctionArgs } from 'react-router';
 import {
@@ -20,9 +20,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     });
   }
   try {
-    const bytes = await readFile(
-      path.resolve('private-analytics-reports', resource)
-    );
+    const bytes = await publishedDownload(resource);
     return new Response(bytes, {
       headers: {
         ...analyticsHeaders,

@@ -1,3 +1,4 @@
+import { centerRegionalPreview } from '../../utils/regionalOpeningCamera';
 import { frameViewerRecord } from '../../utils/mapFraming';
 import {
   toAardvarkRecord,
@@ -66,6 +67,7 @@ function ContentViewer({
   useEffect(() => {
     const viewerElement = viewerRef.current;
     let cancelled = false;
+    const openingCamera = new AbortController();
     let activePreview: PreviewSelection | null = null;
     const images = new Map<string, ImageSelection>();
     const recordId = String(data.attributes.ogm?.id ?? data.id ?? '');
@@ -151,7 +153,19 @@ function ContentViewer({
         viewerElement.setAttribute('light-basemap', basemap);
         viewerElement.setAttribute('dark-basemap', basemap);
         const record = new OgmRecord(toAardvarkRecord(data));
-        const framed = await frameViewerRecord(record, resourcesFor(record));
+        const resources = resourcesFor(record);
+        const framed = await frameViewerRecord(
+          record,
+          resources,
+          (latitude, bounds, url) =>
+            centerRegionalPreview(
+              viewerElement,
+              url,
+              latitude,
+              bounds,
+              openingCamera.signal
+            )
+        );
         if (cancelled) return;
         await viewerElement.loadRecord(framed);
       } catch (viewerError) {
@@ -171,6 +185,7 @@ function ContentViewer({
 
     return () => {
       cancelled = true;
+      openingCamera.abort();
       removeViewerListeners?.();
       setHeaderTabs?.(null);
     };

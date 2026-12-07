@@ -135,3 +135,24 @@ async def test_oversized_token_is_not_sent_to_cloudflare(monkeypatch, verificati
     result = await service.verify_token("x" * 2049, request)
     assert result.status_code == 400
     assert not result.success
+
+
+@pytest.mark.asyncio
+async def test_expired_signed_session_and_legacy_session(monkeypatch, verification):
+    from unittest.mock import AsyncMock
+
+    service, request = verification
+    service.session_ttl_seconds = -1
+    token = await service.create_session(request)
+    redis = AsyncMock()
+    monkeypatch.setattr(service, "_redis", lambda: redis)
+    monkeypatch.setattr(service, "extract_session_token", lambda _request: token)
+    assert not await service.is_session_valid(request)
+    redis.exists.assert_not_called()
+
+    token = "a" * 43
+    redis.exists.return_value = 1
+    assert await service.is_session_valid(request)
+    redis.exists.assert_awaited_once_with(service._session_key(token))
+    redis.exists.side_effect = ConnectionError("offline")
+    assert not await service.is_session_valid(request)

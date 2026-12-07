@@ -4,6 +4,27 @@ The authenticated `/analytics` landing page shows the selected month’s highlig
 An analytics-specific header replaces the Geoportal search form and navigation,
 with a single link back to the Geoportal. Only the selected report is rendered.
 
+The period selector defaults to the latest verified month. Each publication includes
+that month's reports, updated comparisons, and cumulative rankings calculated from
+the preserved inputs. The authenticated page and downloads read the active snapshot.
+Local development falls back to the bundled July–October 2026 data.
+
+## November 2026
+
+November records cover all 30 UTC dates in each of the four sources. The source
+counts are 6,110,849 API requests, 6,830 searches, 113,216 search appearances, and
+13,686 interaction events. The events include 9,612 resource views, 901 source-site
+clicks, and 757 download clicks. There were 6,058 distinct engaged visit tokens.
+November is the first full month with the expanded server-side API request logging
+introduced October 14.
+
+The publisher verifies archived source receipts, reconciles daily and monthly
+counts, checks the generated dashboard against its downloads, and activates the
+generation in one filesystem operation. A failed validation leaves readers on the
+previous generation. The restricted operations guide covers scheduling and storage.
+
+### Bundled snapshot reference
+
 Report links preserve selection in the URL and support reloads and browser history:
 
 | URL                                       | Report                                               | Period           |
@@ -986,3 +1007,18 @@ formatted as a percentage. Rank by that ratio, then higher view count
 and resource ID for stable ties. The higher-ratio list requires a click. Ratios
 can exceed 100% and do not measure visit conversion or record quality. No new
 tracking or backend endpoint is introduced.
+
+## Frontend crawler traffic
+
+Beginning with December 2026, the monthly Platform report includes daily UTC
+counts of frontend GETs to single resource pages. All HTTP statuses count.
+Nginx classifies the user agent into a fixed family at request time. A resource
+page can make multiple internal API calls. This panel counts the incoming page
+request once. Other traffic includes browsers and unidentified automation.
+
+The report shows coverage in distinct UTC minutes with observed resource
+traffic or a health check. A missing day displays unavailable counts. Totals
+and percentages use observed requests, including those on partial days.
+Earlier snapshots can be read without this section. The local classifier,
+rollup and publication regression tests are in
+`backend/tests/scripts/test_frontend_crawlers.py`.
