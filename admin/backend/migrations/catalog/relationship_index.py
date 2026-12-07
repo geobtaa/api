@@ -8,6 +8,7 @@ USING_GIN = (
 
 # A populated catalog may already have the index from an online build.
 # IF NOT EXISTS alone would silently accept an invalid or differently defined index.
+# PostgreSQL can display this session's temporary schema as pg_temp in pg_get_indexdef.
 UPGRADE = (
     f"CREATE INDEX IF NOT EXISTS {INDEX_NAME} ON resources {USING_GIN}",
     f"""DO $$ BEGIN
@@ -16,8 +17,12 @@ UPGRADE = (
             JOIN pg_namespace n ON n.oid = t.relnamespace
             WHERE i.indrelid = 'resources'::regclass AND i.indexrelid = '{INDEX_NAME}'::regclass
               AND i.indisvalid AND i.indisready
-              AND pg_get_indexdef(i.indexrelid) = format(
-                  'CREATE INDEX {INDEX_NAME} ON %I.%I {USING_GIN}', n.nspname, t.relname)
+              AND EXISTS (
+                  SELECT FROM unnest(ARRAY[n.nspname::text,
+                      CASE WHEN n.oid=pg_my_temp_schema() THEN 'pg_temp' END]) AS ns(name)
+                  WHERE ns.name IS NOT NULL AND pg_get_indexdef(i.indexrelid) = format(
+                      'CREATE INDEX {INDEX_NAME} ON %I.%I {USING_GIN}', ns.name, t.relname)
+              )
         ) THEN
             RAISE EXCEPTION 'Invalid or unexpected index definition for {INDEX_NAME}';
         END IF;

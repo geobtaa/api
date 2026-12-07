@@ -18,7 +18,11 @@ from sqlalchemy import (
 )
 from sqlalchemy.sql import func
 
+from app.geomg import geomg_v2_enabled
+
 metadata = MetaData()
+
+GEOMG_V2_ENABLED = geomg_v2_enabled()
 
 resources = Table(
     "resources",
@@ -109,6 +113,7 @@ resources = Table(
     Column("date_modified_dtsi", TIMESTAMP),
     Column("geomg_id_s", String),
     Column("publication_state", String),
+    *([Column("lock_version", Integer)] if GEOMG_V2_ENABLED else []),
     Column("import_id", String),
 )
 
