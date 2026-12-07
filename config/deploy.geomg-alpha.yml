@@ -41,8 +41,6 @@ env:
     APP_ENV: development
     IS_DOCKER: "true"
     PYTHONPATH: /app/backend
-    GEOMG_ADMIN_ENABLED: "true"
-    GEOMG_CATALOG_ENABLED: "true"
     GEOMG_CANDIDATE_ID: <%= ENV.fetch("GEOMG_CANDIDATE_ID", "geomg_alpha_dev2") %>
     GEOMG_CANDIDATE_API_ORIGIN: http://geospatial-api-alpha:8000
     ELASTICSEARCH_URL: http://geospatial-api-geomg-alpha-elasticsearch:9200
