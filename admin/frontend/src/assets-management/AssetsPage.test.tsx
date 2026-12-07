@@ -65,6 +65,50 @@ it('shows adopted file details, the encoded parent link and read-only inventory'
   );
 });
 
+it('shows a bridge original without offering file edits in a pilot Set', async () => {
+  const asset = {
+    asset_id: null,
+    bridge_row_id: 21,
+    legacy_id: 'rails-21',
+    resource_id: 'map',
+    set_id: 'pilot',
+    title: 'Bridge original',
+    filename: 'map.zip',
+    original_url: 'https://example.test/map.zip',
+    checksums: {},
+    derivatives: {},
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      async (url: string) =>
+        new Response(
+          JSON.stringify(
+            url.endsWith('/options')
+              ? {
+                  sets: [{ set_id: 'pilot', title: 'Pilot' }],
+                  types: [],
+                  manifest: false,
+                }
+              : { items: [asset], total: 1, limit: 25, offset: 0 }
+          )
+        )
+    )
+  );
+  render(
+    <MemoryRouter>
+      <AssetsPage />
+    </MemoryRouter>
+  );
+  fireEvent.click(await screen.findByText('Details and actions'));
+  expect(screen.getByRole('link', { name: 'map.zip' })).toHaveAttribute(
+    'href',
+    asset.original_url
+  );
+  expect(screen.queryByText('File key')).toBeNull();
+  expect(screen.queryByText('Save asset')).toBeNull();
+});
+
 it('announces manifest errors and withholds confirmation until every row is valid', async () => {
   vi.stubGlobal(
     'fetch',

@@ -139,6 +139,25 @@ async def test_adoption_and_removal(api, database_engine, monkeypatch):
             text("""INSERT INTO resource_assets(resource_id,bridge_asset_id,title,
             position,file_url) VALUES('editor/test','legacy-1','Test image',3,'https://example.test/file')""")
         )
+    # Before adoption the live bridge owns the attachment. Inventory reads do
+    # not freeze its metadata, grant access to other Sets, or enable edits.
+    for query in ({"q": "legacy-1"}, {"q": "file"}, {"resource_id": "editor/test"}):
+        listing = (await client.get(BASE, params=query)).json()
+        assert listing["total"] == 1
+        observed = listing["items"][0]
+        assert observed["asset_id"] is None and observed["version_id"] is None
+        assert observed["bridge_row_id"] and observed["filename"] == "file"
+        assert observed["original_url"] == "https://example.test/file"
+    assert (await client.get(BASE, params={"inbox": "true"})).json()["total"] == 0
+    actor = actors[0]
+    actors[0] = replace(actor, set_ids=frozenset())
+    assert (await client.get(BASE)).json()["total"] == 0
+    actors[0] = actor
+    async with database_engine.begin() as conn:
+        assert not await conn.scalar(text("SELECT count(*) FROM asset_managed_resources"))
+        await conn.execute(text("UPDATE resource_assets SET label='Bridge update'"))
+    assert (await client.get(BASE)).json()["items"][0]["label"] == "Bridge update"
+    async with database_engine.begin() as conn:
         for i in range(2):
             stats = await inventory.adopt(
                 conn,

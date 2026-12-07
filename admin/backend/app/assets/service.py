@@ -136,36 +136,6 @@ def exposed(row):
     }
 
 
-async def page(conn, actor, q, rid, inbox, offset, limit):
-    where = " WHERE NOT a.removed AND " + SCOPE
-    params = {**scope(actor), "limit": limit, "offset": offset}
-    if q:
-        where += """ AND (a.asset_id::text=:q OR a.legacy_id=:q OR a.friendly_id=:q OR
-            a.resource_id=:q OR strpos(lower(v.filename),lower(:q))>0 OR
-            strpos(lower(a.title),lower(:q))>0 OR
-                to_char(a.created_at AT TIME ZONE 'UTC','YYYY-MM-DD')=:q)"""
-        params["q"] = q
-    if rid is not None:
-        where += " AND a.resource_id=:rid"
-        params["rid"] = rid
-    if inbox:
-        where += " AND a.resource_id IS NULL"
-    total = await conn.scalar(
-        text("SELECT count(*) FROM (" + FILE_SELECT + where + ") inventory"), params
-    )
-    ordering = "a.position,a.attachment_id,a.asset_id" if rid else "a.created_at DESC,a.asset_id"
-    rows = await conn.execute(
-        text(FILE_SELECT + where + " ORDER BY " + ordering + " LIMIT :limit OFFSET :offset"),
-        params,
-    )
-    return {
-        "items": [exposed(r) for r in rows.mappings()],
-        "total": total,
-        "offset": offset,
-        "limit": limit,
-    }
-
-
 def public_url(asset):
     if asset["original_url"]:
         return asset["original_url"]
