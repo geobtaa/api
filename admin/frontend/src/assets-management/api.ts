@@ -7,6 +7,8 @@ export type Asset = {
   legacy_id: string | null;
   friendly_id: string | null;
   resource_id: string | null;
+  resource_title: string | null;
+  resource_thumbnail_url: string | null;
   set_id: string;
   filename: string;
   title: string;

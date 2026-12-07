@@ -1,9 +1,14 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { AssetsPage } from './AssetsPage';
 import { resourcePath } from '../urlIds';
 
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute('open', '');
+  };
+});
 afterEach(() => vi.unstubAllGlobals());
 
 it('shows adopted file details, the encoded parent link and read-only inventory', async () => {
@@ -14,6 +19,7 @@ it('shows adopted file details, the encoded parent link and read-only inventory'
     title: 'Lake survey',
     legacy_id: 'rails-id',
     resource_id: 'maps/lake',
+    resource_title: 'Lake maps',
     label: 'Survey data',
     thumbnail: false,
     position: 3,
@@ -42,19 +48,22 @@ it('shows adopted file details, the encoded parent link and read-only inventory'
     </MemoryRouter>
   );
   expect(
-    await screen.findByRole('link', { name: 'maps/lake' })
+    await screen.findByRole('link', { name: 'Lake maps' })
   ).toHaveAttribute('href', resourcePath('maps/lake'));
-  fireEvent.click(screen.getByText('Details and actions'));
-  expect(screen.getByText('observed')).toBeVisible();
-  expect(screen.getByRole('link', { name: 'lake.zip' })).toHaveAttribute(
-    'href',
-    item.original_url
-  );
+  expect(
+    screen.getByRole('link', { name: 'Open original lake.zip' })
+  ).toHaveAttribute('href', item.original_url);
+  expect(
+    screen.getByRole('img', { name: 'Preview of lake.zip' })
+  ).toHaveAttribute('src', item.derivatives.preview);
   expect(screen.getByRole('link', { name: 'preview' })).toHaveAttribute(
     'href',
     item.derivatives.preview
   );
   expect(screen.queryByRole('link', { name: 'incomplete' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Details for lake.zip' }));
+  expect(screen.getByRole('dialog')).toBeVisible();
+  expect(screen.getByText('observed')).toBeVisible();
   expect(screen.queryByText('Save asset')).toBeNull();
   fireEvent.change(screen.getByRole('textbox', { name: 'Search assets' }), {
     target: { value: 'rails-id' },
@@ -73,6 +82,7 @@ it('shows a bridge original without offering file edits in a pilot Set', async (
     resource_id: 'map',
     set_id: 'pilot',
     title: 'Bridge original',
+    resource_thumbnail_url: 'https://example.test/resource.jpg',
     filename: 'map.zip',
     original_url: 'https://example.test/map.zip',
     checksums: {},
@@ -100,13 +110,62 @@ it('shows a bridge original without offering file edits in a pilot Set', async (
       <AssetsPage />
     </MemoryRouter>
   );
-  fireEvent.click(await screen.findByText('Details and actions'));
-  expect(screen.getByRole('link', { name: 'map.zip' })).toHaveAttribute(
-    'href',
-    asset.original_url
-  );
+  expect(await screen.findByText('Resource preview')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'List' }));
+  expect(
+    screen.getByRole('link', { name: 'Open original map.zip' })
+  ).toHaveAttribute('href', asset.original_url);
+  fireEvent.click(screen.getByRole('button', { name: 'Details for map.zip' }));
   expect(screen.queryByText('File key')).toBeNull();
   expect(screen.queryByText('Save asset')).toBeNull();
+});
+
+it('previews small originals and recovers from unavailable images', async () => {
+  const item = {
+    asset_id: null,
+    bridge_row_id: 4,
+    resource_id: 'map',
+    title: 'Map',
+    filename: 'map.png',
+    media_type: 'image/png',
+    byte_count: 300,
+    original_url: 'https://example.test/original',
+    resource_thumbnail_url: 'https://example.test/context',
+    checksums: {},
+    derivatives: { thumb: 'https://example.test/small' },
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      async (url: string) =>
+        new Response(
+          JSON.stringify(
+            url.endsWith('/options')
+              ? { sets: [], types: [], manifest: false }
+              : { items: [item], total: 1, limit: 25, offset: 0 }
+          )
+        )
+    )
+  );
+  render(
+    <MemoryRouter>
+      <AssetsPage />
+    </MemoryRouter>
+  );
+  const preview = await screen.findByRole('img', {
+    name: 'Preview of map.png',
+  });
+  expect(preview).toHaveAttribute('src', item.derivatives.thumb);
+  fireEvent.error(preview);
+  expect(preview).toHaveAttribute('src', item.original_url);
+  fireEvent.error(preview);
+  expect(screen.getByText('Resource preview')).toBeVisible();
+  expect(preview).toHaveAttribute('src', item.resource_thumbnail_url);
+  fireEvent.error(preview);
+  expect(screen.queryByRole('img')).toBeNull();
+  expect(
+    screen.getByRole('link', { name: 'Open original map.png' })
+  ).toBeVisible();
 });
 
 it('announces manifest errors and withholds confirmation until every row is valid', async () => {

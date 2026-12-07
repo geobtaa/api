@@ -1,6 +1,6 @@
 # GEOMG asset management
 
-Open **Assets** in GEOMG to search by filename, title, GEOMG or Rails identifier, parent Resource ID, or UTC creation date in YYYY-MM-DD form. The Resource editor’s **Assets** section opens its ordered inventory. Details include the original file, available derivatives, label, type, position, thumbnail selection and integrity evidence. Staff can compare an adopted asset with Rails using its legacy ID and original URL.
+Open **Assets** in GEOMG to search by filename, title, GEOMG or Rails identifier, parent Resource ID, or UTC creation date in YYYY-MM-DD form. Gallery and List show direct links to each original file and its Resource. Small web images and available derivatives preview inline. For other formats, a labeled Resource preview provides context when the parent has a thumbnail. **Details** opens identifiers, integrity information and permitted editing actions. The Resource editor’s **Assets** section shows its ordered attachments. Details include the original file, available derivatives, label, type, position, thumbnail selection and integrity evidence. Staff can compare an adopted asset with Rails using its legacy ID and original URL.
 
 The inventory includes current Kithe Bridge attachments before adoption. Staff can inspect and search these rows within their Resource scope. A bridge refresh updates what appears here. A file key and editing actions become available through GEOMG ownership and the pilot write settings.
 

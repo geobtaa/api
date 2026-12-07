@@ -145,9 +145,20 @@ async def test_adoption_and_removal(api, database_engine, monkeypatch):
         listing = (await client.get(BASE, params=query)).json()
         assert listing["total"] == 1
         observed = listing["items"][0]
+        assert observed["resource_title"] == "Original title"
         assert observed["asset_id"] is None and observed["version_id"] is None
         assert observed["bridge_row_id"] and observed["filename"] == "file"
         assert observed["original_url"] == "https://example.test/file"
+    async with database_engine.begin() as conn:
+        await conn.execute(
+            text("""INSERT INTO resource_assets(resource_id,bridge_asset_id,title,
+            thumbnail,file_mime_type,file_size,file_url) VALUES('editor/test','test-thumb',
+            'Thumbnail',true,'image/png',2048,'https://example.test/thumb.png')""")
+        )
+    observed = (await client.get(BASE, params={"q": "legacy-1"})).json()["items"][0]
+    assert observed["resource_thumbnail_url"] == "https://example.test/thumb.png"
+    async with database_engine.begin() as conn:
+        await conn.execute(text("DELETE FROM resource_assets WHERE bridge_asset_id='test-thumb'"))
     assert (await client.get(BASE, params={"inbox": "true"})).json()["total"] == 0
     actor = actors[0]
     actors[0] = replace(actor, set_ids=frozenset())
