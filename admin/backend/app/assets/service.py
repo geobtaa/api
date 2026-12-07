@@ -179,10 +179,11 @@ def display_size(size):
     if size == 1:
         return "1 Byte"
     value = float(size)
-    for unit in ("Bytes", "KB", "MB", "GB", "TB"):
-        if value < 1024 or unit == "TB":
+    for unit in ("Bytes", "KB", "MB", "GB"):
+        if value < 1024:
             return f"{float(f'{value:.3g}'):g} {unit}"
         value /= 1024
+    return f"{float(f'{value:.3g}'):g} TB"
 
 
 async def record_change(conn, actor, actor_id, r, aid, version, *, update_size):

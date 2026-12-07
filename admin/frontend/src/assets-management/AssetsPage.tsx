@@ -7,6 +7,22 @@ import { Uploads } from './Uploads';
 import { Manifest } from './Manifest';
 import { base, mutate, errorMessage, type Asset, type Options } from './api';
 
+function externalFileUrl(value: string) {
+  try {
+    const url = new URL(value);
+    if (url.protocol === 'https:' || url.protocol === 'http:') return url.href;
+  } catch {
+    // Imported locations can be incomplete. Keep their labels readable.
+  }
+  return undefined;
+}
+
+function originalFileUrl(asset: Asset) {
+  return asset.original_url
+    ? externalFileUrl(asset.original_url)
+    : appUrl(base + '/' + asset.asset_id + '/file');
+}
+
 function AssetDetails({
   asset,
   options,
@@ -19,7 +35,7 @@ function AssetDetails({
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [remove, setRemove] = useState(false);
-  const file = appUrl(base + '/' + asset.asset_id + '/file');
+  const file = originalFileUrl(asset);
   const canEdit = options.sets.some((s) => s.set_id === asset.set_id);
   async function save(data: FormData) {
     setBusy(true);
@@ -70,9 +86,7 @@ function AssetDetails({
         {asset.original_url && (
           <>
             <dt>Original URL</dt>
-            <dd>
-              <a href={asset.original_url}>{asset.original_url}</a>
-            </dd>
+            <dd>{asset.original_url}</dd>
           </>
         )}
         <dt>Integrity</dt>
@@ -87,7 +101,7 @@ function AssetDetails({
           <div key={name}>
             <dt>Derivative</dt>
             <dd>
-              <a href={url}>{name}</a>
+              <a href={externalFileUrl(url)}>{name}</a>
             </dd>
           </div>
         ))}
@@ -97,7 +111,7 @@ function AssetDetails({
       {asset.has_preview && (
         <img
           loading="lazy"
-          src={file + '?preview=true'}
+          src={appUrl(base + '/' + asset.asset_id + '/file?preview=true')}
           width="128"
           alt={'Preview of ' + asset.title}
         />
@@ -233,9 +247,7 @@ export function ResourceAssets({
               <ol>
                 {page.items.map((a) => (
                   <li key={a.asset_id}>
-                    <a href={appUrl(base + '/' + a.asset_id + '/file')}>
-                      {a.label || a.filename}
-                    </a>
+                    <a href={originalFileUrl(a)}>{a.label || a.filename}</a>
                     {a.thumbnail ? ' · Thumbnail' : ''}
                   </li>
                 ))}

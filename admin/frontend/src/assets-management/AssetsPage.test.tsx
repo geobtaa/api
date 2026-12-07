@@ -18,7 +18,10 @@ it('shows adopted file details, the encoded parent link and read-only inventory'
     thumbnail: false,
     position: 3,
     checksums: { md5: 'test' },
-    derivatives: {},
+    derivatives: {
+      preview: 'https://example.test/thumb.jpg',
+      incomplete: 'thumb',
+    },
     integrity: 'observed',
     original_url: 'https://example.test/lake.zip',
   };
@@ -45,8 +48,13 @@ it('shows adopted file details, the encoded parent link and read-only inventory'
   expect(screen.getByText('observed')).toBeVisible();
   expect(screen.getByRole('link', { name: 'lake.zip' })).toHaveAttribute(
     'href',
-    '/api/v1/admin/assets/key/file'
+    item.original_url
   );
+  expect(screen.getByRole('link', { name: 'preview' })).toHaveAttribute(
+    'href',
+    item.derivatives.preview
+  );
+  expect(screen.queryByRole('link', { name: 'incomplete' })).toBeNull();
   expect(screen.queryByText('Save asset')).toBeNull();
   fireEvent.change(screen.getByRole('textbox', { name: 'Search assets' }), {
     target: { value: 'rails-id' },

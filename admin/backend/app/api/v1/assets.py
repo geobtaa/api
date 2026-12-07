@@ -250,13 +250,9 @@ async def file(aid: UUID, actor: Staff, database: Database, preview: bool = Fals
     async with database.connect() as conn:
         a = await service.get(conn, actor, aid)
     key = a["preview_key"] if preview else a["object_key"]
-    url = (
-        await asyncio.to_thread(storage.signed_url, key, preview, a["filename"])
-        if key
-        else a["original_url"]
-    )
-    if not url or preview and not key:
+    if not key:
         raise DomainError(404, "not_found", "File unavailable")
+    url = await asyncio.to_thread(storage.signed_url, key, preview, a["filename"])
     return RedirectResponse(url, headers={"Cache-Control": "private, no-store"})
 
 

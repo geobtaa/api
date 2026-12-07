@@ -100,6 +100,11 @@ async def test_inbox_manifest_and_retry(api, database_engine, monkeypatch):
         "signed_url",
         lambda key, preview, filename: "https://objects.example.test/" + filename,
     )
+    staff = await client.get(f"{BASE}/{keys[0]}/file", follow_redirects=False)
+    assert (
+        staff.status_code == 307
+        and staff.headers["location"] == "https://objects.example.test/same.txt"
+    )
     public = "/api/v1/asset-files/" + str(keys[0])
     response = await client.get(public, follow_redirects=False)
     assert response.status_code == 307 and response.headers["location"].endswith("/same.txt")
@@ -158,6 +163,8 @@ async def test_adoption_and_removal(api, database_engine, monkeypatch):
         and a["position"] == 3
         and a["original_url"] == "https://example.test/file"
     )
+    file = await client.get(f"{BASE}/{a['asset_id']}/file", follow_redirects=False)
+    assert file.status_code == 404 and "location" not in file.headers
     payload = dict(
         revision=1,
         title="Renamed",
@@ -189,17 +196,15 @@ async def test_move_rechecks_both_sets_and_refreshes_both_public_resources(
 ):
     from sqlalchemy import select, update
     from test_managing_sets import create
-    from test_resources import BASE as resources_api
-    from test_resources import preview
 
     from app.resources.models import projection_requests, resources
 
     client, actors, source, record = await seed(api)
     dest = await create(client, set_id="second")
-    payload, _ = await preview(client, dest, [{**record, "id": "other"}])
-    assert (await client.post(resources_api + "/imports", headers=headers(), json=payload)).json()[
-        "created"
-    ] == 1
+    payload, _ = await test_resources.preview(client, dest, [{**record, "id": "other"}])
+    assert (
+        await client.post(test_resources.BASE + "/imports", headers=headers(), json=payload)
+    ).json()["created"] == 1
     sid = source["set_id"]
     monkeypatch.setenv("ASSET_WRITE_SETS", sid + ",second")
     actors[0] = replace(
@@ -276,8 +281,6 @@ async def test_manifest_rechecks_versions_and_retries_unsuccessful_rows(
     api, database_engine, monkeypatch
 ):
     from sqlalchemy import update
-    from test_resources import BASE as resources_api
-    from test_resources import preview
 
     from app.resources.models import resources
 
@@ -289,8 +292,8 @@ async def test_manifest_rechecks_versions_and_retries_unsuccessful_rows(
     monkeypatch.setenv("ASSET_WRITE_SETS", sid)
     monkeypatch.setenv("ASSET_MANIFEST_ENABLED", "true")
     monkeypatch.setenv("ASSET_DELIVERY_BASE", "https://example.test/files")
-    payload, _ = await preview(client, scope, [{**record, "id": "other"}])
-    await client.post(resources_api + "/imports", headers=headers(), json=payload)
+    payload, _ = await test_resources.preview(client, scope, [{**record, "id": "other"}])
+    await client.post(test_resources.BASE + "/imports", headers=headers(), json=payload)
     keys = [uuid4(), uuid4()]
     async with database_engine.begin() as conn:
         for key in keys:
