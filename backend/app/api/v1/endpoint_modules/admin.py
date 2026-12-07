@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from app.api.v1.auth import verify_credentials
 from app.api.v1.utils import create_response, sanitize_for_json
+from app.geomg import geomg_v2_enabled
 from app.security_utils import require_safe_filename
 from app.services.admin_service import (
     AdminService,
@@ -958,5 +959,7 @@ async def download_ogm_dump_file(run_id: int, filename: str):
     return FileResponse(str(candidate), media_type=media_type, filename=safe_filename)
 
 
-if os.getenv("KAMAL_DEST") != "dev2":
+if not geomg_v2_enabled() and not (
+    os.getenv("KAMAL_DEST") == "dev2" and os.getenv("KITHE_BRIDGE_URL") == ""
+):
     router.include_router(bridge_router)

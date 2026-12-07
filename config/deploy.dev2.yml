@@ -1,3 +1,4 @@
+<% geomg_v2_enabled = ENV.fetch('GEOMG_V2_ENABLED', 'true') == 'true' %>
 # Destination: dev2 — New dev server
 # Merged with config/deploy.yml when using: kamal deploy -d dev2
 
@@ -43,18 +44,19 @@ env:
     APP_ENV: development
     APP_REVISION: "<%= ENV.fetch('APP_REVISION') { ENV.fetch('KAMAL_VERSION') { `git rev-parse --verify HEAD`.strip } } %>"
     KAMAL_DEST: dev2
-    GEOMG_ADMIN_ENABLED: "true"
-    GEOMG_CATALOG_ENABLED: "true"
+    GEOMG_V2_ENABLED: "<%= geomg_v2_enabled %>"
+<% if geomg_v2_enabled %>
     ELASTICSEARCH_URL: http://geospatial-api-geomg-alpha-elasticsearch:9200
     ELASTICSEARCH_INDEX: geomg_alpha_dev2_v2
     SEARCH_RELEVANCE_VERSION: v2
     # Use the namespace invalidated by the dev2 GEOMG projector after staff edits.
     RESOURCE_REPRESENTATION_CACHE_VERSION: geomg_alpha_dev2_release_20261120
     CACHE_APP_VERSION: geomg_alpha_dev2_release_20261120
+<% end %>
+    KITHE_BRIDGE_URL: ""
     STATIC_MAP_RENDERER_URL: http://btaa-map-renderer-positron:8080
     STATIC_MAP_RENDER_REVISION: openfreemap-positron-native-v1
     STATIC_MAP_STYLE_URL: https://tiles.openfreemap.org/styles/positron
-    KITHE_BRIDGE_URL: ""
     APPSIGNAL_ACTIVE: "true"
     APPSIGNAL_APP_ENV: development
     APPSIGNAL_APP_NAME: "BTAA Geospatial API - Development"

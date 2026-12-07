@@ -49,6 +49,7 @@ from app.api.errors import (
 from app.api.ogc import router as ogc_router
 from app.api.v1.endpoints import router as public_router
 from app.elasticsearch import close_elasticsearch, init_elasticsearch
+from app.geomg import geomg_v2_enabled
 from app.middleware.rate_limit_middleware import RateLimitMiddleware
 from app.middleware.turnstile_middleware import TurnstileMiddleware
 from app.services.sitemap_service import (
@@ -131,6 +132,14 @@ async def lifespan(app: FastAPI):
         # Log a safe, redacted view of the database URL for easier diagnosis
         logger.error("Failed to connect to database: %s", str(e))
         raise
+
+    if os.getenv("KAMAL_DEST") == "dev2" and not geomg_v2_enabled():
+        # Legacy reads include every row. Never serve drafts from an adopted catalog.
+        if await database.fetch_val(
+            "SELECT to_regclass('public.geomg_alembic_version') IS NOT NULL"
+        ):
+            await database.disconnect()
+            raise RuntimeError("Disabled GEOMG v2 requires the legacy catalog on dev2")
 
     try:
         await init_elasticsearch()

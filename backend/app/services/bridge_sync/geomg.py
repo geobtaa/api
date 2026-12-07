@@ -14,6 +14,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 import requests
 
+from app.geomg import geomg_v2_enabled
 from app.services.bridge_sync.client import KitheBridgeClient
 
 
@@ -125,8 +126,8 @@ def sync_candidate(client, target, credential, directory, *, candidate_id, budge
 
 
 def run():
-    if os.getenv("KAMAL_DEST") != "dev2":
-        raise RuntimeError("Candidate Bridge requires dev2")
+    if not geomg_v2_enabled():
+        raise RuntimeError("Candidate Bridge requires the enabled dev2 GEOMG catalog")
     client = KitheBridgeClient()
     origin = urlsplit(client.base_url)
     if origin.scheme != "https" or origin.hostname != "geomg.lib.umn.edu" or not client.verify_ssl:

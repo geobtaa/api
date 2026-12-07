@@ -7,6 +7,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
+from app.geomg import geomg_v2_enabled
 from app.services.distribution_repository import DistributionContext
 from app.services.ogm_field_mapper import OGMFieldMapper
 
@@ -148,7 +149,7 @@ class ResourcePresenter:
             "meta": {
                 **(
                     {"catalogVersion": resource_data["lock_version"]}
-                    if "lock_version" in resource_data
+                    if "lock_version" in resource_data and geomg_v2_enabled()
                     else {}
                 ),
                 "@context": "https://gin.btaa.org/ld/contexts/ogm-aardvark-btaa.context.jsonld",

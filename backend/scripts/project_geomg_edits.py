@@ -10,6 +10,7 @@ import httpx
 from sqlalchemy import text
 
 from app.elasticsearch.client import es
+from app.geomg import geomg_v2_enabled
 from app.services.bridge_sync.cache_refresh import refresh_cache_for_changed_resources
 from app.services.bridge_sync.search_index import index_changed_resources
 from app.services.relationship_sync import sync_relationships_for_resource_ids
@@ -122,7 +123,7 @@ async def deliver_one(client, live_headers=None, baseline_end=None):
 
 
 async def main():
-    if os.getenv("KAMAL_DEST") != "dev2" or os.getenv("GEOMG_CATALOG_ENABLED") != "true":
+    if not geomg_v2_enabled():
         raise RuntimeError("GEOMG projection requires the dev2 candidate catalog")
     if not os.environ.get("ELASTICSEARCH_INDEX", "").startswith("geomg_alpha_"):
         raise RuntimeError("Candidate index required")

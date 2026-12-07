@@ -31,7 +31,9 @@ def test_local_mode_is_explicit():
 
 @pytest.mark.integration
 async def test_alpha_accounts(database_engine, set_api_fixture):
-    settings = replace(make_settings(), auth_mode="local-password", app_env="dev2")
+    settings = replace(
+        make_settings(), auth_mode="local-password", app_env="dev2", geomg_v2_enabled=True
+    )
     app = create_app(settings=settings)
     app.state.database_engine = database_engine
     transport = httpx2.ASGITransport(app=app, root_path="/admin")

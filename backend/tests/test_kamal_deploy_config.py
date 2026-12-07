@@ -241,3 +241,17 @@ def test_dev2_regular_release_omits_the_cutover_credential():
     dev2 = _load_deploy_config("config/deploy.dev2.yml")["env"]
     assert set(dev2["secret"]) == set(base) - {"KITHE_BRIDGE_TOKEN"}
     assert dev2["clear"]["KITHE_BRIDGE_URL"] == ""
+
+
+def test_geomg_alpha_opt_in_is_confined_to_dev2():
+    base = _load_deploy_config("config/deploy.yml")["env"]["clear"]
+    assert base["GEOMG_V2_ENABLED"] == "false"
+    for destination in ("dev1", "prd"):
+        overrides = _load_deploy_config(f"config/deploy.{destination}.yml")["env"]["clear"]
+        assert (base | overrides)["GEOMG_V2_ENABLED"] == "false"
+    for profile in (
+        "config/deploy.dev2.yml",
+        "config/deploy.geomg-alpha.dev2.yml",
+        "admin/config/deploy.alpha.dev2.yml",
+    ):
+        assert "GEOMG_V2_ENABLED" in _load_deploy_config(profile)["env"]["clear"]

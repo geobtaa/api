@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 
+from app.geomg import geomg_v2_enabled
 from app.tasks.bridge_sync import _bridge_sync_all_async, bridge_sync_all
 
 
@@ -21,7 +22,7 @@ async def _run_inline(**kwargs) -> dict:
 
 
 def main() -> None:
-    if os.getenv("GEOMG_CATALOG_ENABLED") == "true":
+    if geomg_v2_enabled():
         from app.services.bridge_sync.geomg import run
 
         print(json.dumps(run()))

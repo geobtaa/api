@@ -97,7 +97,7 @@ async def test_public_catalog_hides_drafts_before_serving_resource_routes(monkey
         Column("lock_version", Integer),
     )
     monkeypatch.setattr(routes, "resources", table)
-    monkeypatch.setattr(routes, "GEOMG_CATALOG_ENABLED", True)
+    monkeypatch.setattr(routes, "GEOMG_V2_ENABLED", True)
     engine = create_engine("sqlite://")
     table.metadata.create_all(engine)
     with engine.begin() as conn:

@@ -23,6 +23,7 @@ class Settings:
     dev_auth_permissions: tuple[str, ...] = ()
     auth_session_ttl_seconds: int | None = None
     auth_accepted_contexts: tuple[str, ...] = ()
+    geomg_v2_enabled: bool = False
 
     def __post_init__(self) -> None:
         if self.bridge_token_expires_at and not self.bridge_token_expires_at.tzinfo:
@@ -70,6 +71,7 @@ def get_settings() -> Settings:
     origins = os.getenv("CORS_ORIGINS", "http://localhost:3000")
     auth_mode = os.getenv("AUTH_MODE", "saml").strip().lower()
     return Settings(
+        geomg_v2_enabled=os.getenv("GEOMG_V2_ENABLED") == "true",
         app_env=os.getenv("APP_ENV", "development"),
         app_name=os.getenv("APP_NAME", "GEOMG Admin"),
         app_version=os.getenv("APP_VERSION", "0.1.0"),

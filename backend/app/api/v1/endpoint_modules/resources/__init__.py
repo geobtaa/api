@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 
 from app.api.errors import PUBLIC_ERROR_RESPONSES
-from db.models import GEOMG_CATALOG_ENABLED, resources
+from db.models import GEOMG_V2_ENABLED, resources
 from db.session import async_engine as engine
 from db.session import async_session
 
@@ -18,14 +18,14 @@ load_dotenv()
 def public_catalog_query(*columns):
     """Legacy catalogs retain their existing reads. Unified catalogs also contain staff drafts."""
     query = select(*columns)
-    if GEOMG_CATALOG_ENABLED:
+    if GEOMG_V2_ENABLED:
         query = query.where(resources.c.publication_state == "published")
     return query
 
 
 async def require_published_resource(request: Request):
     identifier = request.path_params.get("id")
-    if identifier is not None and GEOMG_CATALOG_ENABLED:
+    if identifier is not None and GEOMG_V2_ENABLED:
         async with get_async_session() as session:
             query = public_catalog_query(resources.c.id).where(resources.c.id == identifier)
             if await session.scalar(query) is None:

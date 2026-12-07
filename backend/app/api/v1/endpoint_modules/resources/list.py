@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 from app.api.schemas import ResourceCollectionResponse
 from app.api.v1.utils import create_jsonapi_response, process_resource, sanitize_for_json
 from app.services.cache_service import cached_endpoint
-from db.models import GEOMG_CATALOG_ENABLED, resources
+from db.models import GEOMG_V2_ENABLED, resources
 
 from . import (
     LIST_CACHE_TTL,
@@ -19,7 +19,7 @@ from . import (
 
 
 @router.get("/resources/", response_model=ResourceCollectionResponse)
-@cached_endpoint(ttl=LIST_CACHE_TTL, enabled=not GEOMG_CATALOG_ENABLED)
+@cached_endpoint(ttl=LIST_CACHE_TTL, enabled=not GEOMG_V2_ENABLED)
 async def list_resources(
     request: Request,
     skip: int = 0,

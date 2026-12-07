@@ -123,15 +123,25 @@ def test_openapi_is_typed_resourceful_and_explicit_about_security():
         assert "/api/v1/admin/contracts/" + domain in paths
 
 
-def test_production_has_no_development_routes_or_projection():
-    app = create_app(settings=replace(make_settings(), app_env="production"))
-    paths = app.openapi()["paths"]
-    assert "/api/v1/admin/resource-fixtures" not in paths
-    assert "/api/v1/admin/resources/bridge/batches" not in paths
+@pytest.mark.parametrize(
+    ("environment", "enabled"), [("production", False), ("production", True), ("dev2", False)]
+)
+def test_disabled_staff_service_exposes_no_routes(environment, enabled, tmp_path):
+    (tmp_path / "index.html").write_text("staff application")
+    app = create_app(
+        settings=replace(make_settings(), app_env=environment, geomg_v2_enabled=enabled),
+        frontend_dist=tmp_path,
+    )
     with TestClient(app) as client:
-        for path in ["/api/v1/admin/projections/sources", "/api/v1/admin/resource-fixtures"]:
+        for path in (
+            "/",
+            "/assets/main.js",
+            "/api/docs",
+            "/api/openapi.json",
+            "/api/v1/admin/session",
+        ):
             assert client.get(path).status_code == 404
-        assert client.post("/api/v1/admin/resources/bridge/batches").status_code == 405
+        assert client.post("/api/v1/admin/intake/bridge-batches").status_code == 404
 
 
 def test_authentication_validation_and_http_errors_share_an_envelope():

@@ -122,6 +122,7 @@ async def test_scoped_bridge_conflicts_deletions_pilot_and_replay(api, database_
     settings = replace(
         make_settings(),
         app_env="dev2",
+        geomg_v2_enabled=True,
         auth_mode="local-password",
         bridge_token_sha256=token_hash("test-key"),
         bridge_token_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),

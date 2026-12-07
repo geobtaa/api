@@ -54,6 +54,11 @@ def create_app(
     settings: Settings | None = None,
 ) -> FastAPI:
     app_settings = settings or get_settings()
+    if app_settings.app_env not in {"development", "test"} and not (
+        app_settings.app_env == "dev2" and app_settings.geomg_v2_enabled
+    ):
+        return FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
+
     configured_frontend_dist = os.getenv("FRONTEND_DIST")
     static_root = (
         frontend_dist

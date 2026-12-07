@@ -118,3 +118,18 @@ async def test_adoption_preserves_native_rows_associations_and_dependent_fk():
     finally:
         await control.execute(f'DROP DATABASE IF EXISTS "{name}"')
         await control.close()
+
+
+@pytest.mark.asyncio
+async def test_disabled_dev2_cannot_start_catalog_adoption(monkeypatch):
+    from app.config import get_settings
+    from app.resources.unify import main
+
+    monkeypatch.setenv("APP_ENV", "dev2")
+    monkeypatch.delenv("GEOMG_V2_ENABLED", raising=False)
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(ValueError, match="GEOMG_V2_ENABLED"):
+            await main(None)
+    finally:
+        get_settings.cache_clear()
