@@ -25,7 +25,8 @@ MUTATE = [Depends(mutation_header)]
 
 
 class Upload(BaseModel):
-    set_id: str = Field(min_length=1, max_length=128)
+    set_id: str | None = Field(default=None, min_length=1, max_length=128)
+    resource_id: str | None = Field(default=None, min_length=1, max_length=512)
     filename: str = Field(min_length=1, max_length=255, pattern=r"^[^/\\\x00-\x1f]+$")
     byte_count: int = Field(gt=0)
     sha256: str = Field(pattern="^[a-f0-9]{64}$")
@@ -58,9 +59,10 @@ async def inventory(
     response_model=schemas.Options,
     summary="List permitted asset upload Sets and reference types",
 )
-async def options(actor: Staff, database: Database):
+async def options(actor: Staff, database: Database, resource_id: str | None = None):
     service.scope(actor)
-    allowed = service.allowed_sets() if service.WRITE.issubset(actor.permissions) else set()
+    rollout = service.allowed_sets()
+    allowed = rollout if service.WRITE.issubset(actor.permissions) else set()
     if actor.set_ids is not None:
         allowed = allowed.intersection(actor.set_ids)
     async with database.connect() as conn:
@@ -70,7 +72,17 @@ async def options(actor: Staff, database: Database):
             {"allowed": sorted(allowed)},
         )
         sets = result.mappings().all()
+        can_attach = False
+        if sets and resource_id is not None:
+            try:
+                await service.resource(conn, actor, resource_id)
+                can_attach = True
+            except DomainError as error:
+                if error.status not in (403, 404, 409):
+                    raise
         return {
+            "can_attach": can_attach,
+            "writes_enabled": bool(rollout),
             "download_results": "jobs:artifacts:read" in actor.permissions,
             "sets": sets,
             "types": list(service.TYPES),
@@ -88,11 +100,21 @@ async def options(actor: Staff, database: Database):
 )
 async def begin_upload(cmd: Upload, actor: Staff, database: Database, key: RequestKey):
     async with database.begin() as conn:
-        await service.write_set(conn, actor, cmd.set_id)
+        if cmd.resource_id is not None:
+            parent = await service.resource(conn, actor, cmd.resource_id)
+            set_id = parent["set_id"]
+            if cmd.set_id is not None and cmd.set_id != set_id:
+                raise DomainError(422, "invalid_set", "The inbox must match the Resource")
+        elif cmd.set_id is not None:
+            set_id = cmd.set_id
+            await service.write_set(conn, actor, set_id)
+        else:
+            raise DomainError(422, "missing_destination", "Choose a Resource or a private inbox")
         if cmd.byte_count > storage.limit():
             raise DomainError(422, "invalid_size", "File exceeds the configured limit")
         subject = await actor_identity(conn, actor)
-        data = {**cmd.model_dump(), "key": key, "actor": subject}
+        file_data = {**cmd.model_dump(exclude={"resource_id", "set_id"}), "set_id": set_id}
+        data = {**file_data, "key": key, "actor": subject}
         await conn.execute(
             text("""INSERT INTO asset_uploads(file_key,set_id,actor_id,filename,byte_count,sha256)
             VALUES(:key,:set_id,:actor,:filename,:byte_count,:sha256) ON CONFLICT DO NOTHING"""),
@@ -109,7 +131,7 @@ async def begin_upload(cmd: Upload, actor: Staff, database: Database, key: Reque
             .mappings()
             .first()
         )
-        if not row or any(row[k] != v for k, v in cmd.model_dump().items()):
+        if not row or any(row[k] != v for k, v in file_data.items()):
             raise DomainError(
                 409, "idempotency_conflict", "File key was used for another upload or expired"
             )

@@ -41,11 +41,33 @@ async def test_inbox_manifest_and_retry(api, database_engine, monkeypatch):
             height=None,
         ),
     )
+    resource_destination = {"resource_id": "editor/test"}
+    assert (await client.get(BASE + "/options", params=resource_destination)).json()["can_attach"]
+    file = dict(filename="same.txt", byte_count=100, sha256="a" * 64)
+    for destination, expected in [
+        ({}, 422),
+        ({"resource_id": "missing"}, 404),
+        ({**resource_destination, "set_id": "wrong"}, 422),
+    ]:
+        invalid = await client.post(
+            BASE + "/uploads", json={**file, **destination}, headers=headers()
+        )
+        assert invalid.status_code == expected
+    actor = actors[0]
+    actors[0] = replace(actor, set_ids=frozenset())
+    assert not (await client.get(BASE + "/options", params=resource_destination)).json()[
+        "can_attach"
+    ]
+    forbidden = await client.post(
+        BASE + "/uploads", json={**file, **resource_destination}, headers=headers()
+    )
+    assert forbidden.status_code == 404
+    actors[0] = actor
     keys = []
-    for _ in range(2):
+    for destination in (resource_destination, {"set_id": sid}):
         key = uuid4()
         keys.append(key)
-        upload = dict(filename="same.txt", byte_count=100, set_id=sid, sha256="a" * 64)
+        upload = {**file, **destination}
         res = await client.post(BASE + "/uploads", json=upload, headers=headers(key))
         assert res.status_code == 200, res.text
         for _attempt in range(2):
@@ -149,6 +171,8 @@ async def test_adoption_and_removal(api, database_engine, monkeypatch):
         assert observed["asset_id"] is None and observed["version_id"] is None
         assert observed["bridge_row_id"] and observed["filename"] == "file"
         assert observed["original_url"] == "https://example.test/file"
+    beyond = (await client.get(BASE, params={"offset": 100})).json()
+    assert beyond == {"items": [], "total": 1, "offset": 100, "limit": 25}
     async with database_engine.begin() as conn:
         await conn.execute(
             text("""INSERT INTO resource_assets(resource_id,bridge_asset_id,title,

@@ -485,3 +485,20 @@
 .gallery .asset-parent {
   margin-top: auto;
 }
+
+.asset-upload > summary {
+  display: list-item;
+  width: fit-content;
+  cursor: pointer;
+  padding: 0.55rem 1rem;
+  border-radius: 0.35rem;
+  background: #193f56;
+  color: white;
+  font-weight: 600;
+}
+.asset-upload[open] form {
+  margin: 0.75rem 0;
+}
+.asset-access {
+  margin: 0 0 1rem;
+}

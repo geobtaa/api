@@ -221,3 +221,77 @@ it('announces manifest errors and withholds confirmation until every row is vali
     screen.queryByRole('button', { name: 'Confirm attachments' })
   ).toBeNull();
 });
+
+it('offers upload from a Resource link using only its ID', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      async (url: string) =>
+        new Response(
+          JSON.stringify(
+            url.includes('/options?resource_id=maps%2Flake')
+              ? {
+                  can_attach: true,
+                  sets: [
+                    { set_id: 'pilot', title: 'Pilot' },
+                    { set_id: 'other', title: 'Other' },
+                  ],
+                  types: ['download'],
+                }
+              : { items: [], total: 0, offset: 0, limit: 25 }
+          )
+        )
+    )
+  );
+  render(
+    <MemoryRouter initialEntries={['/assets?resource_id=maps%2Flake']}>
+      <AssetsPage />
+    </MemoryRouter>
+  );
+  fireEvent.click(await screen.findByText('Upload to this Resource'));
+  expect(screen.getByLabelText('Files')).toBeVisible();
+  expect(screen.queryByRole('combobox', { name: 'Private inbox' })).toBeNull();
+});
+
+it('offers attach and confirmed deletion for a managed inbox file', async () => {
+  const asset = {
+    asset_id: 'key',
+    set_id: 'pilot',
+    filename: 'lake.zip',
+    title: 'Lake',
+    revision: 1,
+    derivatives: {},
+    checksums: {},
+  };
+  const fetch = vi.fn(
+    async (url: string) =>
+      new Response(
+        JSON.stringify(
+          url.endsWith('/options')
+            ? {
+                sets: [{ set_id: 'pilot', title: 'Pilot' }],
+                types: ['download'],
+              }
+            : { items: [asset], total: 1, offset: 0, limit: 25 }
+        )
+      )
+  );
+  vi.stubGlobal('fetch', fetch);
+  render(
+    <MemoryRouter>
+      <AssetsPage />
+    </MemoryRouter>
+  );
+  fireEvent.click(await screen.findByText('Add asset'));
+  expect(screen.getByLabelText('Files')).toBeVisible();
+  expect(screen.queryByText('Private inbox')).toBeNull();
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Manage lake.zip' })
+  );
+  expect(screen.getByLabelText(/Attach to Resource ID/)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Confirm deletion' })).toBeNull();
+  fireEvent.click(screen.getByLabelText('Delete asset'));
+  expect(
+    screen.getByRole('button', { name: 'Confirm deletion' })
+  ).toBeVisible();
+});

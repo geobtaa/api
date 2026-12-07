@@ -16,19 +16,10 @@ import { Uploads } from './Uploads';
 import { Manifest } from './Manifest';
 import { base, errorMessage, type Asset, type Options } from './api';
 
-export function ResourceAssets({
-  rid,
-  setId,
-}: {
-  rid: string;
-  setId: string | null;
-}) {
+export function ResourceAssets({ rid }: { rid: string }) {
   const [page, setPage] = useState<Page<Asset>>();
   const [error, setError] = useState('');
-  const query = new URLSearchParams({
-    resource_id: rid,
-    ...(setId ? { set_id: setId } : {}),
-  });
+  const query = new URLSearchParams({ resource_id: rid });
   useEffect(() => {
     let active = true;
     request<Page<Asset>>(
@@ -75,13 +66,17 @@ export function ResourceAssets({
 export function AssetsPage() {
   const [params, setParams] = useSearchParams();
   const rid = params.get('resource_id') ?? undefined;
-  const sid = params.get('set_id') ?? undefined;
   const [result, setResult] = useState<{
     filters: string;
     page?: Page<Asset>;
     error?: string;
   }>();
-  const [options, setOptions] = useState<Options>();
+  const [actions, setActions] = useState<{
+    rid?: string;
+    options?: Options;
+    error?: string;
+  }>();
+  const options = actions?.rid === rid ? actions?.options : undefined;
   const gallery = params.get('view') !== 'list';
   const [revision, setRevision] = useState(0);
   const offset = Math.max(0, Number(params.get('offset')) || 0);
@@ -97,15 +92,9 @@ export function AssetsPage() {
   const error = result?.filters === filters ? result.error : undefined;
   useEffect(() => {
     let active = true;
-    Promise.all([
-      request<Page<Asset>>(base + '?' + filters),
-      request<Options>(base + '/options'),
-    ])
-      .then(([result, opts]) => {
-        if (active) {
-          setResult({ filters, page: result });
-          setOptions(opts);
-        }
+    request<Page<Asset>>(base + '?' + filters)
+      .then((page) => {
+        if (active) setResult({ filters, page });
       })
       .catch((e) => {
         if (active) setResult({ filters, error: errorMessage(e) });
@@ -114,7 +103,21 @@ export function AssetsPage() {
       active = false;
     };
   }, [filters, revision]);
-  const refresh = useCallback(() => setRevision((r) => r + 1), []);
+  useEffect(() => {
+    let active = true;
+    const query = rid ? '?' + new URLSearchParams({ resource_id: rid }) : '';
+    request<Options>(base + '/options' + query)
+      .then((options) => {
+        if (active) setActions({ rid, options });
+      })
+      .catch((e) => {
+        if (active) setActions({ rid, error: errorMessage(e) });
+      });
+    return () => {
+      active = false;
+    };
+  }, [rid, revision]);
+  const refresh = useCallback(() => setRevision((r) => r + 1), [setRevision]);
   function change(k: string, v: string) {
     setParams((p) => {
       if (k !== 'offset' && k !== 'view') p.delete('offset');
@@ -129,16 +132,32 @@ export function AssetsPage() {
       <header className="asset-heading">
         <h1>Assets</h1>
       </header>
-      {options?.sets.length &&
-      (!rid || options.sets.some((s) => s.set_id === sid)) ? (
-        <Uploads
-          key={rid ?? 'inbox'}
-          rid={rid}
-          setId={sid}
-          options={options}
-          onChange={refresh}
-        />
-      ) : null}
+      {options &&
+        ((rid ? options.can_attach : options.sets.length > 0) ? (
+          <Uploads
+            key={rid ?? 'inbox'}
+            rid={rid}
+            options={options}
+            onChange={refresh}
+          />
+        ) : (
+          <p className="asset-access">
+            {!options.writes_enabled
+              ? 'Asset uploads are disabled on this site.'
+              : rid
+                ? 'Uploads are unavailable for this Resource.'
+                : 'Uploads are unavailable for your account here.'}{' '}
+            You can browse and open existing files.
+          </p>
+        ))}
+      {actions?.rid === rid && actions?.error && (
+        <p role="alert">
+          Could not load asset actions.{' '}
+          <button className={ui.secondary} onClick={refresh}>
+            Retry
+          </button>
+        </p>
+      )}
       {options && (options.manifest || params.has('batch')) && !rid && (
         <Manifest
           onComplete={refresh}

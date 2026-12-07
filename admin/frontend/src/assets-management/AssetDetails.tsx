@@ -58,9 +58,9 @@ export function AssetDetails({
           setMessage('');
           setInspecting(true);
         }}
-        aria-label={'Details for ' + asset.filename}
+        aria-label={(canEdit ? 'Manage ' : 'Details for ') + asset.filename}
       >
-        Details
+        {canEdit ? 'Manage' : 'Details'}
       </button>
       {inspecting && (
         <dialog
@@ -70,7 +70,7 @@ export function AssetDetails({
           className="asset-dialog"
         >
           <header>
-            <h2>File details</h2>
+            <h2>{canEdit ? 'Manage asset' : 'File details'}</h2>
             <button
               className="asset-details-button"
               onClick={() => dialog.current?.close()}
@@ -85,35 +85,12 @@ export function AssetDetails({
               Open original <span aria-hidden="true">↗</span>
             </a>
           )}
-          <dl className="asset-facts">
-            {Object.entries({
-              Filename: asset.filename,
-              Format: asset.media_type,
-              Size: fileSize(asset.byte_count),
-              Resource: asset.resource_id,
-              'Display label': asset.label,
-              'Reference type': asset.reference_type,
-              'File key': asset.asset_id,
-              'Legacy ID': asset.legacy_id,
-              'Friendly ID': asset.friendly_id,
-              'Original URL': asset.original_url,
-              Integrity: asset.integrity,
-              Position: asset.position,
-              ...Object.fromEntries(
-                Object.entries(asset.checksums).map(([k, v]) => [
-                  k.toUpperCase(),
-                  v,
-                ])
-              ),
-            })
-              .filter(([, value]) => value != null && value !== '')
-              .map(([name, value]) => (
-                <div key={name}>
-                  <dt>{name}</dt>
-                  <dd>{value}</dd>
-                </div>
-              ))}
-          </dl>
+          {asset.asset_id === null && (
+            <p>
+              Manage this attachment in GeoBlacklight Admin while the Kithe
+              Bridge supplies it to GEOMG.
+            </p>
+          )}
           {canEdit && (
             <form
               key={asset.revision}
@@ -143,13 +120,15 @@ export function AssetDetails({
                   />
                 </label>
                 <label className={ui.field}>
-                  Resource ID
+                  Attach to Resource ID
                   <input
                     name="resource_id"
                     className={ui.input}
                     defaultValue={asset.resource_id ?? ''}
                   />
-                  <small>Leave empty to keep this file in the Set inbox.</small>
+                  <small>
+                    Leave empty to keep this file in the private inbox.
+                  </small>
                 </label>
                 <label className={ui.field}>
                   Reference type
@@ -179,15 +158,44 @@ export function AssetDetails({
                     checked={remove}
                     onChange={(e) => setRemove(e.target.checked)}
                   />{' '}
-                  Remove asset
+                  Delete asset
                 </label>
                 <button className={ui.primary}>
-                  {remove ? 'Confirm removal' : 'Save asset'}
+                  {remove ? 'Confirm deletion' : 'Save asset'}
                 </button>
               </fieldset>
             </form>
           )}
           <p role="status">{message}</p>
+          <dl className="asset-facts">
+            {Object.entries({
+              Filename: asset.filename,
+              Format: asset.media_type,
+              Size: fileSize(asset.byte_count),
+              Resource: asset.resource_id,
+              'Display label': asset.label,
+              'Reference type': asset.reference_type,
+              'File key': asset.asset_id,
+              'Legacy ID': asset.legacy_id,
+              'Friendly ID': asset.friendly_id,
+              'Original URL': asset.original_url,
+              Integrity: asset.integrity,
+              Position: asset.position,
+              ...Object.fromEntries(
+                Object.entries(asset.checksums).map(([k, v]) => [
+                  k.toUpperCase(),
+                  v,
+                ])
+              ),
+            })
+              .filter(([, value]) => value != null && value !== '')
+              .map(([name, value]) => (
+                <div key={name}>
+                  <dt>{name}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+          </dl>
         </dialog>
       )}
     </>
