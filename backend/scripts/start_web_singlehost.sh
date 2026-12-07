@@ -32,6 +32,14 @@ if [ "${WEB_INTERNAL_UVICORN_WORKERS}" != "0" ]; then
   INTERNAL_UVICORN_PID=$!
 fi
 
+# Enable the sibling GEOMG route only on the isolated alpha frontend.
+mkdir -p /etc/nginx/geomg
+if [[ "${KAMAL_DEST:-}" == dev2 && "${GEOMG_V2_ENABLED:-}" == true ]]; then
+  cp /etc/nginx/geomg-admin.route /etc/nginx/geomg/admin.conf
+else
+  printf '%s\n' 'location = /admin { return 404; }' 'location ^~ /admin/ { return 404; }' > /etc/nginx/geomg/admin.conf
+fi
+
 echo "[start_web_singlehost] configuring nginx SSR upstream for ${WEB_SSR_WORKERS} worker(s)"
 {
   echo "upstream ssr_backend {"

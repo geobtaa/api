@@ -22,7 +22,12 @@ export BRIDGE_SYNC_LOCAL_TIMEZONE="${BRIDGE_SYNC_LOCAL_TIMEZONE:-${CRON_LOCAL_TI
   printf "ADMIN_PASSWORD=%s\n" "${ADMIN_PASSWORD}"
   printf "APPLICATION_URL=%s\n" "${APPLICATION_URL}"
   printf "BRIDGE_TRIGGER=%s\n" "${BRIDGE_TRIGGER:-incremental_cron}"
-  cat "${1:-/app/config/crontab}"
+  cron_file="${1:-/app/config/crontab}"
+  if [[ "${KAMAL_DEST:-}" == dev2 && ( "${GEOMG_V2_ENABLED:-}" == true || "${KITHE_BRIDGE_URL-unset}" == "" ) ]]; then
+    sed '/trigger_bridge_sync_cron\.py/d' "$cron_file"
+  else
+    cat "$cron_file"
+  fi
 } | crontab -
 
 exec cron -f

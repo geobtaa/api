@@ -297,6 +297,8 @@ async def main(args):
     settings = get_settings()
     if settings.app_env not in {"dev2", "test"}:
         raise ValueError("Catalog adoption requires the dev2 or disposable test environment")
+    if settings.app_env == "dev2" and not settings.geomg_v2_enabled:
+        raise ValueError("Catalog adoption requires GEOMG_V2_ENABLED on dev2")
     scope, scope_hash, ids = inputs(args.scope, args.pilot)
     url = make_url(settings.database_url).set(drivername="postgresql")
     conn = await asyncpg.connect(url.render_as_string(hide_password=False))

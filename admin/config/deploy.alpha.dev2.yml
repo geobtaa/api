@@ -1,0 +1,9 @@
+env:
+  clear:
+    GEOMG_V2_ENABLED: "<%= ENV.fetch('GEOMG_V2_ENABLED', 'true') == 'true' %>"
+    APP_ENV: dev2
+
+servers:
+  web:
+    options:
+      memory: 512m
