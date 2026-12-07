@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 
+from app.geomg import geomg_v2_enabled
 from app.tasks.bridge_sync import _bridge_sync_all_async, bridge_sync_all
 
 
@@ -21,6 +22,11 @@ async def _run_inline(**kwargs) -> dict:
 
 
 def main() -> None:
+    if geomg_v2_enabled():
+        from app.services.bridge_sync.geomg import run
+
+        print(json.dumps(run()))
+        return
     bridge_trigger = os.getenv("BRIDGE_TRIGGER", "incremental_cron")
     changed_since = (os.getenv("CHANGED_SINCE") or "").strip() or None
     resume_from_last_success = changed_since is None

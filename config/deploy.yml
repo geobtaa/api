@@ -89,6 +89,7 @@ registry:
 # ───────────────── ENV passed into *every* container ────────────────
 env:
   clear:
+    GEOMG_V2_ENABLED: "false"
     ELASTICSEARCH_URL:     http://btaa-geospatial-api-elasticsearch:9200
     REDIS_HOST:            btaa-geospatial-api-redis
     REDIS_PORT:            "6379"
