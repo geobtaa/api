@@ -9,6 +9,7 @@ from uuid import uuid4
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import and_, func, insert, or_, select, update
 
+from app.assets.manifests import apply_item
 from app.auth import Actor
 from app.config import get_settings
 from app.database import get_engine
@@ -150,6 +151,14 @@ async def step(engine, job_id, token, resolve_actor):
             .all()
         )
         for item in pending:
+            if job["operation"] == "assets.attach":
+                disposition, details = await apply_item(connection, actor, job, item)
+                await connection.execute(
+                    update(items)
+                    .where(items.c.job_id == job_id, items.c.position == item["position"])
+                    .values(disposition=disposition, details=details)
+                )
+                continue
             resource = (
                 (
                     await connection.execute(
@@ -206,12 +215,12 @@ async def step(engine, job_id, token, resolve_actor):
             from app.jobs.service import totals
 
             counts = await totals(connection, job_id)
-            failed = sum(v for k, v in counts.items() if k != "unchanged")
+            failed = sum(v for k, v in counts.items() if k not in {"applied", "unchanged"})
             state = (
                 "succeeded"
                 if not failed
                 else "partially_succeeded"
-                if counts.get("unchanged")
+                if counts.get("unchanged") or counts.get("applied")
                 else "failed"
             )
             await finish(connection, job, state)

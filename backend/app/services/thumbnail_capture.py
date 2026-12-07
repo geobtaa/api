@@ -11,6 +11,7 @@ import requests
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from app.services import visual_s3
 from app.services.provider_throttle import (
     provider_origin_cooldown_remaining,
     provider_request_slot,
@@ -25,15 +26,16 @@ from app.services.thumbnail_policy import (
 from app.services.visual_asset_cache import (
     app_sync_engine,
     cache_visual_asset,
+    delivery_key,
     durable_visual_asset_enabled,
     get_durable_visual_asset,
     get_durable_visual_asset_hash_for_resource,
     get_legacy_thumbnail,
     legacy_thumbnail_source_hash,
+    visual_asset_upsert,
 )
 from db.models import (
     generated_visual_asset_links,
-    generated_visual_assets,
     resource_thumbnail_state,
 )
 
@@ -52,6 +54,8 @@ def _mapping_key(resource_id: str, source_url: str) -> str:
 
 
 def _warm_cache(cache, image_hash: str, body: bytes, mime: str) -> None:
+    if visual_s3.enabled():
+        return
     if not cache_visual_asset(cache, f"image:{image_hash}", body):
         raise RuntimeError("Thumbnail cache write failed")
     if not cache_visual_asset(cache, f"image_type:{image_hash}", mime):
@@ -89,6 +93,8 @@ def find_thumbnail(
             except Exception as exc:
                 logger.warning("Could not migrate thumbnail for %s: %s", resource_id, exc)
         return None
+    if visual_s3.enabled() and delivery_key(image_hash):
+        return image_hash
     durable = get_durable_visual_asset(image_hash)
     if not durable or not valid_thumbnail(durable[0], image_hash):
         logger.warning("Stored thumbnail is invalid for resource %s", resource_id)
@@ -143,21 +149,7 @@ def _persist_thumbnail(resource_id, source_url, image_hash, body, mime):
     # Both rows commit together. An error propagates to the caller, so a
     # rebuild cannot claim success for an image that exists only in Redis.
     with app_sync_engine.begin() as conn:
-        insert = pg_insert(generated_visual_assets).values(
-            asset_hash=image_hash,
-            asset_kind="thumbnail",
-            content_type=mime,
-            body=body,
-            byte_size=len(body),
-        )
-        # The hash is computed from these exact bytes. Rewriting this row
-        # only repairs corrupt storage; a different image has a different key.
-        conn.execute(
-            insert.on_conflict_do_update(
-                index_elements=[generated_visual_assets.c.asset_hash],
-                set_={"body": body, "byte_size": len(body), "content_type": mime},
-            )
-        )
+        conn.execute(visual_asset_upsert(image_hash, "thumbnail", mime, body))
         if resource_id:
             # Retire only this source's old links. Other sources may still need
             # their saved bytes (e.g. curated images alongside a manifest).

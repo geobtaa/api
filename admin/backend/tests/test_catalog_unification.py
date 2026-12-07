@@ -12,7 +12,10 @@ from app.resources import unify
 
 
 @pytest.mark.integration
-async def test_adoption_preserves_native_rows_associations_and_dependent_fk():
+@pytest.mark.parametrize("older_catalog", [None, "queue_priority_01", "relationship_gin_01"])
+async def test_adoption_preserves_native_rows_associations_and_dependent_fk(
+    older_catalog, monkeypatch
+):
     url = get_test_database_url()
     if not url:
         pytest.skip("Requires disposable PostgreSQL")
@@ -78,6 +81,18 @@ async def test_adoption_preserves_native_rows_associations_and_dependent_fk():
                         confirmation=preview["preview_sha256"],
                     )
             assert not await conn.fetchval("SELECT to_regclass('public.actors') IS NOT NULL")
+            if older_catalog:
+                with monkeypatch.context() as old:
+                    old.setattr(unify, "REVISION", older_catalog)
+                    if older_catalog == "queue_priority_01":
+                        old.setattr(unify, "RELATIONSHIP_INDEX_DDL", ())
+                    old.setattr(unify, "ASSET_DDL", ())
+                    first = await run()
+                    await run(first["preview_sha256"])
+                preview = await run()
+                assert preview["from_revision"] == older_catalog
+                with pytest.raises(ValueError, match="Preview changed"):
+                    await run(first["preview_sha256"])
             second = await asyncpg.connect(
                 base.set(database=name).render_as_string(hide_password=False)
             )
@@ -95,6 +110,7 @@ async def test_adoption_preserves_native_rows_associations_and_dependent_fk():
             assert await conn.fetchval(
                 "SELECT to_regclass('public.resources_relationship_arrays_gin') IS NOT NULL"
             )
+            assert await conn.fetchval("SELECT to_regclass('public.asset_versions') IS NOT NULL")
             assert await unify.inventory(conn, ["pilot"]) == before
             assert (await run(preview["preview_sha256"]))["status"] == "already applied"
             assert (

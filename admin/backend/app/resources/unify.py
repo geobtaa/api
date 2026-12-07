@@ -10,6 +10,7 @@ from uuid import uuid4
 import asyncpg
 from sqlalchemy.engine import make_url
 
+from migrations.catalog.managed_assets import UPGRADE as ASSET_DDL
 from migrations.catalog.queue_priority import UPGRADE as QUEUE_PRIORITY_DDL
 from migrations.catalog.relationship_index import UPGRADE as RELATIONSHIP_INDEX_DDL
 
@@ -36,8 +37,7 @@ ADDITIONS = [
     "lifecycle_id",
 ]
 DEPLOYED_COLUMNS = "3a04d6c17051f3d1b5533cb7236274bca1d5019ba55d1004c87caf2cf396fb13"
-REVISION = "relationship_gin_01"
-CATALOG_UPGRADES = (*QUEUE_PRIORITY_DDL, *RELATIONSHIP_INDEX_DDL)
+REVISION = "managed_assets_01"
 
 
 def sha(value):
@@ -182,13 +182,35 @@ async def migrate(conn, scope, ids, scope_hash, pilot_hash, *, expected_db, conf
                 pilot_hash,
             ):
                 raise ValueError("Unrecognized prior adoption")
-            if await conn.fetchval("SELECT version_num FROM geomg_alembic_version") not in {
-                "unify_catalog_01",
-                "queue_priority_01",
-                REVISION,
-            }:
+            revision = await conn.fetchval("SELECT version_num FROM geomg_alembic_version")
+            if revision == REVISION:
+                return {"status": "already applied", "pilot_count": previous["pilot_count"]}
+            pending_by_revision = {
+                "unify_catalog_01": (*QUEUE_PRIORITY_DDL, *RELATIONSHIP_INDEX_DDL, *ASSET_DDL),
+                "queue_priority_01": (*RELATIONSHIP_INDEX_DDL, *ASSET_DDL),
+                "relationship_gin_01": ASSET_DDL,
+            }
+            if revision not in pending_by_revision:
                 raise ValueError("Existing GEOMG schema version differs")
-            return {"status": "already applied", "pilot_count": previous["pilot_count"]}
+            pending = pending_by_revision[revision]
+            fingerprint = sha(
+                json.dumps(
+                    [expected_db, revision, REVISION, scope_hash, pilot_hash, pending]
+                ).encode()
+            )
+            result = {
+                "from_revision": revision,
+                "to_revision": REVISION,
+                "preview_sha256": fingerprint,
+            }
+            if not confirmation:
+                return {**result, "status": "upgrade available"}
+            if confirmation != fingerprint:
+                raise ValueError("Preview changed; reconcile before applying")
+            for statement in pending:
+                await conn.execute(statement)
+            await conn.execute("UPDATE geomg_alembic_version SET version_num=$1", REVISION)
+            return {**result, "status": "applied"}
         if confirmation:
             # Keep the preview, catalog rows and evidence consistent through commit.
             await conn.execute(
@@ -217,7 +239,8 @@ async def migrate(conn, scope, ids, scope_hash, pilot_hash, *, expected_db, conf
                     expected_db,
                     REVISION,
                     sha(DDL.read_bytes()),
-                    sha("\n".join(CATALOG_UPGRADES).encode()),
+                    sha("\n".join((*QUEUE_PRIORITY_DDL, *RELATIONSHIP_INDEX_DDL)).encode()),
+                    sha("\n".join(ASSET_DDL).encode()),
                     scope_hash,
                     matched,
                     sha("\n".join(ids).encode()),
@@ -236,7 +259,7 @@ async def migrate(conn, scope, ids, scope_hash, pilot_hash, *, expected_db, conf
         if confirmation != fingerprint:
             raise ValueError("Preview changed; reconcile before applying")
         await conn.execute(DDL.read_text())
-        for statement in CATALOG_UPGRADES:
+        for statement in (*QUEUE_PRIORITY_DDL, *RELATIONSHIP_INDEX_DDL):
             await conn.execute(statement)
         actor = uuid4()
         await conn.execute(
@@ -270,6 +293,8 @@ async def migrate(conn, scope, ids, scope_hash, pilot_hash, *, expected_db, conf
             actor,
             uuid4(),
         )
+        for statement in ASSET_DDL:
+            await conn.execute(statement)
         if await inventory(conn, ids) != before:
             raise ValueError("Catalog counts, publication states or pilot metadata changed")
         if await conn.fetchval(

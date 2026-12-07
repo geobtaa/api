@@ -1,0 +1,433 @@
+from dataclasses import replace
+from uuid import UUID, uuid4
+
+import pytest
+import test_resources
+from sqlalchemy import text
+from test_managing_sets import headers
+from test_resource_editor import seed
+
+from app.assets import inventory, storage
+from app.jobs import worker
+
+api = test_resources.api
+BASE = "/api/v1/admin/assets"
+
+
+@pytest.mark.integration
+async def test_inbox_manifest_and_retry(api, database_engine, monkeypatch):
+    client, actors, scope, _ = await seed(api)
+    actors[0] = replace(
+        actors[0],
+        permissions=actors[0].permissions
+        | {"assets:manage", "jobs:read", "jobs:submit", "jobs:artifacts:read"},
+    )
+    sid = scope["set_id"]
+    monkeypatch.setenv("ASSET_WRITE_SETS", sid)
+    monkeypatch.setenv("ASSET_MANIFEST_ENABLED", "true")
+    monkeypatch.setenv("ASSET_MAX_BYTES", "65536")
+    monkeypatch.setenv("ASSET_DELIVERY_BASE", "https://example.test/api/v1/asset-files")
+    monkeypatch.setattr(
+        storage, "upload_form", lambda *_: {"url": "https://example.test", "fields": {}}
+    )
+    monkeypatch.setattr(
+        storage,
+        "promote",
+        lambda row: dict(
+            object_key=str(row["file_key"]),
+            preview_key=None,
+            media_type="text/plain",
+            width=None,
+            height=None,
+        ),
+    )
+    keys = []
+    for _ in range(2):
+        key = uuid4()
+        keys.append(key)
+        upload = dict(filename="same.txt", byte_count=100, set_id=sid, sha256="a" * 64)
+        res = await client.post(BASE + "/uploads", json=upload, headers=headers(key))
+        assert res.status_code == 200, res.text
+        for _attempt in range(2):
+            res = await client.post(f"{BASE}/uploads/{key}/complete", headers=headers())
+            assert res.status_code == 200, res.text
+            assert res.json()["asset_id"] == str(key)
+    assert (await client.get(BASE, params={"inbox": "true"})).json()["total"] == 2
+    content = "file_key,resource_id,reference_type,display_label\n" + "".join(
+        f"{key},editor/test,download,File {i}\n" for i, key in enumerate(keys)
+    )
+    invalid = await client.post(
+        BASE + "/manifests/preview",
+        json={"csv": content.replace("download", "wrong")},
+        headers=headers(),
+    )
+    assert invalid.status_code == 200 and not invalid.json()["valid"]
+    prev = await client.post(BASE + "/manifests/preview", json={"csv": content}, headers=headers())
+    assert prev.json()["valid"], prev.text
+    cmd = {"csv": content, "preview_hash": prev.json()["preview_hash"]}
+    header = headers()
+    commit = await client.post(BASE + "/manifests", json=cmd, headers=header)
+    assert commit.status_code == 200, commit.text
+    assert (
+        await client.post(BASE + "/manifests", json=cmd, headers=header)
+    ).json() == commit.json()
+    lease = await worker.claim(database_engine)
+
+    async def resolve(_conn, _subject):
+        return actors[0]
+
+    assert not await worker.step(database_engine, *lease, resolve)
+    path = BASE + "/manifests/" + commit.json()["batch_id"]
+    result = await client.get(path)
+    assert [r["disposition"] for r in result.json()["rows"]] == ["applied", "applied"], result.text
+    assert (await client.get(path, params={"download": "true"})).text.count("applied") == 2
+    async with database_engine.connect() as conn:
+        assert await conn.scalar(text("SELECT count(*) FROM resource_assets")) == 2
+        assert await conn.scalar(text("SELECT count(*) FROM resource_distributions")) == 3
+    assert (await client.get("/api/v1/asset-files/" + str(keys[0]))).status_code == 404
+    # Public delivery reflects the current Resource, even after the URL was shared.
+    from sqlalchemy import update
+
+    from app.assets import cleanup
+    from app.resources.models import resources
+
+    async with database_engine.begin() as conn:
+        await conn.execute(
+            update(resources).values(publication_state="published", dct_accessRights_s="Public")
+        )
+    monkeypatch.setattr(
+        storage,
+        "signed_url",
+        lambda key, preview, filename: "https://objects.example.test/" + filename,
+    )
+    staff = await client.get(f"{BASE}/{keys[0]}/file", follow_redirects=False)
+    assert (
+        staff.status_code == 307
+        and staff.headers["location"] == "https://objects.example.test/same.txt"
+    )
+    public = "/api/v1/asset-files/" + str(keys[0])
+    response = await client.get(public, follow_redirects=False)
+    assert response.status_code == 307 and response.headers["location"].endswith("/same.txt")
+    async with database_engine.begin() as conn:
+        await conn.execute(update(resources).values(dct_accessRights_s="Restricted"))
+    assert (await client.get(public)).status_code == 404
+    actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
+    cmd = {"revision": 2, "title": "same.txt", "remove": True}
+    assert (
+        await client.patch(BASE + "/" + str(keys[0]), json=cmd, headers=headers())
+    ).status_code == 200
+    discarded = []
+    monkeypatch.setattr(cleanup, "discard", discarded.extend)
+    await cleanup.purge_removed(database_engine, 1)
+    assert not discarded
+    await cleanup.purge_removed(database_engine, 0)
+    await cleanup.purge_removed(database_engine, 0)
+    assert discarded == [str(keys[0])]
+    actors[0] = replace(actors[0], set_ids=frozenset())
+    assert (await client.get(BASE)).json()["total"] == 0
+    assert (await client.get(path)).status_code == 404
+
+
+@pytest.mark.integration
+async def test_adoption_and_removal(api, database_engine, monkeypatch):
+    client, actors, scope, _ = await seed(api)
+    sid = scope["set_id"]
+    monkeypatch.setenv("ASSET_WRITE_SETS", sid)
+    actors[0] = replace(actors[0], permissions=actors[0].permissions | {"assets:manage"})
+    async with database_engine.begin() as conn:
+        await conn.execute(
+            text("""INSERT INTO resource_assets(resource_id,bridge_asset_id,title,
+            position,file_url) VALUES('editor/test','legacy-1','Test image',3,'https://example.test/file')""")
+        )
+        for i in range(2):
+            stats = await inventory.adopt(
+                conn,
+                [
+                    dict(
+                        id="inbox",
+                        resource_id=None,
+                        title="Unassigned",
+                        url="https://example.test/inbox",
+                        exists=False,
+                    )
+                ],
+                sid,
+            )
+            assert stats["counts"].get("adopted", 0) == (2 if i == 0 else 0)
+            assert ["inbox", "missing original"] in stats["issues"]
+    result = (await client.get(BASE, params={"q": "legacy-1"})).json()
+    assert result["total"] == 1
+    a = result["items"][0]
+    assert (
+        UUID(a["asset_id"])
+        and a["position"] == 3
+        and a["original_url"] == "https://example.test/file"
+    )
+    file = await client.get(f"{BASE}/{a['asset_id']}/file", follow_redirects=False)
+    assert file.status_code == 404 and "location" not in file.headers
+    payload = dict(
+        revision=1,
+        title="Renamed",
+        resource_id="editor/test",
+        reference_type="download",
+        label="Download",
+    )
+    assert (
+        await client.patch(BASE + "/" + a["asset_id"], headers=headers(), json=payload)
+    ).status_code == 200
+    assert (
+        await client.patch(BASE + "/" + a["asset_id"], headers=headers(), json=payload)
+    ).status_code == 409
+    assert (
+        await client.patch(
+            BASE + "/" + a["asset_id"],
+            headers=headers(),
+            json={**payload, "remove": True, "revision": 2},
+        )
+    ).status_code == 200
+    async with database_engine.connect() as conn:
+        assert await conn.scalar(text("SELECT count(*) FROM resource_assets")) == 0
+        assert await conn.scalar(text("SELECT count(*) FROM resource_distributions")) == 1
+
+
+@pytest.mark.integration
+async def test_move_rechecks_both_sets_and_refreshes_both_public_resources(
+    api, database_engine, monkeypatch
+):
+    from sqlalchemy import select, update
+    from test_managing_sets import create
+
+    from app.resources.models import projection_requests, resources
+
+    client, actors, source, record = await seed(api)
+    dest = await create(client, set_id="second")
+    payload, _ = await test_resources.preview(client, dest, [{**record, "id": "other"}])
+    assert (
+        await client.post(test_resources.BASE + "/imports", headers=headers(), json=payload)
+    ).json()["created"] == 1
+    sid = source["set_id"]
+    monkeypatch.setenv("ASSET_WRITE_SETS", sid + ",second")
+    actors[0] = replace(
+        actors[0], permissions=actors[0].permissions | {"assets:manage", "resources:edit-published"}
+    )
+    async with database_engine.begin() as conn:
+        await conn.execute(
+            update(resources).values(publication_state="published", dct_accessRights_s="Public")
+        )
+        await conn.execute(
+            text("""INSERT INTO resource_assets(resource_id,bridge_asset_id,title,
+            file_url,file_size,file_mime_type) VALUES('editor/test','legacy', 'Image',
+            'https://example.test/original',2048,'image/png')""")
+        )
+        await inventory.adopt(conn)
+        aid = await conn.scalar(text("SELECT asset_id FROM managed_assets"))
+        before = set(
+            (
+                await conn.execute(
+                    select(
+                        projection_requests.c.resource_id, projection_requests.c.resource_version
+                    )
+                )
+            ).all()
+        )
+    url = BASE + "/" + str(aid)
+    cmd = dict(
+        resource_id="other",
+        revision=1,
+        title="Scanned map",
+        thumbnail=True,
+        reference_type="download",
+    )
+    for visible_set in ("second", sid):
+        actors[0] = replace(actors[0], set_ids=frozenset({visible_set}))
+        assert (await client.patch(url, headers=headers(), json=cmd)).status_code == 404
+    actors[0] = replace(actors[0], set_ids=frozenset({sid, "second"}))
+    assert (await client.patch(url, headers=headers(), json=cmd)).status_code == 200
+    async with database_engine.connect() as conn:
+        after = set(
+            (
+                await conn.execute(
+                    select(
+                        projection_requests.c.resource_id, projection_requests.c.resource_version
+                    )
+                )
+            ).all()
+        )
+        assert {r for r, _ in after - before} == {"editor/test", "other"}
+        assert (
+            await conn.scalar(text("SELECT resource_id FROM resource_assets WHERE thumbnail"))
+            == "other"
+        )
+        assert (
+            await conn.scalar(
+                text(
+                    "SELECT count(*) FROM resource_distributions WHERE url='https://example.org/original'"
+                )
+            )
+            == 2
+        )
+        assert (
+            await conn.scalar(
+                text(
+                    "SELECT label FROM resource_distributions WHERE url='https://example.test/original'"
+                )
+            )
+            == "original"
+        )
+
+
+@pytest.mark.integration
+async def test_manifest_rechecks_versions_and_retries_unsuccessful_rows(
+    api, database_engine, monkeypatch
+):
+    from sqlalchemy import update
+
+    from app.resources.models import resources
+
+    client, actors, scope, record = await seed(api)
+    sid = scope["set_id"]
+    actors[0] = replace(
+        actors[0], permissions=actors[0].permissions | {"assets:manage", "jobs:read", "jobs:submit"}
+    )
+    monkeypatch.setenv("ASSET_WRITE_SETS", sid)
+    monkeypatch.setenv("ASSET_MANIFEST_ENABLED", "true")
+    monkeypatch.setenv("ASSET_DELIVERY_BASE", "https://example.test/files")
+    payload, _ = await test_resources.preview(client, scope, [{**record, "id": "other"}])
+    await client.post(test_resources.BASE + "/imports", headers=headers(), json=payload)
+    keys = [uuid4(), uuid4()]
+    async with database_engine.begin() as conn:
+        for key in keys:
+            await conn.execute(
+                text("INSERT INTO managed_assets(asset_id,set_id,title) VALUES(:id,:sid,'File')"),
+                {"id": key, "sid": sid},
+            )
+            await conn.execute(
+                text("""INSERT INTO asset_versions
+                    (version_id,asset_id,filename,checksums,object_key,integrity)
+                VALUES(:id,:id,'same.zip','{}',:path,'verified')"""),
+                {"id": key, "path": str(key)},
+            )
+    header = "file_key,resource_id,reference_type,display_label\n"
+    first = f"{keys[0]},editor/test,download,One\n"
+    second = f"{keys[1]},other,download,Two\n"
+
+    async def pre(csv):
+        return (
+            await client.post(BASE + "/manifests/preview", headers=headers(), json={"csv": csv})
+        ).json()
+
+    async def confirm(csv, plan):
+        return await client.post(
+            BASE + "/manifests",
+            headers=headers(),
+            json={"csv": csv, "preview_hash": plan["preview_hash"]},
+        )
+
+    async def resolve(_conn, _subject):
+        return actors[0]
+
+    async def change():
+        async with database_engine.begin() as conn:
+            await conn.execute(
+                update(resources)
+                .where(resources.c.id == "other")
+                .values(lock_version=resources.c.lock_version + 1)
+            )
+
+    original = header + first + second
+    assert not (await pre(header + first + first))["valid"]
+    assert not (await pre(original.replace(",other,", ",unknown,")))["valid"]
+    plan = await pre(original)
+    await change()
+    assert (await confirm(original, plan)).status_code == 409
+    result = await confirm(original, await pre(original))
+    await change()
+    job = await worker.claim(database_engine)
+    assert not await worker.step(database_engine, *job, resolve)
+    batch_url = BASE + "/manifests/" + result.json()["batch_id"]
+    rows = (await client.get(batch_url)).json()["rows"]
+    assert [r["disposition"] for r in rows] == ["applied", "conflicted"]
+    assert (await client.get(batch_url, params={"download": True})).status_code == 404
+    assert not (await pre(original))["valid"]
+    retry = header + second
+    assert (await confirm(retry, await pre(retry))).status_code == 200
+    job = await worker.claim(database_engine)
+    assert not await worker.step(database_engine, *job, resolve)
+    async with database_engine.connect() as conn:
+        assert await conn.scalar(text("SELECT count(*) FROM resource_assets")) == 2
+        assert (
+            await conn.scalar(
+                text(
+                    "SELECT count(*) FROM lifecycle_activity_entries "
+                    "WHERE action='resource.updated'"
+                )
+            )
+            == 2
+        )
+
+
+@pytest.mark.integration
+async def test_bridge_cannot_resurrect_removed_adopted_asset(api, database_engine, monkeypatch):
+    from test_managing_sets import create
+
+    from app.resources.alpha_bridge import Batch, ingest
+
+    client, actors = api
+    scope = await create(client)
+    sid = scope["set_id"]
+    actors[0] = replace(
+        actors[0], permissions=actors[0].permissions | {"assets:manage", "resources:update"}
+    )
+    monkeypatch.setenv("ASSET_WRITE_SETS", sid)
+    async with database_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO alpha_bridge_membership VALUES('legacy-map',:sid,'production')"),
+            {"sid": sid},
+        )
+    asset = {
+        "id": "file-1",
+        "title": "Raster",
+        "dct_references_uri_key": "download",
+        "file": {
+            "url": "https://example.test/opaque",
+            "metadata": {"filename": "map.tiff", "size": 20},
+        },
+    }
+    record = {
+        "id": "legacy-map",
+        "publication_state": "draft",
+        "dct_title_s": "Map",
+        "kithe_updated_at": "2026-11-20T00:00:00Z",
+        "assets": [asset],
+        "document_downloads": [],
+        "document_data_dictionary_entries": [],
+        "document_data_dictionaries": [],
+        "document_licensed_accesses": [],
+        "document_distributions": [],
+    }
+
+    async def feed(r):
+        return (await ingest(database_engine, Batch(records=[r]), uuid4(), "test")).items[0].outcome
+
+    assert await feed(record) == "created"
+    async with database_engine.begin() as conn:
+        await inventory.adopt(conn)
+        assert await conn.scalar(text("SELECT distribution_id FROM managed_assets"))
+    item = (await client.get(BASE, params={"q": "map.tiff"})).json()["items"][0]
+    cmd = {"revision": 1, "title": "Raster", "remove": True}
+    res = await client.patch(BASE + "/" + item["asset_id"], headers=headers(), json=cmd)
+    assert res.status_code == 200, res.text
+    assert await feed(record) == "unchanged"
+    assert (
+        await feed(
+            {
+                **record,
+                "kithe_updated_at": "2026-11-21T00:00:00Z",
+                "assets": [{**asset, "title": "New upstream title"}],
+            }
+        )
+        == "conflict"
+    )
+    async with database_engine.connect() as conn:
+        assert await conn.scalar(text("SELECT count(*) FROM resource_distributions")) == 0
+        assert await conn.scalar(text("SELECT count(*) FROM resource_assets")) == 0

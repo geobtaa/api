@@ -1,3 +1,4 @@
+import { AssetsPage } from './assets-management/AssetsPage';
 import { appUrl } from './api';
 import btaaLogo from './assets/btaa-logo.png?inline';
 import { showWorkManagement } from './config/features';
@@ -75,6 +76,9 @@ function Layout() {
           <NavLink className={ui.navLink} to="/resources">
             Resources
           </NavLink>
+          <NavLink className={ui.navLink} to="/assets">
+            Assets
+          </NavLink>
           <NavLink className={ui.navLink} to="/sources">
             Sources
           </NavLink>
@@ -108,6 +112,7 @@ function Layout() {
       <Routes>
         <Route path="/" element={<HomePage />} />
         <Route path="/resource-fixtures" element={<ResourceFixtures />} />
+        <Route path="/assets" element={<AssetsPage />} />
         <Route path="/resources" element={<ResourceList />} />
         <Route path="/resources/new" element={<NewResource />} />
         <Route

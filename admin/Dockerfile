@@ -11,6 +11,7 @@ ARG VITE_ADMIN_BASE=/
 RUN VITE_ADMIN_BASE="$VITE_ADMIN_BASE" npm run build
 
 FROM python:3.14.7-slim AS python-base
+RUN apt-get update && apt-get install -y --no-install-recommends file && rm -rf /var/lib/apt/lists/*
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     UV_PROJECT_ENVIRONMENT=/opt/venv \

@@ -369,8 +369,9 @@ class StaticMapService:
         # Resource-only redirects must also expire when the basemap style changes.
         return native_static_maps.signature("current-resource-render")
 
-    def _is_asset_hash(self, value: str | None) -> bool:
-        return bool(value and self._HASH_RE.fullmatch(value))
+    @classmethod
+    def _is_asset_hash(cls, value: str | None) -> bool:
+        return bool(value and cls._HASH_RE.fullmatch(value))
 
     def _asset_hash(self, map_bytes: bytes) -> str:
         return hashlib.sha256(map_bytes).hexdigest()

@@ -11,6 +11,7 @@ from fastapi.responses import RedirectResponse, Response
 from sqlalchemy.sql import select
 
 from app.api.v1.utils import _get_thumbnail_asset_url, sanitize_for_json
+from app.services import visual_s3
 from app.services.cache_service import alias_redirect_cache_control_header
 from app.services.distribution_repository import fetch_distribution_context
 from app.services.image_service import ImageService
@@ -635,6 +636,7 @@ async def _get_resource_thumbnail_response(
 
 
 @router.get("/resources/{id}/thumbnail", response_class=Response)
+@visual_s3.deliver_image
 async def get_resource_thumbnail(
     id: str,
     request: Request,
@@ -672,6 +674,7 @@ async def get_resource_thumbnail(
 
 
 @router.get("/resources/{id}/thumbnail/no-cache", response_class=Response)
+@visual_s3.deliver_image
 async def get_resource_thumbnail_no_cache(
     id: str,
     request: Request,

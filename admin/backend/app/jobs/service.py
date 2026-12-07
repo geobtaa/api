@@ -250,7 +250,9 @@ async def finish(connection, job, state, acting_actor=None):
             actor_display_name=await connection.scalar(
                 select(actors.c.display_name).where(actors.c.id == evidence_actor_id)
             ),
-            action="validation.completed",
+            action="assets.completed"
+            if job["operation"] == "assets.attach"
+            else "validation.completed",
             outcome=state,
             software_version=job["software_version"],
             correlation_id=job_id,
@@ -258,7 +260,15 @@ async def finish(connection, job, state, acting_actor=None):
             job_id=job_id,
             workflow_id=job["workflow_id"],
             workflow_version_id=job["workflow_version_id"],
-            details={"totals": counts, "validation_scope": "draft", "total": sum(counts.values())},
+            details={
+                "totals": counts,
+                "total": sum(counts.values()),
+                **(
+                    {"validation_scope": "draft"}
+                    if job["operation"] == "resources.validate"
+                    else {}
+                ),
+            },
         )
     )
 

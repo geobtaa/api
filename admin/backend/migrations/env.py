@@ -27,8 +27,19 @@ if get_settings().app_env not in {"development", "test"}:
 
 
 def run(connection):
+    in_transaction = connection.in_transaction()
+    version_table = (
+        "geomg_alembic_version"
+        if connection.exec_driver_sql(
+            "SELECT to_regclass('geomg_alembic_version') IS NOT NULL"
+        ).scalar()
+        else "alembic_version"
+    )
+    if not in_transaction:
+        connection.commit()
     context.configure(
         connection=connection,
+        version_table=version_table,
         target_metadata=metadata,
         include_object=lambda obj, name, type_, reflected, compare_to: (
             not (type_ == "table" and reflected and name not in metadata.tables)

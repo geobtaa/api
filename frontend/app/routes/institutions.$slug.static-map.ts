@@ -25,6 +25,7 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
     `/static-maps/institutions/${slug}?${query.toString()}`,
     {
       headers: { Accept: accept },
+    redirect: "manual",
     },
   );
 

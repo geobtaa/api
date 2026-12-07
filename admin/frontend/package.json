@@ -20,6 +20,7 @@
     "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
+    "@noble/hashes": "2.5.0",
     "ogm-viewer": "1.2.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",

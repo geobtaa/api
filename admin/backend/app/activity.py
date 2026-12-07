@@ -58,7 +58,8 @@ activity = Table(
         "'lifecycle.activated', 'lifecycle.retired', 'lifecycle.restored', "
         "'review.completed', 'harvest.completed', 'workflow.created', "
         "'workflow.updated', 'workflow.draft_created', 'workflow.activated', "
-        "'validation.completed', 'lifecycle.representative_changed', 'resource.associated', "
+        "'asset.updated', 'assets.completed', 'validation.completed', "
+        "'lifecycle.representative_changed', 'resource.associated', "
         "'source.created', 'source.updated', 'set.created', 'set.updated', "
         "'set.deactivated', 'set.activated', 'set.retired', 'set.restored', "
         "'set.representative_changed', 'set.migrated')",
