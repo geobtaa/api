@@ -88,6 +88,13 @@ async def test_adoption_preserves_native_rows_associations_and_dependent_fk():
                 assert sorted(r["status"] for r in results) == ["already applied", "applied"]
             finally:
                 await second.close()
+            assert (
+                await conn.fetchval("SELECT version_num FROM geomg_alembic_version")
+                == unify.REVISION
+            )
+            assert await conn.fetchval(
+                "SELECT to_regclass('public.resources_relationship_arrays_gin') IS NOT NULL"
+            )
             assert await unify.inventory(conn, ["pilot"]) == before
             assert (await run(preview["preview_sha256"]))["status"] == "already applied"
             assert (
