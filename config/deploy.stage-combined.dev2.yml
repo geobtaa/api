@@ -1,0 +1,11 @@
+env:
+  clear:
+    KAMAL_DEST: dev2
+
+servers:
+  web:
+    options:
+      memory: 1g
+  projector:
+    options:
+      memory: 768m

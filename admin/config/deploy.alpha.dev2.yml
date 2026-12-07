@@ -1,0 +1,8 @@
+env:
+  clear:
+    APP_ENV: dev2
+
+servers:
+  web:
+    options:
+      memory: 512m
