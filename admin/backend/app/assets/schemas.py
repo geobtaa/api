@@ -56,6 +56,8 @@ class SetChoice(BaseModel):
 
 
 class Options(BaseModel):
+    writes_enabled: bool
+    can_attach: bool
     sets: list[SetChoice]
     types: list[str]
     download_results: bool

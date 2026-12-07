@@ -49,16 +49,14 @@ function transfer(
 export function Uploads({
   options,
   rid,
-  setId,
   onChange,
 }: {
   options: Options;
   rid?: string;
-  setId?: string;
   onChange: () => void;
 }) {
   const [files, setFiles] = useState<{ file: File; key: string }[]>([]);
-  const [sid, setSid] = useState(setId ?? options.sets[0]?.set_id ?? '');
+  const [sid, setSid] = useState(options.sets[0]?.set_id ?? '');
   const [kind, setKind] = useState('download');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
@@ -76,7 +74,7 @@ export function Uploads({
           '/uploads',
           {
             filename: file.name,
-            set_id: sid,
+            ...(rid ? { resource_id: rid } : { set_id: sid }),
             byte_count: file.size,
             sha256: sum,
           },
@@ -124,8 +122,8 @@ export function Uploads({
     }
   }
   return (
-    <details className={ui.panel}>
-      <summary>{rid ? 'Upload to this Resource' : 'Upload to inbox'}</summary>
+    <details className="asset-upload">
+      <summary>{rid ? 'Upload to this Resource' : 'Add asset'}</summary>
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -133,9 +131,15 @@ export function Uploads({
         }}
       >
         <fieldset disabled={busy} className={ui.fieldGrid}>
-          {!setId && (
+          {!rid && (
+            <p>
+              Upload files to your private inbox. You can attach them to a
+              Resource later.
+            </p>
+          )}
+          {!rid && options.sets.length > 1 && (
             <label className={ui.field}>
-              Managing Set
+              Private inbox
               <select value={sid} onChange={(e) => setSid(e.target.value)}>
                 {options.sets.map((s) => (
                   <option key={s.set_id} value={s.set_id}>
@@ -170,7 +174,10 @@ export function Uploads({
               }
             />
           </label>
-          <button className={ui.primary} disabled={!files.length || !sid}>
+          <button
+            className={ui.primary}
+            disabled={!files.length || (!rid && !sid)}
+          >
             Upload files
           </button>
         </fieldset>

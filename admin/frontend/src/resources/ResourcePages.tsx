@@ -529,7 +529,7 @@ function ResourceRecord({ id }: { id: string }) {
           <ResourcePreview id={item.id} version={item.lock_version} />
         </aside>
       </div>
-      <ResourceAssets key={id} rid={id} setId={item.set_id} />
+      <ResourceAssets key={id} rid={id} />
       <details className={ui.notice}>
         <summary>Saved metadata JSON</summary>
         <pre className="max-w-xl whitespace-pre-wrap text-xs [overflow-wrap:anywhere]">
