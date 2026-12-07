@@ -14,6 +14,8 @@ builder:
   args:
     VITE_API_BASE_URL: https://<%= ENV.fetch("GEOMG_PUBLIC_HOST", ENV.fetch("KAMAL_HOST")) %>/api/v1
     VITE_KAMAL_DEST: dev2
+# On dev2, v2 owns the application roles. The original service still owns Elasticsearch.
+<% unless ENV["KAMAL_DESTINATION"] == "dev2" %>
 servers:
   web:
     hosts: [<%= ENV.fetch("KAMAL_HOST") %>]
@@ -31,6 +33,8 @@ servers:
       clear:
         GEOMG_PROJECTION_BASELINE_END: "<%= ENV.fetch('GEOMG_PROJECTION_BASELINE_END', '') %>"
       secret: [DATABASE_URL, BTAA_GEOSPATIAL_API_KEY]
+
+<% end %>
 
 env:
   clear:

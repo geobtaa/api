@@ -252,6 +252,7 @@ def test_geomg_alpha_opt_in_is_confined_to_dev2():
     for profile in (
         "config/deploy.dev2.yml",
         "config/deploy.geomg-alpha.dev2.yml",
+        "config/deploy.stage-combined.dev2.yml",
         "admin/config/deploy.alpha.dev2.yml",
     ):
         assert "GEOMG_V2_ENABLED" in _load_deploy_config(profile)["env"]["clear"]

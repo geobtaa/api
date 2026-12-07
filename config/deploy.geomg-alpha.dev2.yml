@@ -2,3 +2,8 @@ env:
   clear:
     GEOMG_V2_ENABLED: "<%= ENV.fetch('GEOMG_V2_ENABLED', 'true') == 'true' %>"
     KAMAL_DEST: dev2
+
+accessories:
+  elasticsearch:
+    options:
+      memory: 7g
