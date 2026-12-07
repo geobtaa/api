@@ -18,26 +18,28 @@ from db.database import database
 
 logger = logging.getLogger(__name__)
 
-CLAIM_NEXT_PROJECTION = text("""
+_CLAIM_SQL = """
 WITH claim AS (
     SELECT p.resource_id, p.resource_version, r.publication_state, r.gbl_suppressed_b,
-           b.resource_version IS DISTINCT FROM p.resource_version AS staff_edit,
+           p.staff_edit,
            p.created_at > CAST(:baseline_end AS timestamptz) AS after_baseline
     FROM public.resource_projection_requests p
     JOIN public.resources r ON r.id=p.resource_id AND r.lock_version=p.resource_version
-    LEFT JOIN public.alpha_bridge_state b ON b.resource_id=p.resource_id
     WHERE p.visible_at IS NULL AND p.next_attempt_at<=now()
-    -- A Bridge write records its accepted version in the same transaction.
-    -- Staff-edited versions therefore take precedence over the initial feed.
-    ORDER BY (b.resource_version IS DISTINCT FROM p.resource_version) DESC,
-             (p.created_at > CAST(:baseline_end AS timestamptz)) DESC NULLS LAST,
+    ORDER BY p.staff_edit DESC, {baseline_priority}
              p.next_attempt_at,p.created_at LIMIT 1 FOR UPDATE OF p SKIP LOCKED
 )
 UPDATE public.resource_projection_requests p SET next_attempt_at=now()+interval '5 minutes'
 FROM claim WHERE p.resource_id=claim.resource_id
 AND p.resource_version=claim.resource_version
 RETURNING claim.*,p.next_attempt_at AS lease
-""")
+"""
+
+
+def claim_next_projection(baseline_end):
+    # An absent cutoff must keep the index ordering even with a generic prepared plan.
+    priority = "(p.created_at > CAST(:baseline_end AS timestamptz)) DESC," if baseline_end else ""
+    return text(_CLAIM_SQL.format(baseline_priority=priority)).bindparams(baseline_end=baseline_end)
 
 
 async def visible(client, resource_id, version, *, published, searchable):
@@ -83,7 +85,7 @@ def geomg_api_headers(origin):
 
 
 async def deliver_one(client, baseline_end=None):
-    row = await database.fetch_one(CLAIM_NEXT_PROJECTION.bindparams(baseline_end=baseline_end))
+    row = await database.fetch_one(claim_next_projection(baseline_end))
     if not row:
         return False
     rid, version = row["resource_id"], row["resource_version"]
