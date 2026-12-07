@@ -485,3 +485,40 @@ async def test_bridge_cannot_resurrect_removed_adopted_asset(api, database_engin
     async with database_engine.connect() as conn:
         assert await conn.scalar(text("SELECT count(*) FROM resource_distributions")) == 0
         assert await conn.scalar(text("SELECT count(*) FROM resource_assets")) == 0
+
+
+@pytest.mark.integration
+async def test_reservation_retry_and_expiry_use_original_prefix(api, database_engine, monkeypatch):
+    from app.assets import cleanup
+
+    client, actors, scope, _ = await seed(api)
+    actors[0] = replace(actors[0], permissions=actors[0].permissions | {"assets:manage"})
+    monkeypatch.setenv("ASSET_WRITE_SETS", scope["set_id"])
+    monkeypatch.setenv("ASSET_MAX_BYTES", "1024")
+    monkeypatch.setenv("ASSET_S3_PREFIX", "pilot/first")
+    key, checksum = uuid4(), "f" * 64
+    monkeypatch.setattr(
+        storage,
+        "upload_form",
+        lambda key, size, prefix: {
+            "url": "https://example.test",
+            "fields": {"key": storage.staging(prefix, key)},
+        },
+    )
+    data = dict(set_id=scope["set_id"], filename="small.txt", byte_count=10, sha256=checksum)
+    for _ in range(2):
+        response = await client.post(BASE + "/uploads", json=data, headers=headers(key))
+        assert response.json()["form"]["fields"]["key"] == f"pilot/first/staging/{key}"
+        monkeypatch.setenv("ASSET_S3_PREFIX", "pilot/second")
+    async with database_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE asset_uploads SET expires_at=now() WHERE file_key=:key"), {"key": key}
+        )
+    discarded = []
+    monkeypatch.setattr(cleanup, "discard", discarded.extend)
+    await cleanup.expire_staging(database_engine)
+    assert discarded == [
+        f"pilot/first/staging/{key}",
+        f"pilot/first/originals/{key}/{checksum}",
+        f"pilot/first/previews/{key}/{checksum}.png",
+    ]

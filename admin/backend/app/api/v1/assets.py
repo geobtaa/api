@@ -114,10 +114,12 @@ async def begin_upload(cmd: Upload, actor: Staff, database: Database, key: Reque
             raise DomainError(422, "invalid_size", "File exceeds the configured limit")
         subject = await actor_identity(conn, actor)
         file_data = {**cmd.model_dump(exclude={"resource_id", "set_id"}), "set_id": set_id}
-        data = {**file_data, "key": key, "actor": subject}
+        data = {**file_data, "key": key, "actor": subject, "prefix": storage.configured_prefix()}
         await conn.execute(
-            text("""INSERT INTO asset_uploads(file_key,set_id,actor_id,filename,byte_count,sha256)
-            VALUES(:key,:set_id,:actor,:filename,:byte_count,:sha256) ON CONFLICT DO NOTHING"""),
+            text("""INSERT INTO asset_uploads
+            (file_key,set_id,actor_id,filename,byte_count,sha256,storage_prefix)
+            VALUES(:key,:set_id,:actor,:filename,:byte_count,:sha256,:prefix)
+            ON CONFLICT DO NOTHING"""),
             data,
         )
         row = (
@@ -138,7 +140,9 @@ async def begin_upload(cmd: Upload, actor: Staff, database: Database, key: Reque
     form = (
         None
         if row["asset_id"]
-        else await asyncio.to_thread(storage.upload_form, key, cmd.byte_count)
+        else await asyncio.to_thread(
+            storage.upload_form, key, cmd.byte_count, row["storage_prefix"]
+        )
     )
     return {"file_key": key, "form": form}
 

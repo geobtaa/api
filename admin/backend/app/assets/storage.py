@@ -39,14 +39,33 @@ def limit():
     return min(int(os.getenv("ASSET_MAX_BYTES", "0")), 5 * 1024**3)
 
 
-def staging(key):
-    return f"staging/{key}"
+def configured_prefix():
+    value = os.getenv("ASSET_S3_PREFIX", "").strip("/")
+    if value and any(part in ("", ".", "..") for part in value.split("/")):
+        raise DomainError(503, "invalid_storage_prefix", "Asset storage prefix is invalid")
+    return value
 
 
-def upload_form(key, size):
+def object_key(prefix, path):
+    return f"{prefix}/{path}" if prefix else path
+
+
+def staging(prefix, key):
+    return object_key(prefix, f"staging/{key}")
+
+
+def original(prefix, key, checksum):
+    return object_key(prefix, f"originals/{key}/{checksum}")
+
+
+def preview_key(prefix, key, checksum):
+    return object_key(prefix, f"previews/{key}/{checksum}.png")
+
+
+def upload_form(key, size, prefix):
     return client(browser=True).generate_presigned_post(
         Bucket=bucket(),
-        Key=staging(key),
+        Key=staging(prefix, key),
         Conditions=[["content-length-range", size, size]],
         ExpiresIn=900,
     )
@@ -80,12 +99,13 @@ def scan_stream(path, host):
 
 def promote(upload):
     key, size = upload["file_key"], upload["byte_count"]
-    dest = f"originals/{key}/{upload['sha256']}"
+    prefix = upload["storage_prefix"]
+    dest = original(prefix, key, upload["sha256"])
     store = client()
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "original"
         try:
-            obj = store.get_object(Bucket=bucket(), Key=staging(key))
+            obj = store.get_object(Bucket=bucket(), Key=staging(prefix, key))
         except ClientError as exc:
             if exc.response["Error"]["Code"] in {"NoSuchKey", "404"}:
                 raise DomainError(
@@ -129,7 +149,7 @@ def promote(upload):
                 img.thumbnail((512, 512))
                 thumb = Path(directory) / "preview.png"
                 ImageOps.exif_transpose(img).convert("RGBA").save(thumb)
-            preview = f"previews/{key}/{upload['sha256']}.png"
+            preview = preview_key(prefix, key, upload["sha256"])
             store.upload_file(
                 str(thumb),
                 bucket(),

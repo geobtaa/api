@@ -52,7 +52,7 @@ async def expire_staging(engine):
             row = (
                 (
                     await conn.execute(
-                        text("""SELECT file_key,asset_id,sha256 FROM asset_uploads
+                        text("""SELECT file_key,asset_id,sha256,storage_prefix FROM asset_uploads
                 WHERE expires_at<=now() ORDER BY expires_at LIMIT 1 FOR UPDATE SKIP LOCKED""")
                     )
                 )
@@ -62,11 +62,15 @@ async def expire_staging(engine):
             if not row:
                 return
             key = row["file_key"]
-            keys = [storage.staging(key)]
+            prefix = row["storage_prefix"]
+            keys = [storage.staging(prefix, key)]
             if row["asset_id"] is None:
                 # Promotion may have finished before its database transaction rolled back.
                 keys.extend(
-                    [f"originals/{key}/{row['sha256']}", f"previews/{key}/{row['sha256']}.png"]
+                    [
+                        storage.original(prefix, key, row["sha256"]),
+                        storage.preview_key(prefix, key, row["sha256"]),
+                    ]
                 )
             await asyncio.to_thread(discard, keys)
             if row["asset_id"]:

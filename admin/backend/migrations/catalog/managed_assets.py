@@ -60,3 +60,5 @@ UPGRADE = (
     """CREATE UNIQUE INDEX job_validation_resource ON job_items(job_id,resource_id)
         WHERE file_key IS NULL""",
 )
+
+ADD_STORAGE_PREFIX = "ALTER TABLE asset_uploads ADD COLUMN storage_prefix text NOT NULL DEFAULT ''"
