@@ -209,7 +209,8 @@ async def test_http_boundary_ignores_headers_sets_secure_cookie_and_logs_out(dat
         assert "Secure" in cookie and "HttpOnly" in cookie and "SameSite=lax" in cookie
         # Authenticator is exercised through an existing protected endpoint.
         assert (await client.get("/api/v1/admin/sets")).status_code == 200
-        assert (await client.delete("/api/v1/admin/session", headers=headers())).status_code == 200
+        logout = await client.delete("/api/v1/admin/session", headers=headers())
+        assert logout.status_code == 200
         assert (await client.get("/api/v1/admin/sets")).status_code == 401
     assert callable(build_authenticator(settings))
 

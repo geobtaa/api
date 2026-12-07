@@ -265,7 +265,7 @@ async def finish(connection, job, state, acting_actor=None):
 
 async def cancel(engine, actor, job_id):
     async with engine.begin() as connection:
-        job = await readable(connection, actor, job_id, {"jobs:cancel"})
+        await readable(connection, actor, job_id, {"jobs:cancel"})
         job = (
             (
                 await connection.execute(

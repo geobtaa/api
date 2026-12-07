@@ -185,7 +185,8 @@ async def test_draft_validation_and_empty_activation_do_not_change_active(api):
             path + "/draft", headers=headers(), json={"lock_version": 2, "processes": []}
         )
     ).status_code == 409
-    item = (await client.post(path + "/draft", headers=headers(), json={"lock_version": 2})).json()
+    created = await client.post(path + "/draft", headers=headers(), json={"lock_version": 2})
+    assert created.status_code == 200, created.text
     assert (
         await client.post(path + "/draft", headers=headers(), json={"lock_version": 3})
     ).status_code == 409
@@ -231,9 +232,9 @@ async def test_database_guards_preserve_activated_definitions(api, database_engi
     for sql in [
         "UPDATE workflow_versions SET number = 7 WHERE state = 'draft'",
         "UPDATE workflow_versions SET state = 'superseded' WHERE state = 'draft'",
-        "UPDATE workflow_processes SET version_id = "
-        "(SELECT version_id FROM workflow_versions WHERE state = 'draft') "
-        "WHERE version_id = (SELECT version_id FROM workflow_versions WHERE state = 'active')",
+        """UPDATE workflow_processes
+           SET version_id = (SELECT version_id FROM workflow_versions WHERE state = 'draft')
+           WHERE version_id = (SELECT version_id FROM workflow_versions WHERE state = 'active')""",
     ]:
         with pytest.raises(DBAPIError):
             async with database_engine.begin() as connection:

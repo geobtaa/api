@@ -1,2 +1,2 @@
-// Revisit once the core metadata workflows are ready for staff.
-export const showWorkManagement = false;
+export const showWorkManagement =
+  import.meta.env.VITE_SHOW_WORK_MANAGEMENT === 'true';

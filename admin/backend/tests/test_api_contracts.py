@@ -72,7 +72,7 @@ def test_member_and_nested_reads_resolve_the_same_original_id(identifier, monkey
     monkeypatch.setattr(resources.resource_preview, "record", record)
     monkeypatch.setattr(resources.relationships, "page", relationships)
     app = create_app(settings=make_settings(), authenticator=staff)
-    app.dependency_overrides[engine] = lambda: object()
+    app.dependency_overrides[engine] = object
     with TestClient(app) as client:
         path = "/api/v1/admin/resources/" + encode_id(identifier)
         for suffix in ["", "/metadata", "/relationships"]:
@@ -171,7 +171,7 @@ def test_internal_failures_do_not_expose_details(monkeypatch):
 
     monkeypatch.setattr(resources.service, "detail", fail)
     app = create_app(settings=make_settings(), authenticator=staff)
-    app.dependency_overrides[engine] = lambda: object()
+    app.dependency_overrides[engine] = object
     with TestClient(app, raise_server_exceptions=False) as client:
         result = client.get("/api/v1/admin/resources/example")
         assert result.status_code == 500

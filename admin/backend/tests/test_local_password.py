@@ -122,7 +122,8 @@ async def test_alpha_accounts(database_engine, set_api_fixture):
                 json={"lock_version": 1, "values": {"dct_title_s": "Edited"}},
             )
             assert preview.status_code == 200, preview.text
-        assert (await tester.delete(ROOT + "/session", headers=H)).status_code == 200
+        logout = await tester.delete(ROOT + "/session", headers=H)
+        assert logout.status_code == 200
         assert (await tester.get(ROOT + "/session")).status_code == 401
         assert (await signin(tester, data["email"])).status_code == 200
         reset = await owner.post(
