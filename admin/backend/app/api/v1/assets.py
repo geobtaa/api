@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from app.api.dependencies import Database, RequestKey, mutation_header
-from app.assets import manifests, schemas, service, storage
+from app.assets import listing, manifests, schemas, service, storage
 from app.auth import Actor, require_permissions
 from app.csv_exchange import safe_cell
 from app.domain import DomainError
@@ -50,7 +50,7 @@ async def inventory(
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
 ):
     async with database.connect() as conn:
-        return await service.page(conn, actor, q, resource_id, inbox, offset, limit)
+        return await listing.page(conn, actor, q, resource_id, inbox, offset, limit)
 
 
 @router.get(

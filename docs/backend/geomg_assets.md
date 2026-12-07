@@ -2,6 +2,8 @@
 
 Open **Assets** in GEOMG to search by filename, title, GEOMG or Rails identifier, parent Resource ID, or UTC creation date in YYYY-MM-DD form. The Resource editor’s **Assets** section opens its ordered inventory. Details include the original file, available derivatives, label, type, position, thumbnail selection and integrity evidence. Staff can compare an adopted asset with Rails using its legacy ID and original URL.
 
+The inventory includes current Kithe Bridge attachments before adoption. Staff can inspect and search these rows within their Resource scope. A bridge refresh updates what appears here. A file key and editing actions become available through GEOMG ownership and the pilot write settings.
+
 ## Reconcile the local inventory
 
 Apply the GEOMG admin schema with `make backend-migrate` from `admin/`. Inventory reads use the same staff Resource permissions and Set scope as association reads.

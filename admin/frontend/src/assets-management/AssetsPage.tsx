@@ -20,7 +20,9 @@ function externalFileUrl(value: string) {
 function originalFileUrl(asset: Asset) {
   return asset.original_url
     ? externalFileUrl(asset.original_url)
-    : appUrl(base + '/' + asset.asset_id + '/file');
+    : asset.asset_id
+      ? appUrl(base + '/' + asset.asset_id + '/file')
+      : undefined;
 }
 
 function AssetDetails({
@@ -36,7 +38,9 @@ function AssetDetails({
   const [busy, setBusy] = useState(false);
   const [remove, setRemove] = useState(false);
   const file = originalFileUrl(asset);
-  const canEdit = options.sets.some((s) => s.set_id === asset.set_id);
+  const canEdit =
+    asset.asset_id !== null &&
+    options.sets.some((s) => s.set_id === asset.set_id);
   async function save(data: FormData) {
     setBusy(true);
     setMessage('');
@@ -66,10 +70,14 @@ function AssetDetails({
     <details>
       <summary>Details and actions</summary>
       <dl>
-        <dt>File key</dt>
-        <dd>
-          <code>{asset.asset_id}</code>
-        </dd>
+        {asset.asset_id && (
+          <>
+            <dt>File key</dt>
+            <dd>
+              <code>{asset.asset_id}</code>
+            </dd>
+          </>
+        )}
         {asset.legacy_id && (
           <>
             <dt>Legacy ID</dt>
@@ -246,7 +254,7 @@ export function ResourceAssets({
               </p>
               <ol>
                 {page.items.map((a) => (
-                  <li key={a.asset_id}>
+                  <li key={a.asset_id ?? 'bridge-' + a.bridge_row_id}>
                     <a href={originalFileUrl(a)}>{a.label || a.filename}</a>
                     {a.thumbnail ? ' · Thumbnail' : ''}
                   </li>
@@ -392,7 +400,7 @@ export function AssetsPage() {
               </thead>
               <tbody>
                 {page.items.map((a) => (
-                  <tr key={a.asset_id}>
+                  <tr key={a.asset_id ?? 'bridge-' + a.bridge_row_id}>
                     <th>{a.title}</th>
                     <td>
                       {a.resource_id ? (

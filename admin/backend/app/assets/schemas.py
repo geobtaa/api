@@ -5,8 +5,9 @@ from pydantic import BaseModel
 
 
 class AssetRecord(BaseModel):
-    asset_id: UUID
-    version_id: UUID
+    asset_id: UUID | None
+    version_id: UUID | None
+    bridge_row_id: int | None = None
     legacy_id: str | None
     friendly_id: str | None
     resource_id: str | None

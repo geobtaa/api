@@ -2,7 +2,8 @@ import { request } from '../api';
 
 export const base = '/api/v1/admin/assets';
 export type Asset = {
-  asset_id: string;
+  asset_id: string | null;
+  bridge_row_id?: number | null;
   legacy_id: string | null;
   friendly_id: string | null;
   resource_id: string | null;
