@@ -10,6 +10,8 @@ from uuid import uuid4
 import asyncpg
 from sqlalchemy.engine import make_url
 
+from migrations.catalog.queue_priority import UPGRADE as QUEUE_PRIORITY_DDL
+
 ROOT = Path(__file__).resolve().parents[2]
 DDL = ROOT / "migrations/catalog/alpha_support.sql"
 SHARED = (
@@ -33,7 +35,7 @@ ADDITIONS = [
     "lifecycle_id",
 ]
 DEPLOYED_COLUMNS = "3a04d6c17051f3d1b5533cb7236274bca1d5019ba55d1004c87caf2cf396fb13"
-REVISION = "unify_catalog_01"
+REVISION = "queue_priority_01"
 
 
 def sha(value):
@@ -178,7 +180,10 @@ async def migrate(conn, scope, ids, scope_hash, pilot_hash, *, expected_db, conf
                 pilot_hash,
             ):
                 raise ValueError("Unrecognized prior adoption")
-            if await conn.fetchval("SELECT version_num FROM geomg_alembic_version") != REVISION:
+            if await conn.fetchval("SELECT version_num FROM geomg_alembic_version") not in {
+                "unify_catalog_01",
+                REVISION,
+            }:
                 raise ValueError("Existing GEOMG schema version differs")
             return {"status": "already applied", "pilot_count": previous["pilot_count"]}
         if confirmation:
@@ -209,6 +214,7 @@ async def migrate(conn, scope, ids, scope_hash, pilot_hash, *, expected_db, conf
                     expected_db,
                     REVISION,
                     sha(DDL.read_bytes()),
+                    sha("\n".join(QUEUE_PRIORITY_DDL).encode()),
                     scope_hash,
                     matched,
                     sha("\n".join(ids).encode()),
@@ -227,6 +233,8 @@ async def migrate(conn, scope, ids, scope_hash, pilot_hash, *, expected_db, conf
         if confirmation != fingerprint:
             raise ValueError("Preview changed; reconcile before applying")
         await conn.execute(DDL.read_text())
+        for statement in QUEUE_PRIORITY_DDL:
+            await conn.execute(statement)
         actor = uuid4()
         await conn.execute(
             """INSERT INTO actors(id,subject_key,kind,display_name)
