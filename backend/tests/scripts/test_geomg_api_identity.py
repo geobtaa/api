@@ -17,8 +17,9 @@ def test_verification_requires_dedicated_key_and_configured_origin(monkeypatch):
         "X-API-Key": "geomg-key",
         "X-BTAA-Client-Name": "GEOMG",
     }
-    with pytest.raises(ValueError, match="origin"):
-        projector.geomg_api_headers(origin + ".example.test")
+    for untrusted in (origin + ".example.test", "https://example.test"):
+        with pytest.raises(ValueError, match="origin"):
+            projector.geomg_api_headers(untrusted)
 
 
 @pytest.mark.asyncio
@@ -52,7 +53,7 @@ async def test_visible_requires_current_detail_search_and_index(monkeypatch):
 async def test_queue_startup_uses_mounted_identity(monkeypatch, secret):
     origin = "http://geospatial-api-alpha-v2:8000"
     monkeypatch.setenv("KAMAL_DEST", "dev2")
-    monkeypatch.setenv("GEOMG_CATALOG_ENABLED", "true")
+    monkeypatch.setenv("GEOMG_V2_ENABLED", "true")
     monkeypatch.setenv("ELASTICSEARCH_INDEX", "geomg_alpha_test")
     monkeypatch.setenv("GEOMG_CANDIDATE_API_ORIGIN", origin)
     monkeypatch.delenv("GEOMG_PROJECTION_BASELINE_END", raising=False)
