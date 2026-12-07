@@ -66,7 +66,15 @@ export function ThumbnailImage({
         objectUrl = URL.createObjectURL(blob);
         setResolved({ source: requestUrl, url: objectUrl });
         if (previous) URL.revokeObjectURL(previous);
-        if (response.headers.get('X-Thumbnail-Pending') !== 'true') return;
+        // Fetch follows S3 redirects, so only the final object's URL is visible.
+        const pendingObject = parseSource(response.url)?.pathname.includes(
+          '/visuals/pending/'
+        );
+        if (
+          !pendingObject &&
+          response.headers.get('X-Thumbnail-Pending') !== 'true'
+        )
+          return;
       } catch {
         if (disposed) return;
         if (attempts === 12) {

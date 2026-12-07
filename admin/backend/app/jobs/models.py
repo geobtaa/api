@@ -16,6 +16,7 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 
@@ -61,7 +62,7 @@ jobs = Table(
     CheckConstraint(
         "(workflow_id IS NULL) = (workflow_version_id IS NULL)", name="job_workflow_pair"
     ),
-    CheckConstraint("operation = 'resources.validate'", name="job_operation"),
+    CheckConstraint("operation IN ('resources.validate','assets.attach')", name="job_operation"),
     CheckConstraint(
         "state IN ('queued','running','succeeded','partially_succeeded',"
         "'failed','cancelled','rejected')",
@@ -83,11 +84,18 @@ items = Table(
     Column("resource_version", Integer, nullable=False),
     Column("disposition", Text, nullable=False, server_default="pending"),
     Column("details", JSONB, nullable=False, server_default="{}"),
-    UniqueConstraint("job_id", "resource_id"),
+    Column("file_key", Uuid),
+    Index(
+        "job_validation_resource",
+        "job_id",
+        "resource_id",
+        unique=True,
+        postgresql_where=text("file_key IS NULL"),
+    ),
     CheckConstraint("position > 0 AND resource_version > 0", name="job_item_bounds"),
     CheckConstraint(
         "disposition IN ('pending','unchanged','conflicted',"
-        "'invalid','failed','cancelled','rejected')",
+        "'invalid','failed','cancelled','rejected','applied')",
         name="job_item_disposition",
     ),
     CheckConstraint("octet_length(details::text) <= 16384", name="job_item_details_bound"),

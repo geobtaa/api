@@ -4,6 +4,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 from sqlalchemy.sql import select
 
+from app.services import visual_s3
 from app.services.cache_service import alias_redirect_cache_control_header
 from app.services.static_map_service import StaticMapService
 from db.models import resources
@@ -33,6 +34,7 @@ def _svg_placeholder(*, title: str, subtitle: str) -> Response:
 
 
 @router.get("/resources/{id}/static-map", response_class=Response)
+@visual_s3.deliver_image
 async def get_resource_static_map(
     id: str,
     request: Request,
@@ -111,6 +113,7 @@ async def get_resource_static_map(
 
 
 @router.get("/resources/{id}/static-map/no-cache", response_class=Response)
+@visual_s3.deliver_image
 async def get_resource_static_map_no_cache(
     id: str,
     request: Request,

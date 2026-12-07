@@ -7,6 +7,7 @@ from typing import Any, Callable, TypeVar
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from app.services import visual_s3
 from db.models import (
     generated_visual_asset_links,
     generated_visual_assets,
@@ -106,11 +107,38 @@ def cache_visual_asset(cache: Any, key: str, value: bytes | str) -> bool:
 
 
 def durable_visual_asset_enabled() -> bool:
-    return os.getenv("VISUAL_ASSET_DURABLE_STORE", "database").lower() == "database"
+    return os.getenv("VISUAL_ASSET_DURABLE_STORE", "database").lower() in {"database", "s3"}
 
 
 def _sync_engine():
     return app_sync_engine
+
+
+def visual_asset_upsert(asset_hash, asset_kind, content_type, body):
+    values = dict(
+        asset_hash=asset_hash,
+        asset_kind=asset_kind,
+        content_type=content_type,
+        byte_size=len(body),
+        body=body,
+    )
+    if visual_s3.enabled():
+        values.update(object_key=visual_s3.put(body, content_type), body=None)
+    stmt = pg_insert(generated_visual_assets).values(**values)
+    return stmt.on_conflict_do_update(
+        index_elements=[generated_visual_assets.c.asset_hash],
+        set_={k: getattr(stmt.excluded, k) for k in values if k != "asset_hash"},
+    )
+
+
+def delivery_key(asset_hash):
+    """Lookup metadata only, retaining legacy source hashes as valid public IDs."""
+    with _sync_engine().connect() as conn:
+        return conn.scalar(
+            select(generated_visual_assets.c.object_key).where(
+                generated_visual_assets.c.asset_hash == asset_hash
+            )
+        )
 
 
 def store_durable_visual_asset(
@@ -123,23 +151,7 @@ def store_durable_visual_asset(
     if not durable_visual_asset_enabled() or not asset_hash or not body:
         return False
 
-    values = {
-        "asset_hash": asset_hash,
-        "asset_kind": asset_kind,
-        "content_type": content_type,
-        "body": body,
-        "byte_size": len(body),
-    }
-    stmt = pg_insert(generated_visual_assets).values(**values)
-    stmt = stmt.on_conflict_do_update(
-        index_elements=[generated_visual_assets.c.asset_hash],
-        set_={
-            "asset_kind": stmt.excluded.asset_kind,
-            "content_type": stmt.excluded.content_type,
-            "body": stmt.excluded.body,
-            "byte_size": stmt.excluded.byte_size,
-        },
-    )
+    stmt = visual_asset_upsert(asset_hash, asset_kind, content_type, body)
     try:
         with _sync_engine().begin() as conn:
             conn.execute(stmt)
@@ -222,6 +234,7 @@ def get_durable_visual_asset(asset_hash: str) -> tuple[bytes, str] | None:
     stmt = select(
         generated_visual_assets.c.body,
         generated_visual_assets.c.content_type,
+        *([generated_visual_assets.c.object_key] if visual_s3.enabled() else []),
     ).where(generated_visual_assets.c.asset_hash == asset_hash)
     try:
         with _sync_engine().connect() as conn:
@@ -231,7 +244,13 @@ def get_durable_visual_asset(asset_hash: str) -> tuple[bytes, str] | None:
         return None
     if not row:
         return None
-    return (bytes(row._mapping["body"]), str(row._mapping["content_type"]))
+    if key := row._mapping.get("object_key"):
+        return visual_s3.get(key)
+    return (
+        (bytes(row._mapping["body"]), str(row._mapping["content_type"]))
+        if row._mapping["body"] is not None
+        else None
+    )
 
 
 def legacy_thumbnail_source_hash(source_url: str) -> str:
@@ -250,7 +269,7 @@ def get_legacy_thumbnail(resource_id: str, source_url: str) -> tuple[bytes, str]
     if not durable_visual_asset_enabled():
         return None
     stmt = (
-        select(generated_visual_assets.c.body, generated_visual_assets.c.content_type)
+        select(generated_visual_assets.c.asset_hash)
         .select_from(
             generated_visual_asset_links.join(
                 generated_visual_assets,
@@ -283,7 +302,7 @@ def get_legacy_thumbnail(resource_id: str, source_url: str) -> tuple[bytes, str]
     try:
         with _sync_engine().connect() as conn:
             row = conn.execute(stmt).fetchone()
-        return (bytes(row._mapping["body"]), str(row._mapping["content_type"])) if row else None
+        return get_durable_visual_asset(row._mapping["asset_hash"]) if row else None
     except Exception as exc:
         logger.warning("Failed to read legacy thumbnail for %s: %s", resource_id, exc)
         return None
@@ -308,4 +327,6 @@ def get_durable_visual_asset_hash_for_signature(
 
 
 def has_durable_visual_asset(asset_hash: str) -> bool:
+    if visual_s3.enabled() and delivery_key(asset_hash):
+        return True
     return get_durable_visual_asset(asset_hash) is not None

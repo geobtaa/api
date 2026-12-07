@@ -21,3 +21,5 @@ Work and Jobs are hidden in the default staff UI. Set `VITE_SHOW_WORK_MANAGEMENT
 The sibling app supports a mounted UI at `/admin/` and API at `/admin/api/v1/`. The public API keeps its operational endpoints at `/api/v1/admin`. Administrators create an alpha tester by email. Every tester can create and edit catalog records across Sets, including confirmed edits to published records. Only administrators can provision accounts and issue password reset codes. Testers use a staff-provided single-use setup code and a local password. Institutional authentication remains the production requirement.
 
 See the [public documentation policy](../docs/security_docs_policy.md) for the boundary around operational runbooks.
+
+The [asset management guide](../docs/backend/geomg_assets.md) covers inventory adoption, the persistent inbox, Resource attachments and CSV manifest jobs.

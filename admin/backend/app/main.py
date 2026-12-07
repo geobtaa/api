@@ -15,6 +15,8 @@ from app.api.contracts import ErrorResponse
 from app.api.docs import swagger_docs
 from app.api.errors import error_response, http_error, validation_error
 from app.api.v1.admin import router as admin_router
+from app.api.v1.assets import delivery as asset_delivery
+from app.api.v1.assets import router as asset_router
 from app.api.v1.bulk_actions import router as bulk_router
 from app.api.v1.catalog_csv import routes as catalog_csv_routes
 from app.api.v1.endpoints import router as v1_router
@@ -174,6 +176,8 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    application.include_router(asset_router, prefix="/api/v1")
+    application.include_router(asset_delivery, prefix="/api/v1")
     application.include_router(v1_router, prefix="/api/v1")
     application.include_router(resources_contract_router, prefix="/api/v1")
     application.include_router(workflows_contract_router, prefix="/api/v1")

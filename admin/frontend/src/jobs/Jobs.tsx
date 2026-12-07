@@ -10,6 +10,7 @@ import type { Resource } from '../resources/ResourcePages';
 const base = '/api/v1/admin/jobs';
 type Job = {
   job_id: string;
+  operation: string;
   set_id: string;
   state: string;
   attempt_number: number;
@@ -168,10 +169,16 @@ function JobDetail({ id }: { id: string }) {
   }
   return (
     <main id="main-content" className={ui.page}>
-      <h1>Resource validation job</h1>
+      <h1>
+        {job?.operation === 'assets.attach'
+          ? 'Asset attachment job'
+          : 'Resource validation job'}
+      </h1>
       <p className={ui.intro}>
-        Keep this URL to return after closing your browser. Results describe
-        saved drafts, not publication readiness.
+        Keep this URL to return after closing your browser.{' '}
+        {job?.operation === 'assets.attach'
+          ? 'Results are reported per manifest row.'
+          : 'Results describe saved drafts, not publication readiness.'}
       </p>
       <div className="mb-5 flex flex-wrap gap-5">
         <Link className={ui.backLink} to="/resources">
@@ -210,7 +217,9 @@ function JobDetail({ id }: { id: string }) {
               className={`${ui.secondary} mb-5`}
               href={appUrl(`${base}/${id}/report`)}
             >
-              Download validation report
+              {job.operation === 'assets.attach'
+                ? 'Download attachment report'
+                : 'Download validation report'}
             </a>
           )}
           {!terminal(job) && access.can_cancel && (
@@ -228,7 +237,7 @@ function JobDetail({ id }: { id: string }) {
                   onChange={(event) => setConfirmed(event.target.checked)}
                   disabled={busy}
                 />
-                Stop remaining validation; retain completed results.
+                Stop remaining work and retain completed results.
               </label>
               <ActionButton
                 className={ui.secondary}
@@ -244,7 +253,7 @@ function JobDetail({ id }: { id: string }) {
                 className={ui.tableRegion}
                 tabIndex={0}
                 role="region"
-                aria-label="Validation results"
+                aria-label="Job results"
               >
                 <DataTable>
                   <caption className="px-4 py-3 text-left font-semibold">
@@ -374,7 +383,10 @@ export function JobList() {
                   className="font-medium hover:underline [overflow-wrap:anywhere]"
                   to={`/jobs/${job.job_id}`}
                 >
-                  Resource validation · {job.job_id}
+                  {job.operation === 'assets.attach'
+                    ? 'Asset attachment'
+                    : 'Resource validation'}{' '}
+                  · {job.job_id}
                 </Link>{' '}
                 <span className={ui.badge}>
                   {job.state.replaceAll('_', ' ')}

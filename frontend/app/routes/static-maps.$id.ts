@@ -15,6 +15,7 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
   const accept = request.headers.get("accept") || "image/*,*/*;q=0.8";
   const upstream = await serverFetch(`/static-maps/${id}`, {
     headers: { Accept: accept },
+    redirect: "manual",
   });
 
   return proxyUpstreamResponse(upstream);

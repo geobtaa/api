@@ -6,6 +6,7 @@ Resource endpoint IDs deliberately have no blanket FK/cascade policy.
 
 from sqlalchemy import (
     TIMESTAMP,
+    BigInteger,
     Boolean,
     Column,
     ForeignKey,
@@ -60,7 +61,7 @@ resource_assets = Table(
     "resource_assets",
     metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
-    Column("resource_id", String(255), nullable=False, index=True),
+    Column("resource_id", Text, nullable=False, index=True),
     Column("bridge_asset_id", String(255), nullable=True, index=True),
     Column("bridge_parent_id", String(255), nullable=True, index=True),
     Column("friendlier_id", String(255), nullable=True, index=True),
@@ -71,7 +72,7 @@ resource_assets = Table(
     Column("position", Integer, nullable=False, server_default="0"),
     Column("file_url", Text, nullable=True),
     Column("file_mime_type", String(255), nullable=True),
-    Column("file_size", Integer, nullable=True),
+    Column("file_size", BigInteger, nullable=True),
     Column("file_width", Integer, nullable=True),
     Column("file_height", Integer, nullable=True),
     Column("file_md5", String(64), nullable=True),

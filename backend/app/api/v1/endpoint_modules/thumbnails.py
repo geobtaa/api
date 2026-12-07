@@ -1,3 +1,4 @@
+import asyncio
 import io
 import logging
 import os
@@ -7,6 +8,7 @@ from fastapi.responses import Response
 from PIL import Image
 
 from app.api.errors import PUBLIC_ERROR_RESPONSES
+from app.services import visual_s3
 from app.services.cache_service import (
     alias_redirect_cache_control_header,
     cache_control_header,
@@ -15,6 +17,7 @@ from app.services.cache_service import (
 )
 from app.services.image_service import ImageService
 from app.services.thumbnail_alias_service import is_thumbnail_hash
+from app.services.visual_asset_cache import delivery_key
 
 logger = logging.getLogger(__name__)
 
@@ -122,6 +125,7 @@ def _detect_image_type(image_data: bytes) -> str:
 
 
 @router.get("/thumbnails/placeholder", response_class=Response)
+@visual_s3.deliver_image
 async def get_placeholder_thumbnail():
     """Serve a neutral thumbnail placeholder image."""
     placeholder_svg = """
@@ -148,8 +152,13 @@ async def get_placeholder_thumbnail():
 
 
 @router.get("/thumbnails/{resource_id}", response_class=Response)
+@visual_s3.deliver_image
 async def get_thumbnail(resource_id: str, request: Request):
     """Serve a thumbnail asset or resolve a resource-id thumbnail fallback."""
+    if visual_s3.enabled() and is_thumbnail_hash(resource_id):
+        key = await asyncio.to_thread(delivery_key, resource_id)
+        if key:
+            return visual_s3.redirect(key)
     if not is_thumbnail_hash(resource_id):
         redirect = await _get_resource_alias_redirect(resource_id)
         if redirect is not None:

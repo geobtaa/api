@@ -263,6 +263,15 @@ async def apply_record(conn, record, actor_id, version):
                     return "conflict"
     except ValueError, KeyError, TypeError, AttributeError, OverflowError:
         return "invalid"
+    # Adopted rows are now controlled by GEOMG. Route competing upstream edits to
+    # review before replacing any children, including previous parents of moved assets.
+    if resource_assets in changed_tables and await conn.scalar(
+        text("""
+        SELECT EXISTS(SELECT FROM asset_managed_resources WHERE resource_id=:rid)
+        """),
+        {"rid": rid},
+    ):
+        return "conflict"
     new_version = row.lock_version + 1 if row else 1
     if row:
         await conn.execute(
