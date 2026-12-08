@@ -305,6 +305,7 @@ it('collects chosen and dropped files for review before upload', async () => {
             ? {
                 sets: [{ set_id: 'pilot', title: 'Pilot' }],
                 types: ['download'],
+                max_upload_bytes: 8,
               }
             : { items: [], total: 0, limit: 25, offset: 0 }
         )
@@ -321,6 +322,16 @@ it('collects chosen and dropped files for review before upload', async () => {
   const open = vi.spyOn(picker, 'click');
   fireEvent.click(screen.getByRole('button', { name: 'Choose files' }));
   expect(open).toHaveBeenCalledOnce();
+  expect(
+    screen.getByRole('button', { name: 'Choose files' })
+  ).toHaveAccessibleDescription('8 bytes per file');
+  fireEvent.change(picker, {
+    target: { files: [new File(['oversized'], 'large.zip')] },
+  });
+  expect(
+    screen.getByText('Skipped large.zip. Maximum size is 8 bytes per file.')
+  ).toBeVisible();
+  expect(screen.queryByRole('list', { name: 'Selected files' })).toBeNull();
   const file = new File(['metadata'], 'survey.xml');
   fireEvent.change(picker, { target: { files: [file] } });
   const zone = screen.getByRole('group', { name: 'File drop area' });

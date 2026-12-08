@@ -56,6 +56,7 @@ class SetChoice(BaseModel):
 
 
 class Options(BaseModel):
+    max_upload_bytes: int
     writes_enabled: bool
     can_attach: bool
     sets: list[SetChoice]

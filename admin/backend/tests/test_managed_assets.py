@@ -42,7 +42,9 @@ async def test_inbox_manifest_and_retry(api, database_engine, monkeypatch):
         ),
     )
     resource_destination = {"resource_id": "editor/test"}
-    assert (await client.get(BASE + "/options", params=resource_destination)).json()["can_attach"]
+    options = (await client.get(BASE + "/options", params=resource_destination)).json()
+    assert options["can_attach"]
+    assert options["max_upload_bytes"] == 65536
     file = dict(filename="same.txt", byte_count=100, sha256="a" * 64)
     for destination, expected in [
         ({}, 422),

@@ -26,6 +26,7 @@ export type Asset = {
   original_url: string | null;
 };
 export type Options = {
+  max_upload_bytes: number;
   writes_enabled: boolean;
   can_attach: boolean;
   sets: { set_id: string; title: string }[];

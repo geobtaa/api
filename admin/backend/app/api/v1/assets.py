@@ -83,6 +83,7 @@ async def options(actor: Staff, database: Database, resource_id: str | None = No
         return {
             "can_attach": can_attach,
             "writes_enabled": bool(rollout),
+            "max_upload_bytes": storage.limit(),
             "download_results": "jobs:artifacts:read" in actor.permissions,
             "sets": sets,
             "types": list(service.TYPES),
