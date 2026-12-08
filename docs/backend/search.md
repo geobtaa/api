@@ -365,7 +365,8 @@ below. The same fields are available to quoted Keyword queries and advanced
 | Titles and descriptions | `dct_title_s`, `dct_alternative_sm`, `dct_description_sm`, `summary` |
 | People and organizations | `dct_creator_sm`, `dct_publisher_sm`, `schema_provider_s` |
 | Topics and places | `dct_subject_sm`, `dcat_keyword_sm`, `dcat_theme_sm`, `dct_spatial_sm` |
-| Classification and notes | `gbl_resourceClass_sm`, `gbl_resourceType_sm`, `gbl_displaynote_sm` |
+| Classification and notes | `gbl_resourceClass_sm`, `gbl_resourceType_sm`, `gbl_displayNote_sm` |
+| Alternative identifiers | `dct_identifier_sm` |
 | Collections | `b1g_localCollectionLabel_sm`, `collection_titles` |
 | Dates | `dct_temporal_sm`, `dct_issued_s`, `gbl_indexYear_im`, `gbl_dateRange_drsim` |
 | Languages | `dct_language_sm`, `b1g_language_sm`, including recognized names and their two- and three-letter codes |
@@ -388,7 +389,6 @@ use `make reindex` to rebuild into a fresh index.
 
 Literal All Fields searches also retain the existing record ID (`id`), BTAA
 code (`b1g_code_s`), and administrative tags (`b1g_adminTags_sm`).
-`dct_identifier_sm` remains outside the default Keyword field list.
 
 Dates are searchable as text. For example, `1987` matches an issued date of
 `1987-04-16`. Either endpoint in `[1801 TO 1809]` or `circa 1656–1677?`
@@ -421,11 +421,11 @@ in the [BTAA field guide](https://gin.btaa.org/metadata/b1g/#spatial-resolution-
 Both Keyword modes also search the earlier scalar spelling
 `b1g_dcat_spatialResolutionInMeters_s`. The separate multivalued field
 `b1g_dcat_spatialResolutionInMeters_sm` records resolution in meters.
-Reindex existing resources from source to populate the new scale search mappings.
 
-Rebuild the index from the catalog source to populate the new
-`catalog_keyword_metadata` text field and the exact language terms for
-existing records. The indexer derives language codes from recognized labels,
+Rebuild the index from the catalog source to populate the scale search mappings,
+copy existing Display Notes and alternative identifiers into
+`catalog_keyword_metadata`, and populate exact language terms. The indexer
+derives language codes from recognized labels,
 including labels normalized during harvest. A mapping-only update or an
 Elasticsearch-to-Elasticsearch copy of old documents cannot supply all of those
 values. New and updated records use the same preparation as the full rebuild.

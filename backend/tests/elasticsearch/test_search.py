@@ -1529,7 +1529,8 @@ class TestElasticsearchSearch:
 
 
 @pytest.mark.parametrize("query", ['"20d-0006"', "missing_bbox", "ordinary words"])
-def test_record_groupings_in_all_fields_search(query):
+def test_record_groupings_in_all_fields_search(query, monkeypatch):
+    monkeypatch.setenv("SEARCH_RELEVANCE_VERSION", "legacy")
     params = SearchParams(query=query)
     builder = SearchQueryBuilder(params, params.criteria(), SearchFacetSelection({}, ()))
     regular = builder._build_text_query_clause(query)
@@ -1538,6 +1539,8 @@ def test_record_groupings_in_all_fields_search(query):
     assert regular["query_string"]["query"] == query
     assert "b1g_code_s" in regular["query_string"]["fields"]
     assert "b1g_adminTags_sm" in regular["query_string"]["fields"]
+    assert "gbl_displayNote_sm" in regular["query_string"]["fields"]
+    assert "dct_identifier_sm" in regular["query_string"]["fields"]
     # Date fields must not receive arbitrary text, which would cause parse errors.
     assert "b1g_dateAccessioned_s" not in regular["query_string"]["fields"]
 

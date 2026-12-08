@@ -966,7 +966,8 @@ ALL_FIELDS_SEARCH_FIELDS = [
     "dct_spatial_sm",
     "b1g_geodcat_spatialResolutionAsText_sm.text",
     "b1g_dcat_spatialResolutionInMeters_s",
-    "gbl_displaynote_sm",
+    "gbl_displayNote_sm",
+    "dct_identifier_sm",
     "b1g_code_s",
     "b1g_adminTags_sm",
 ]

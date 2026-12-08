@@ -734,6 +734,11 @@ async def test_keyword_metadata_in_results_facets_and_maps(catalog, monkeypatch)
     monkeypatch.setattr(indexer, "get_allmaps_overlay_status", AsyncMock(return_value=False))
     # Opaque IDs and identical titles ensure each query can match only the field under test.
     cases = [
+        ({"gbl_displayNote_sm": ["Digitized from microfiche"]}, ["microfiche"]),
+        (
+            {"dct_identifier_sm": ["archivemap", "SURV-4821", "https://example.org/ark/4821"]},
+            ["archivemap", "SURV-4821", "https://example.org/ark/4821"],
+        ),
         ({"dct_temporal_sm": ["circa 1656–1677?"]}, ["1656", "1677"]),
         ({"dct_issued_s": "1987-04-16"}, ["1987", "1987-04-16"]),
         ({"dct_issued_s": "2021-02-03"}, ["2021-02-03"]),
