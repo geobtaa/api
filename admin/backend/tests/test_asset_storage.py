@@ -34,15 +34,23 @@ def upload(monkeypatch):
     monkeypatch.setattr(storage, "client", lambda: store)
     monkeypatch.setattr(storage, "scan_stream", lambda *_: b"stream: OK")
     return store, dict(
-        file_key=uuid4(), byte_count=len(store.body), sha256=hashlib.sha256(store.body).hexdigest()
+        storage_prefix="",
+        file_key=uuid4(),
+        byte_count=len(store.body),
+        sha256=hashlib.sha256(store.body).hexdigest(),
     )
 
 
-def test_retry_after_promotion_reuses_verified_objects(upload):
+@pytest.mark.parametrize("prefix", ["", "geomg/testing"])
+def test_retry_after_promotion_reuses_verified_objects(upload, prefix):
     store, data = upload
+    data["storage_prefix"] = prefix
     result = storage.promote(data)
     assert storage.promote(data) == result
     assert (result["width"], result["height"]) == (10, 5)
+    root = prefix + "/" if prefix else ""
+    assert result["object_key"] == f"{root}originals/{data['file_key']}/{data['sha256']}"
+    assert result["preview_key"] == f"{root}previews/{data['file_key']}/{data['sha256']}.png"
     assert len(store.promoted) == 2
     assert store.promoted[result["object_key"]] == (store.body, "image/png")
     assert store.promoted[result["preview_key"]][1] == "image/png"
