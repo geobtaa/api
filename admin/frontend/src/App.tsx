@@ -1,3 +1,4 @@
+import { WorkflowCatalogPage } from './workflows/WorkflowCatalogPage';
 import { AssetsPage } from './assets-management/AssetsPage';
 import { appUrl } from './api';
 import btaaLogo from './assets/btaa-logo.png?inline';
@@ -86,6 +87,9 @@ function Layout() {
           <NavLink className={ui.navLink} to="/sets">
             Sets
           </NavLink>
+          <NavLink className={ui.navLink} to="/workflows">
+            Workflows
+          </NavLink>
           <NavLink className={ui.navLink} to="/activities">
             Activities
           </NavLink>
@@ -128,6 +132,7 @@ function Layout() {
           path="/resource-bulk-actions/:actionId"
           element={<BulkReviewPage />}
         />
+        <Route path="/workflows" element={<WorkflowCatalogPage />} />
         <Route path="/activities" element={<ActivitiesPage />} />
         <Route path="/sets" element={<SetList />} />
         <Route path="/sets/new" element={<SetPage mode="create" />} />

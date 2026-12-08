@@ -17,6 +17,7 @@ from app.resources.models import resources
 from app.sets.models import commands, sets
 from app.sets.schemas import SetCreate, SetResponse, SetUpdate
 from app.sources.service import get_source
+from app.workflows.catalog import catalog, require_catalog
 
 READ = "sets:read"
 HISTORY = "set-activity:read"
@@ -54,14 +55,18 @@ def set_query():
         .correlate(sets)
         .scalar_subquery()
     )
-    return select(sets, count.label("resource_count"))
+    return select(
+        sets,
+        count.label("resource_count"),
+        func.to_jsonb(catalog.table_valued()).op("-")("edit_token").label("workflow_entry"),
+    ).outerjoin(catalog, catalog.c.workflow_id == sets.c.workflow_catalog_id)
 
 
 async def get_set(connection, actor, set_id, *, lock=False):
     authorize(actor)
     query = set_query().where(sets.c.set_id == set_id, visible(actor))
     if lock:
-        query = query.with_for_update()
+        query = query.with_for_update(of=sets)
     row = (await connection.execute(query)).mappings().first()
     if row is None:
         raise SetError(404, "not_found", "Set not found or inaccessible")
@@ -199,8 +204,6 @@ async def mutate(
         if replay is not None:
             return replay
         if "workflow_catalog_id" in payload:
-            from app.workflows.catalog import require_catalog
-
             await require_catalog(connection, payload["workflow_catalog_id"])
             payload["workflow"] = payload["workflow_catalog_id"] or ""
         elif "workflow" in payload and previous is not None:

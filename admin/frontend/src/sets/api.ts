@@ -1,3 +1,4 @@
+import type { WorkflowEntry } from '../workflows/catalog';
 import { request, type Page } from '../api';
 export { request, ApiError, type Page } from '../api';
 export const setBase = '/api/v1/admin/sets';
@@ -16,6 +17,7 @@ export type SetRecord = {
   endpoint_url: string | null;
   endpoint_description: string;
   workflow: string;
+  workflow_entry?: WorkflowEntry | null;
   workflow_catalog_id?: string | null;
   review_interval: string;
   harvest_interval: string;

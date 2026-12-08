@@ -23,6 +23,24 @@ PostgreSQL text array and uses JSON arrays in catalog CSV cells, so values can
 contain commas. Inventory CSV imports preserve existing IDs. Staff can search by
 title, ID, current code, or legacy code.
 
+## Workflow catalog
+
+Open **Workflows** to create a workflow or edit its label, description, and
+acquisition mode. The ID is permanent. The Set editor displays the current
+catalog label and saves the ID, so editing a catalog entry updates what staff
+see for every linked Set. A workflow can be deleted after all Set and legacy
+Lifecycle references have been removed.
+
+Catalog management requires a staff account with global Set scope and either
+`workflow-catalog:manage` or the administrator grant `identity:manage`.
+Staff with `sets:read` can use the existing dropdown.
+
+Workflow catalog writes require an `Idempotency-Key`. Reuse that key when
+retrying the same submission to receive its original result. For edits and
+deletions, include the `edit_token` from the management listing or the last
+successful save. A stale token returns HTTP 409 so staff can review the
+current entry before trying again.
+
 ## Local development
 
 From this directory, copy `.env.example` to `.env` and run `docker compose up --build`. The UI listens on port 3000 and the API on port 8000. Run `make backend-migrate` against the local GEOMG development database to initialize the administrative tables. Local PostgreSQL, Python 3.14 with uv, and Node.js 24 are used for development and testing.

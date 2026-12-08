@@ -95,7 +95,7 @@ it.each([false, true])(
     });
     fireEvent.click(screen.getByRole('button', { name: 'Create draft' }));
     if (!assigned) {
-      expect(await screen.findByRole('alert')).toHaveFocus();
+      await waitFor(() => expect(screen.getByRole('alert')).toHaveFocus());
       expect(input).toHaveValue('new');
       fireEvent.click(screen.getByRole('button', { name: 'Create draft' }));
       await waitFor(() => expect(writes).toHaveLength(2));

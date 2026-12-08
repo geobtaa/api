@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.sources.schemas import SourceFields, SourceID, Title
+from app.workflows.catalog import WorkflowCatalogEntry
 
 SetID = Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")]
 SetStatus = Literal["active", "inactive", "retired"]
@@ -71,6 +72,7 @@ class SetUpdate(SetFields):
 
 
 class SetResponse(SetFields):
+    workflow_entry: WorkflowCatalogEntry | None = None
     represented_by_id: str | None = None
     resource_count: int = 0
     status: SetStatus

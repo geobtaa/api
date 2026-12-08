@@ -2,12 +2,7 @@ import { useEffect, useState } from 'react';
 import { SelectControl } from '../ui/controls';
 import { request } from '../sets/api';
 
-type Option = {
-  workflow_id: string;
-  label: string;
-  description: string;
-  acquisition_mode: string;
-};
+import { workflowCatalogUrl, type WorkflowEntry } from './catalog';
 
 export function WorkflowCatalogSelect({
   id,
@@ -22,11 +17,11 @@ export function WorkflowCatalogSelect({
   disabled?: boolean;
   legacy?: string;
 }) {
-  const [options, setOptions] = useState<Option[]>([]);
+  const [options, setOptions] = useState<WorkflowEntry[]>([]);
   const [error, setError] = useState('');
   useEffect(() => {
     let active = true;
-    request<Option[]>('/api/v1/admin/workflow-catalog')
+    request<WorkflowEntry[]>(workflowCatalogUrl)
       .then((items) => {
         if (active) {
           if (Array.isArray(items)) setOptions(items);
@@ -40,6 +35,13 @@ export function WorkflowCatalogSelect({
       active = false;
     };
   }, []);
+  const selected = options.find((option) => option.workflow_id === value);
+  const labels = new Set<string>();
+  const duplicateLabels = new Set<string>();
+  for (const option of options) {
+    if (labels.has(option.label)) duplicateLabels.add(option.label);
+    labels.add(option.label);
+  }
   return (
     <>
       <SelectControl
@@ -51,15 +53,17 @@ export function WorkflowCatalogSelect({
         <option value="">No workflow selected</option>
         {options.map((option) => (
           <option key={option.workflow_id} value={option.workflow_id}>
-            {option.label} ({option.workflow_id})
+            {option.label}
+            {duplicateLabels.has(option.label) && ` (${option.workflow_id})`}
           </option>
         ))}
       </SelectControl>
       {legacy && !value && <small>Unmatched spreadsheet value: {legacy}</small>}
-      {value && (
-        <small>
-          {options.find((option) => option.workflow_id === value)?.description}
-        </small>
+      {selected?.description && (
+        <small className="whitespace-pre-wrap">{selected.description}</small>
+      )}
+      {selected?.acquisition_mode && (
+        <small>Acquisition mode: {selected.acquisition_mode}</small>
       )}
       {error && <small role="alert">{error}</small>}
     </>

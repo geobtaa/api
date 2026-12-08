@@ -422,3 +422,32 @@ it('selects an existing Source, uses API status choices, and saves the Source-ow
   });
   await screen.findByRole('heading', { name: item.title });
 });
+
+it('reads the current catalog label and edits the Set using the workflow ID', async () => {
+  const workflow = {
+    workflow_id: 'py_ogm_aardvark',
+    label: 'OpenGeoMetadata repository',
+    description: 'OGM metadata',
+    acquisition_mode: 'automated_retrieval',
+  };
+  const { router } = setup('/sets/State_Maps', (url) => {
+    if (url.includes('/admin/contracts/')) return ok(contract);
+    if (url.includes('/activity')) return ok(page([]));
+    return ok({
+      ...item,
+      workflow: workflow.workflow_id,
+      workflow_catalog_id: workflow.workflow_id,
+      workflow_entry: workflow,
+    });
+  });
+  expect(await screen.findByText(workflow.label)).toBeVisible();
+  await act(() => router.navigate('/sets/State_Maps/edit'));
+  await screen.findByRole('option', { name: workflow.label });
+  expect(screen.getByLabelText('Workflow', { exact: true })).toHaveValue(
+    workflow.workflow_id
+  );
+  expect(screen.getByText(workflow.description)).toBeVisible();
+  expect(
+    screen.getByText('Acquisition mode: automated_retrieval')
+  ).toBeVisible();
+});
