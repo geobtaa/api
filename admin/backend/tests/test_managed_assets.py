@@ -42,7 +42,9 @@ async def test_inbox_manifest_and_retry(api, database_engine, monkeypatch):
         ),
     )
     resource_destination = {"resource_id": "editor/test"}
-    assert (await client.get(BASE + "/options", params=resource_destination)).json()["can_attach"]
+    options = (await client.get(BASE + "/options", params=resource_destination)).json()
+    assert options["can_attach"]
+    assert options["max_upload_bytes"] == 65536
     file = dict(filename="same.txt", byte_count=100, sha256="a" * 64)
     for destination, expected in [
         ({}, 422),
@@ -70,6 +72,22 @@ async def test_inbox_manifest_and_retry(api, database_engine, monkeypatch):
         upload = {**file, **destination}
         res = await client.post(BASE + "/uploads", json=upload, headers=headers(key))
         assert res.status_code == 200, res.text
+        if destination == resource_destination:
+            from app.domain import DomainError
+
+            def reject(_upload):
+                raise DomainError(422, "scan_rejected", "File failed malware inspection")
+
+            verify = f"{BASE}/uploads/{key}/verify"
+            with monkeypatch.context() as failed:
+                failed.setattr(storage, "promote", reject)
+                assert (await client.post(verify, headers=headers())).status_code == 202
+                assert (await client.post(verify, headers=headers())).status_code == 422
+            assert (
+                await client.post(BASE + "/uploads", json=upload, headers=headers(key))
+            ).is_success
+            assert (await client.post(verify, headers=headers())).status_code == 202
+            assert (await client.post(verify, headers=headers())).json()["asset_id"] == str(key)
         for _attempt in range(2):
             res = await client.post(f"{BASE}/uploads/{key}/complete", headers=headers())
             assert res.status_code == 200, res.text

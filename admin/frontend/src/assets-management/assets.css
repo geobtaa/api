@@ -550,6 +550,14 @@
 .asset-upload-footer p {
   color: #48616e;
 }
+.asset-picker-control {
+  display: grid;
+  justify-items: center;
+  gap: 0.25rem;
+}
+.asset-picker-control small {
+  color: #48616e;
+}
 .asset-choose-files {
   padding: 0.55rem 1rem;
   border: 1px solid #1c4d64;

@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect } from 'react';
+import { useId, useRef, useState, useEffect } from 'react';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { fileSize } from './files';
@@ -57,6 +57,12 @@ export function Uploads({
   onChange: () => void;
 }) {
   const [files, setFiles] = useState<{ file: File; key: string }[]>([]);
+  const limitId = useId();
+  const maxBytes = options.max_upload_bytes;
+  const limitText =
+    maxBytes % 1024 ** 2 === 0
+      ? `${maxBytes / 1024 ** 2} MiB`
+      : `${maxBytes?.toLocaleString()} bytes`;
   const picker = useRef<HTMLInputElement>(null);
   const dragDepth = useRef(0);
   const [dragging, setDragging] = useState(false);
@@ -68,12 +74,19 @@ export function Uploads({
   useEffect(() => () => controller.current?.abort(), []);
   function addFiles(selection: File[]) {
     if (busy || !selection.length) return;
-    const additions = selection.map((file) => ({
-      file,
-      key: crypto.randomUUID(),
-    }));
+    const tooLarge = selection.filter((file) => file.size > maxBytes);
+    const additions = selection
+      .filter((file) => maxBytes == null || file.size <= maxBytes)
+      .map((file) => ({
+        file,
+        key: crypto.randomUUID(),
+      }));
     setFiles((current) => [...current, ...additions]);
-    setStatus('');
+    setStatus(
+      tooLarge.length
+        ? `Skipped ${tooLarge.map((file) => file.name).join(', ')}. Maximum size is ${limitText} per file.`
+        : ''
+    );
   }
 
   async function submit() {
@@ -101,13 +114,18 @@ export function Uploads({
             setStatus(file.name + ' · ' + p + '% uploaded')
           );
         setStatus('Verifying ' + file.name);
-        const asset = await mutate<Asset>(
-          '/uploads/' + key + '/complete',
-          {},
-          'POST',
-          undefined,
-          abort.signal
-        );
+        let asset: Asset | null;
+        do {
+          abort.signal.throwIfAborted();
+          asset = await mutate<Asset | null>(
+            '/uploads/' + key + '/verify',
+            {},
+            'POST',
+            undefined,
+            abort.signal
+          );
+          if (!asset) await new Promise((resolve) => setTimeout(resolve, 3000));
+        } while (!asset);
         if (rid && asset.resource_id !== rid)
           await mutate(
             '/' + key,
@@ -210,13 +228,19 @@ export function Uploads({
               {dragging ? 'Release to add files' : 'Drag and drop files here'}
             </strong>
             <span className="asset-drop-or">or</span>
-            <button
-              className="asset-choose-files"
-              type="button"
-              onClick={() => picker.current?.click()}
-            >
-              Choose files
-            </button>
+            <div className="asset-picker-control">
+              <button
+                aria-describedby={maxBytes != null ? limitId : undefined}
+                className="asset-choose-files"
+                type="button"
+                onClick={() => picker.current?.click()}
+              >
+                Choose files
+              </button>
+              {maxBytes != null && (
+                <small id={limitId}>{limitText} per file</small>
+              )}
+            </div>
             <input
               ref={picker}
               type="file"
