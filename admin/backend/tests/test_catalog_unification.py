@@ -21,6 +21,9 @@ from app.resources import unify
         "managed_assets_01",
         "asset_prefix_01",
         "source_fields_01",
+        "asset_verify_01",
+        "catalog_asset_source_01",
+        "set_activities_01",
     ],
 )
 async def test_adoption_preserves_native_rows_associations_and_dependent_fk(
@@ -98,11 +101,22 @@ async def test_adoption_preserves_native_rows_associations_and_dependent_fk(
                         old.setattr(unify, "RELATIONSHIP_INDEX_DDL", ())
                     if older_catalog in {"queue_priority_01", "relationship_gin_01"}:
                         old.setattr(unify, "ASSET_DDL", ())
-                    if older_catalog not in {"asset_prefix_01", "source_fields_01"}:
+                    if older_catalog in {
+                        "queue_priority_01",
+                        "relationship_gin_01",
+                        "managed_assets_01",
+                    }:
                         old.setattr(unify, "ASSET_PREFIX_DDL", ())
-                    if older_catalog != "source_fields_01":
+                    if older_catalog not in {
+                        "source_fields_01",
+                        "catalog_asset_source_01",
+                        "set_activities_01",
+                    }:
                         old.setattr(unify, "SOURCE_FIELDS_DDL", ())
-                    old.setattr(unify, "SET_ACTIVITIES_DDL", ())
+                    if older_catalog != "set_activities_01":
+                        old.setattr(unify, "SET_ACTIVITIES_DDL", ())
+                    if older_catalog not in {"asset_verify_01", "catalog_asset_source_01"}:
+                        old.setattr(unify, "ASSET_VERIFY_DDL", ())
                     first = await run()
                     await run(first["preview_sha256"])
                 preview = await run()
@@ -127,7 +141,9 @@ async def test_adoption_preserves_native_rows_associations_and_dependent_fk(
                 "SELECT to_regclass('public.resources_relationship_arrays_gin') IS NOT NULL"
             )
             assert await conn.fetchval("SELECT to_regclass('public.asset_versions') IS NOT NULL")
-            await conn.execute("SELECT storage_prefix FROM asset_uploads LIMIT 0")
+            await conn.execute(
+                "SELECT storage_prefix, verification_error FROM asset_uploads LIMIT 0"
+            )
             assert tuple(
                 await conn.fetchrow(
                     "SELECT status, geographic_scope, content_type, btaa_contributor "

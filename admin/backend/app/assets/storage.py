@@ -87,7 +87,7 @@ def scan(path):
 
 def scan_stream(path, host):
     with socket.create_connection((host, int(os.getenv("ASSET_CLAMD_PORT", "3310"))), 30) as sock:
-        sock.settimeout(180)
+        sock.settimeout(int(os.getenv("ASSET_SCAN_TIMEOUT_SECONDS", "180")))
         sock.sendall(b"zINSTREAM\0")
         with path.open("rb") as source:
             while chunk := source.read(65536):

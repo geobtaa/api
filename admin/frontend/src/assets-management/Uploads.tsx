@@ -114,13 +114,18 @@ export function Uploads({
             setStatus(file.name + ' · ' + p + '% uploaded')
           );
         setStatus('Verifying ' + file.name);
-        const asset = await mutate<Asset>(
-          '/uploads/' + key + '/complete',
-          {},
-          'POST',
-          undefined,
-          abort.signal
-        );
+        let asset: Asset | null;
+        do {
+          abort.signal.throwIfAborted();
+          asset = await mutate<Asset | null>(
+            '/uploads/' + key + '/verify',
+            {},
+            'POST',
+            undefined,
+            abort.signal
+          );
+          if (!asset) await new Promise((resolve) => setTimeout(resolve, 3000));
+        } while (!asset);
         if (rid && asset.resource_id !== rid)
           await mutate(
             '/' + key,

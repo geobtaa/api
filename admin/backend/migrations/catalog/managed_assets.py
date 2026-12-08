@@ -62,3 +62,5 @@ UPGRADE = (
 )
 
 ADD_STORAGE_PREFIX = "ALTER TABLE asset_uploads ADD COLUMN storage_prefix text NOT NULL DEFAULT ''"
+
+ADD_VERIFICATION_ERROR = "ALTER TABLE asset_uploads ADD COLUMN verification_error jsonb"

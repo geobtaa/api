@@ -1,18 +1,17 @@
 import asyncio
 import csv
 import io
-import json
 import os
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from app.api.dependencies import Database, RequestKey, mutation_header
-from app.assets import listing, manifests, schemas, service, storage
+from app.assets import listing, manifests, schemas, service, storage, verification
 from app.auth import Actor, require_permissions
 from app.csv_exchange import safe_cell
 from app.domain import DomainError
@@ -138,6 +137,11 @@ async def begin_upload(cmd: Upload, actor: Staff, database: Database, key: Reque
             raise DomainError(
                 409, "idempotency_conflict", "File key was used for another upload or expired"
             )
+        if row["verification_error"]:
+            await conn.execute(
+                text("UPDATE asset_uploads SET verification_error=NULL WHERE file_key=:key"),
+                {"key": key},
+            )
     form = (
         None
         if row["asset_id"]
@@ -155,50 +159,42 @@ async def begin_upload(cmd: Upload, actor: Staff, database: Database, key: Reque
     summary="Verify and accept an inbox file",
 )
 async def complete(key: UUID, actor: Staff, database: Database, request: Request):
+    return await verification.complete(database, actor, key, request.app.state.settings.app_version)
+
+
+@router.post(
+    "/uploads/{key}/verify",
+    response_model=schemas.AssetRecord | None,
+    dependencies=MUTATE,
+    responses={202: {"description": "Verification in progress"}},
+    summary="Start verification or check the result of a previous attempt",
+)
+async def verify_upload(
+    key: UUID,
+    actor: Staff,
+    database: Database,
+    request: Request,
+    tasks: BackgroundTasks,
+    response: Response,
+):
     async with database.begin() as conn:
         subject = await actor_identity(conn, actor)
-        upload = (
-            (
-                await conn.execute(
-                    text("""SELECT * FROM asset_uploads WHERE file_key=:key
-            AND actor_id=:actor AND (expires_at>now() OR asset_id IS NOT NULL) FOR UPDATE"""),
-                    {"key": key, "actor": subject},
-                )
-            )
-            .mappings()
-            .first()
-        )
-        if not upload:
-            raise DomainError(404, "not_found", "Upload expired or unavailable")
+        upload = await verification.reservation(conn, subject, key)
         await service.write_set(conn, actor, upload["set_id"])
-        if not upload["asset_id"]:
-            verified = await asyncio.to_thread(storage.promote, upload)
-            data = {**upload, **verified, "sums": json.dumps({"sha256": upload["sha256"]})}
-            await conn.execute(
-                text("""INSERT INTO managed_assets(asset_id,set_id,title)
-                VALUES(:file_key,:set_id,:filename)"""),
-                data,
-            )
-            await conn.execute(
-                text("""INSERT INTO asset_versions(version_id,asset_id,filename,media_type,
-                byte_count,width,height,checksums,object_key,preview_key,integrity)
-                VALUES(:file_key,:file_key,:filename,:media_type,:byte_count,:width,:height,
-                cast(:sums AS jsonb),:object_key,:preview_key,'verified')"""),
-                data,
-            )
-            await conn.execute(
-                text("UPDATE asset_uploads SET asset_id=file_key WHERE file_key=:file_key"), data
-            )
-            await service.inbox_activity(
-                conn,
-                actor,
-                subject,
-                upload["set_id"],
-                key,
-                request.app.state.settings.app_version,
-                "uploaded",
-            )
-        return service.exposed(await service.get(conn, actor, key))
+        if upload["asset_id"]:
+            return service.exposed(await service.get(conn, actor, key))
+        if error := upload["verification_error"]:
+            raise DomainError(**error)
+    tasks.add_task(
+        verification.complete,
+        database,
+        actor,
+        key,
+        request.app.state.settings.app_version,
+        background=True,
+    )
+    response.status_code = 202
+    return None
 
 
 @router.post(

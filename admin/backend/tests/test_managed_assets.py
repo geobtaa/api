@@ -72,6 +72,22 @@ async def test_inbox_manifest_and_retry(api, database_engine, monkeypatch):
         upload = {**file, **destination}
         res = await client.post(BASE + "/uploads", json=upload, headers=headers(key))
         assert res.status_code == 200, res.text
+        if destination == resource_destination:
+            from app.domain import DomainError
+
+            def reject(_upload):
+                raise DomainError(422, "scan_rejected", "File failed malware inspection")
+
+            verify = f"{BASE}/uploads/{key}/verify"
+            with monkeypatch.context() as failed:
+                failed.setattr(storage, "promote", reject)
+                assert (await client.post(verify, headers=headers())).status_code == 202
+                assert (await client.post(verify, headers=headers())).status_code == 422
+            assert (
+                await client.post(BASE + "/uploads", json=upload, headers=headers(key))
+            ).is_success
+            assert (await client.post(verify, headers=headers())).status_code == 202
+            assert (await client.post(verify, headers=headers())).json()["asset_id"] == str(key)
         for _attempt in range(2):
             res = await client.post(f"{BASE}/uploads/{key}/complete", headers=headers())
             assert res.status_code == 200, res.text
