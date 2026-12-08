@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { appUrl, request } from '../api';
 import { ui } from '../ui/styles';
@@ -32,6 +32,11 @@ export function Manifest({
 }) {
   const [params, setParams] = useSearchParams();
   const batch = params.get('batch');
+  const panel = useRef<HTMLDetailsElement>(null);
+  const rowsInput = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (batch && panel.current) panel.current.open = true;
+  }, [batch]);
   const [csv, setCsv] = useState('');
   const [preview, setPreview] = useState<Preview>();
   const [report, setReport] = useState<Row[]>([]);
@@ -72,6 +77,19 @@ export function Manifest({
       return p;
     });
   }
+  function retryUnsuccessfulRows() {
+    changeCsv(
+      [
+        fields.join(','),
+        ...report
+          .filter((r) => r.disposition !== 'applied')
+          .map((r) =>
+            fields.map((k) => '"' + r[k].replaceAll('"', '""') + '"').join(',')
+          ),
+      ].join('\n')
+    );
+    rowsInput.current?.focus();
+  }
   async function act(confirm: boolean) {
     setBusy(true);
     setStatus('');
@@ -100,7 +118,7 @@ export function Manifest({
   }
   const rows = batch ? report : (preview?.rows ?? []);
   return (
-    <details className={ui.panel} open={batch ? true : undefined}>
+    <details ref={panel} className={ui.panel}>
       <summary>Batch upload by manifest</summary>
       {enabled && (
         <>
@@ -129,6 +147,7 @@ export function Manifest({
           <label className={ui.field}>
             Manifest rows
             <textarea
+              ref={rowsInput}
               className={ui.input}
               value={csv}
               disabled={busy}
@@ -166,23 +185,7 @@ export function Manifest({
           report.length > 0 &&
           !report.some((r) => r.disposition === 'pending') &&
           report.some((r) => r.disposition !== 'applied') && (
-            <button
-              className={ui.secondary}
-              onClick={() =>
-                changeCsv(
-                  [
-                    fields.join(','),
-                    ...report
-                      .filter((r) => r.disposition !== 'applied')
-                      .map((r) =>
-                        fields
-                          .map((k) => '"' + r[k].replaceAll('"', '""') + '"')
-                          .join(',')
-                      ),
-                  ].join('\n')
-                )
-              }
-            >
+            <button className={ui.secondary} onClick={retryUnsuccessfulRows}>
               Retry unsuccessful rows
             </button>
           )}
