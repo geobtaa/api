@@ -614,3 +614,83 @@ async def test_incomplete_strict_results_never_trigger_partial_retrieval(catalog
         await search.search_resources(query=A, hydrate_hits=False)
     assert spy.await_count == 1
     assert not relevance._matching_cache
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_keyword_metadata_in_results_facets_and_maps(catalog, monkeypatch):
+    from app.elasticsearch import index as indexer
+
+    client, index = catalog
+    monkeypatch.setattr(indexer, "get_resource_summaries", AsyncMock(return_value=[]))
+    monkeypatch.setattr(indexer, "get_spatial_facets", AsyncMock(return_value=None))
+    monkeypatch.setattr(indexer, "get_allmaps_overlay_status", AsyncMock(return_value=False))
+    # Opaque IDs and identical titles ensure each query can match only the field under test.
+    cases = [
+        ({"dct_temporal_sm": ["circa 1656–1677?"]}, ["1656", "1677"]),
+        ({"dct_issued_s": "1987-04-16"}, ["1987", "1987-04-16"]),
+        ({"gbl_indexYear_im": [1762, 1763]}, ["1762", "1763"]),
+        (
+            {"gbl_dateRange_drsim": ["[1801 TO 1809]", "2021-08-31 to *"]},
+            ["1809", "[1801 TO 1809]", "2021"],
+        ),
+        ({"dct_language_sm": ["fra"]}, ["fra", "French"]),
+        ({"b1g_language_sm": ["nld"]}, ["nld", "Dutch"]),
+        ({"dct_format_s": "GeoTIFF"}, ["geotiff"]),
+        ({"dct_format_s": "image/tiff"}, ["image/tiff"]),
+        ({"b1g_geodcat_spatialResolutionAsText_sm": ["1:24,000"]}, ["1:24,000"]),
+        ({"b1g_dct_conformsTo_sm": ["EPSG:26915"]}, ["EPSG:26915"]),
+        ({"b1g_dct_provenance_sm": ["Gift of the survey office"]}, ["survey office"]),
+        ({"b1g_dateAccessioned_s": "2008-06-03T23:45:00Z"}, ["2008-06-03"]),
+    ]
+    provider = "Keyword contract"
+    common = {
+        "dct_title_s": "Catalog record",
+        "publication_state": "published",
+        "schema_provider_s": provider,
+        "gbl_resourceClass_sm": ["Maps"],
+        "h3_res5": "85275027fffffff",
+    }
+    for i, (fields, _) in enumerate(cases):
+        doc = await indexer.process_resource(
+            {**common, "id": f"kw-{i}", **fields},
+            collection_titles=[],
+        )
+        await client.index(index=index, id=doc["id"], document=doc)
+    # A second accession match on the following day guards the exclusive upper bound.
+    await client.index(
+        index=index,
+        id="following-day",
+        document={**common, "id": "following-day", "b1g_dateAccessioned_s": "2008-06-04T00:00:00Z"},
+    )
+    # These otherwise matching records exercise visibility and the active provider filter.
+    for identifier, overrides in [
+        ("draft-record", {"publication_state": "draft"}),
+        ("hidden-record", {"gbl_suppressed_b": True}),
+        ("other-provider", {"schema_provider_s": "Elsewhere"}),
+    ]:
+        await client.index(
+            index=index,
+            id=identifier,
+            document={**common, "id": identifier, "dct_format_s": "GeoTIFF", **overrides},
+        )
+    await client.indices.refresh(index=index)
+    filters = {"schema_provider_s": [provider]}
+    for i, (_, terms) in enumerate(cases):
+        for term in terms:
+            for query, advanced in [
+                (term, None),
+                (f'"{term}"', None),
+                (None, [{"op": "AND", "f": "all_fields", "q": f'"{term}"'}]),
+            ]:
+                opts = {"include_filters": filters, "adv_q": advanced}
+                _, result = await run_query(query, **opts)
+                ids = [hit["_id"] for hit in result["hits"]["hits"]]
+                assert ids == [f"kw-{i}"], (term, query, advanced, ids)
+                facets = await search.get_facet_values("gbl_resourceClass_sm", query=query, **opts)
+                assert [(b["key"], b["doc_count"]) for b in facets] == [("Maps", 1)]
+                grid = await search.map_h3_aggregation(q=query, **opts)
+                assert sum(count for _, count in grid["hexes"]) == 1
+
+    for absent in ("1805", "1661", "2022"):
+        _, response = await run_query(absent, include_filters=filters)
+        assert response["hits"]["total"]["value"] == 0

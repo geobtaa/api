@@ -33,6 +33,7 @@ from .relevance import (
     resolve_groups,
     text_query,
 )
+from .relevance_fields import KEYWORD_METADATA_FIELD, SEARCH_FIELD_WEIGHTS
 
 # Load environment variables from .env file
 try:
@@ -933,6 +934,13 @@ ALL_FIELDS_SEARCH_FIELDS = [
     "b1g_adminTags_sm",
 ]
 
+V2_ALL_FIELDS_SEARCH_FIELDS = [
+    "id^5",
+    *(f"{name}^{weight}" if weight != 1 else name for name, weight in SEARCH_FIELD_WEIGHTS.items()),
+    "b1g_code_s",
+    "b1g_adminTags_sm",
+]
+
 ACCESSION_DATE_FIELDS = {"b1g_dateAccessioned_s", "b1g_dateAccessioned_dt"}
 
 
@@ -957,10 +965,17 @@ def _accession_day_query(query: str, field: str | None = None) -> dict | None:
 
 
 def _build_all_fields_query(query: str) -> dict:
+    escaped = _escape_query_string_brackets(query)
+    fields = ALL_FIELDS_SEARCH_FIELDS
+    if relevance_version() == "v2":
+        fields = V2_ALL_FIELDS_SEARCH_FIELDS
+        # Embedded slashes in MIME types and dates are punctuation. A leading
+        # slash still introduces a Lucene regular expression.
+        escaped = re.sub(r"(?<=\w)/(?=\w)", r"\\/", escaped)
     text_query = {
         "query_string": {
-            "query": _escape_query_string_brackets(query),
-            "fields": ALL_FIELDS_SEARCH_FIELDS,
+            "query": escaped,
+            "fields": fields,
             "default_operator": "AND",
             "analyze_wildcard": True,
             "allow_leading_wildcard": True,
@@ -2315,7 +2330,9 @@ async def process_search_response(
 
         hits = response["hits"]["hits"]
         for hit in hits:
-            hit.get("_source", {}).pop("collection_titles", None)
+            source = hit.get("_source", {})
+            source.pop("collection_titles", None)
+            source.pop(KEYWORD_METADATA_FIELD, None)
         document_ids = [hit["_source"]["id"] for hit in hits]
         logger.debug("Found document IDs: %s", document_ids)
 

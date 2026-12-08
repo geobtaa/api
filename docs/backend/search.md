@@ -351,11 +351,42 @@ lowercases, removes English stop words, and applies `light_english` stemming.
 For example, `maps` and `map` match each other. This is English lexical matching,
 not semantic search: `routes`, `tracks`, and `lines` are not declared synonyms.
 
-Ordinary unscoped queries first require all analyzed terms across titles,
-descriptions, summaries, subjects, keywords, creators, publishers, providers,
-spatial labels, display notes, themes, resource classes/types, local collection
-labels, and inherited collection titles. Original title/phrase matches receive
-additional ranking weight. All-term matches are listed first. Additional partial
+Ordinary unscoped queries first require all analyzed terms across the fields
+below. The same fields are available to quoted Keyword queries and advanced
+**All Fields** clauses.
+
+| Metadata | Searchable fields |
+| --- | --- |
+| Titles and descriptions | `dct_title_s`, `dct_alternative_sm`, `dct_description_sm`, `summary` |
+| People and organizations | `dct_creator_sm`, `dct_publisher_sm`, `schema_provider_s` |
+| Topics and places | `dct_subject_sm`, `dcat_keyword_sm`, `dcat_theme_sm`, `dct_spatial_sm` |
+| Classification and notes | `gbl_resourceClass_sm`, `gbl_resourceType_sm`, `gbl_displaynote_sm` |
+| Collections | `b1g_localCollectionLabel_sm`, `collection_titles` |
+| Dates | `dct_temporal_sm`, `dct_issued_s`, `gbl_indexYear_im`, `gbl_dateRange_drsim` |
+| Languages | `dct_language_sm`, `b1g_language_sm`, including supplied codes and recognized language names |
+| Format, scale, spatial reference | `dct_format_s`, `b1g_geodcat_spatialResolutionAsText_sm`, `b1g_dct_conformsTo_sm` |
+| Provenance | `b1g_dct_provenance_sm` |
+
+Literal All Fields searches also retain the existing record ID (`id`), BTAA
+code (`b1g_code_s`), and administrative tags (`b1g_adminTags_sm`).
+`dct_identifier_sm` remains outside the default Keyword field list.
+
+Dates are searchable as text. For example, `1987` matches an issued date of
+`1987-04-16`. Either endpoint in `[1801 TO 1809]` or `circa 1656–1677?`
+can match. A year between the endpoints matches only if it is separately
+recorded or indexed. An open range such as `2021-08-31 to *` contributes the
+written date. A complete ISO day also searches Date Accessioned
+(`b1g_dateAccessioned_s`, `b1g_dateAccessioned_dt`) from midnight UTC up to
+the start of the following day. Numeric year filters still use the original
+integer index years.
+
+Rebuild the index from the catalog source to populate the new
+`catalog_keyword_metadata` text field for existing records, including language
+labels derived during document preparation. A mapping-only update or an
+Elasticsearch-to-Elasticsearch copy of old documents cannot supply all of those
+values. New and updated records use the same preparation as the full rebuild.
+
+Original title/phrase matches receive additional ranking weight. All-term matches are listed first. Additional partial
 matches follow in a separate group, even when strict matches exist. Each record
 appears once. Selected sorts apply within each group, with stable ID tie-breaking.
 

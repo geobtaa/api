@@ -197,6 +197,16 @@ def normalize_language_values(value: Any) -> list[str]:
     return labels
 
 
+def language_search_values(record: dict[str, Any]) -> list[str]:
+    """Search both supplied code/label lists, independent of facet label precedence."""
+    values = [
+        text
+        for field in ("dct_language_sm", "b1g_language_sm")
+        for text in _language_values(record.get(field))
+    ]
+    return list(dict.fromkeys([*values, *normalize_language_values(values)]))
+
+
 def derive_b1g_language_values(record: dict[str, Any]) -> list[str]:
     existing_labels = normalize_language_values(record.get("b1g_language_sm"))
     if existing_labels:
