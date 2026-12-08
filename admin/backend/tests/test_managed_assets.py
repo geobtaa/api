@@ -1,21 +1,48 @@
+import hashlib
 from dataclasses import replace
+from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
+import boto3
 import pytest
+import requests
 import test_resources
+from botocore.config import Config
+from moto import mock_aws
 from sqlalchemy import text
 from test_managing_sets import headers
 from test_resource_editor import seed
 
 from app.assets import inventory, storage
 from app.jobs import worker
+from app.url_ids import encode_id
 
 api = test_resources.api
 BASE = "/api/v1/admin/assets"
 
 
+@pytest.fixture
+def asset_bucket(monkeypatch):
+    with mock_aws():
+        s3 = boto3.client(
+            "s3",
+            region_name="us-east-1",
+            endpoint_url="https://s3.us-east-1.amazonaws.com",
+            config=Config(signature_version="s3v4"),
+        )
+        s3.create_bucket(Bucket="geomg-test-assets")
+        monkeypatch.setattr(storage, "client", lambda browser=False: s3)
+        monkeypatch.setenv("ASSET_BUCKET", "geomg-test-assets")
+        monkeypatch.setenv("ASSET_MEDIA_TYPES", "text/plain,text/csv")
+        monkeypatch.setenv("ASSET_CLAMD_HOST", "test-scanner")
+        monkeypatch.setattr(storage, "scan_stream", lambda *_: b"stream: OK")
+        yield s3
+
+
 @pytest.mark.integration
-async def test_inbox_manifest_and_retry(api, database_engine, monkeypatch):
+async def test_inbox_manifest_retry_and_same_name_download(
+    api, database_engine, monkeypatch, asset_bucket
+):
     client, actors, scope, _ = await seed(api)
     actors[0] = replace(
         actors[0],
@@ -27,25 +54,15 @@ async def test_inbox_manifest_and_retry(api, database_engine, monkeypatch):
     monkeypatch.setenv("ASSET_MANIFEST_ENABLED", "true")
     monkeypatch.setenv("ASSET_MAX_BYTES", "65536")
     monkeypatch.setenv("ASSET_DELIVERY_BASE", "https://example.test/api/v1/asset-files")
-    monkeypatch.setattr(
-        storage, "upload_form", lambda *_: {"url": "https://example.test", "fields": {}}
-    )
-    monkeypatch.setattr(
-        storage,
-        "promote",
-        lambda row: dict(
-            object_key=str(row["file_key"]),
-            preview_key=None,
-            media_type="text/plain",
-            width=None,
-            height=None,
-        ),
-    )
     resource_destination = {"resource_id": "editor/test"}
     options = (await client.get(BASE + "/options", params=resource_destination)).json()
     assert options["can_attach"]
     assert options["max_upload_bytes"] == 65536
-    file = dict(filename="same.txt", byte_count=100, sha256="a" * 64)
+    north = b"station,reading\nNorth,14\n"
+    south = b"station,reading\nSouth,27\n"
+    file = dict(
+        filename="same.txt", byte_count=len(north), sha256=hashlib.sha256(north).hexdigest()
+    )
     for destination, expected in [
         ({}, 422),
         ({"resource_id": "missing"}, 404),
@@ -66,12 +83,22 @@ async def test_inbox_manifest_and_retry(api, database_engine, monkeypatch):
     assert forbidden.status_code == 404
     actors[0] = actor
     keys = []
-    for destination in (resource_destination, {"set_id": sid}):
+    for destination, body in [(resource_destination, north), ({"set_id": sid}, south)]:
         key = uuid4()
         keys.append(key)
-        upload = {**file, **destination}
+        upload = {
+            **file,
+            **destination,
+            "byte_count": len(body),
+            "sha256": hashlib.sha256(body).hexdigest(),
+        }
         res = await client.post(BASE + "/uploads", json=upload, headers=headers(key))
         assert res.status_code == 200, res.text
+        form = res.json()["form"]
+        staged = requests.post(
+            form["url"], data=form["fields"], files={"file": ("same.txt", body)}, timeout=5
+        )
+        assert staged.status_code == 204
         if destination == resource_destination:
             from app.domain import DomainError
 
@@ -94,7 +121,8 @@ async def test_inbox_manifest_and_retry(api, database_engine, monkeypatch):
             assert res.json()["asset_id"] == str(key)
     assert (await client.get(BASE, params={"inbox": "true"})).json()["total"] == 2
     content = "file_key,resource_id,reference_type,display_label\n" + "".join(
-        f"{key},editor/test,download,File {i}\n" for i, key in enumerate(keys)
+        f"{key},editor/test,download,{label}\n"
+        for key, label in zip(keys, ["North", "South"], strict=True)
     )
     invalid = await client.post(
         BASE + "/manifests/preview",
@@ -135,34 +163,56 @@ async def test_inbox_manifest_and_retry(api, database_engine, monkeypatch):
         await conn.execute(
             update(resources).values(publication_state="published", dct_accessRights_s="Public")
         )
-    monkeypatch.setattr(
-        storage,
-        "signed_url",
-        lambda key, preview, filename: "https://objects.example.test/" + filename,
-    )
     staff = await client.get(f"{BASE}/{keys[0]}/file", follow_redirects=False)
-    assert (
-        staff.status_code == 307
-        and staff.headers["location"] == "https://objects.example.test/same.txt"
-    )
+    assert staff.status_code == 307
+    north_url = staff.headers["location"]
+    assert parse_qs(urlsplit(north_url).query)["response-content-disposition"] == [
+        "attachment; filename*=UTF-8''same.txt"
+    ]
+    assert requests.get(north_url, timeout=5).content == north
     public = "/api/v1/asset-files/" + str(keys[0])
     response = await client.get(public, follow_redirects=False)
-    assert response.status_code == 307 and response.headers["location"].endswith("/same.txt")
+    assert response.status_code == 307
+    assert requests.get(response.headers["location"], timeout=5).content == north
     async with database_engine.begin() as conn:
         await conn.execute(update(resources).values(dct_accessRights_s="Restricted"))
     assert (await client.get(public)).status_code == 404
+    async with database_engine.begin() as conn:
+        await conn.execute(update(resources).values(dct_accessRights_s="Public"))
     actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
     cmd = {"revision": 2, "title": "same.txt", "remove": True}
     assert (
         await client.patch(BASE + "/" + str(keys[0]), json=cmd, headers=headers())
     ).status_code == 200
-    discarded = []
-    monkeypatch.setattr(cleanup, "discard", discarded.extend)
+    assert (await client.get(public)).status_code == 404
     await cleanup.purge_removed(database_engine, 1)
-    assert not discarded
+    assert requests.get(north_url, timeout=5).content == north
     await cleanup.purge_removed(database_engine, 0)
     await cleanup.purge_removed(database_engine, 0)
-    assert discarded == [str(keys[0])]
+    north_key = storage.original(
+        storage.configured_prefix(), keys[0], hashlib.sha256(north).hexdigest()
+    )
+    with pytest.raises(asset_bucket.exceptions.NoSuchKey):
+        asset_bucket.get_object(Bucket=storage.bucket(), Key=north_key)
+
+    attached = (await client.get(BASE, params=resource_destination)).json()
+    assert attached["total"] == 1
+    (survivor,) = attached["items"]
+    assert (survivor["asset_id"], survivor["filename"], survivor["label"]) == (
+        str(keys[1]),
+        "same.txt",
+        "South",
+    )
+    detail = await client.get(f"{test_resources.BASE}/{encode_id('editor/test')}")
+    assert detail.status_code == 200
+    links = detail.json()["distributions"]
+    assert not any(link["label"] == "North" for link in links)
+    (south_link,) = [link["url"] for link in links if link["label"] == "South"]
+    delivery = await client.get(south_link, follow_redirects=False)
+    assert delivery.status_code == 307
+    download = requests.get(delivery.headers["location"], timeout=5)
+    assert download.status_code == 200
+    assert download.content == south
     actors[0] = replace(actors[0], set_ids=frozenset())
     assert (await client.get(BASE)).json()["total"] == 0
     assert (await client.get(path)).status_code == 404
