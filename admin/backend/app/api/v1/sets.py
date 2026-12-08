@@ -1,10 +1,11 @@
-from typing import Annotated
+from typing import Annotated, get_args
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
 from app.api.dependencies import Database, RequestKey, mutation_header
 from app.auth import Actor, require_permissions
 from app.sets import membership, service, state
+from app.sets.curation import ActivityType
 from app.sets.schemas import (
     SetActivityPage,
     SetCreate,
@@ -41,6 +42,7 @@ async def contract(actor: Reader):
         "create": actor.set_ids is None
         and {service.CREATE, service.SOURCE_USE}.issubset(actor.permissions),
         "update": service.UPDATE in actor.permissions,
+        "activity_types": get_args(ActivityType),
         "activity_read": service.HISTORY in actor.permissions,
         "workflow_read": "workflows:read" in actor.permissions,
         "representative_update": {service.UPDATE, "resources:read"}.issubset(actor.permissions),

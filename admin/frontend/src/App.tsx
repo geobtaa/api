@@ -34,6 +34,7 @@ import { JobPage, JobList } from './jobs/Jobs';
 import { AccessPage } from './AccessPage';
 import { SetWorkflowsPage } from './sets/SetWorkflows';
 import { SetList } from './sets/SetBrowse';
+import { ActivitiesPage } from './sets/Activities';
 import { SetPage } from './sets/SetEditor';
 import { SourceList } from './sources/SourceBrowse';
 import { SourcePage } from './sources/SourceEditor';
@@ -85,6 +86,9 @@ function Layout() {
           <NavLink className={ui.navLink} to="/sets">
             Sets
           </NavLink>
+          <NavLink className={ui.navLink} to="/activities">
+            Activities
+          </NavLink>
           {showWorkManagement && (
             <>
               <NavLink className={ui.navLink} to="/work">
@@ -124,6 +128,7 @@ function Layout() {
           path="/resource-bulk-actions/:actionId"
           element={<BulkReviewPage />}
         />
+        <Route path="/activities" element={<ActivitiesPage />} />
         <Route path="/sets" element={<SetList />} />
         <Route path="/sets/new" element={<SetPage mode="create" />} />
         <Route path="/sets/:setId/workflows" element={<SetWorkflowsPage />} />

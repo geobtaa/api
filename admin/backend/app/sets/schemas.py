@@ -126,6 +126,7 @@ class SetEditorContract(BaseModel):
     create: bool
     update: bool
     activity_read: bool
+    activity_types: list[str]
     workflow_read: bool
     representative_update: bool
     fields: dict[str, dict[str, Any]]

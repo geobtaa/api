@@ -21,6 +21,7 @@ const contract: SetContract = {
   update: true,
   create: true,
   activity_read: true,
+  activity_types: [],
   fields: {},
   state_actions: [
     { current: 'active', target: 'inactive', label: 'Deactivate Set' },

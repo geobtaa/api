@@ -27,6 +27,7 @@ from app.api.v1.jobs import router as jobs_router
 from app.api.v1.resources import contract_router as resources_contract_router
 from app.api.v1.resources import local_router as local_resource_router
 from app.api.v1.resources import router as resource_router
+from app.api.v1.set_activities import router as set_activities_router
 from app.api.v1.sets import contract_router as sets_contract_router
 from app.api.v1.sets import router as set_router
 from app.api.v1.sources import contract_router as sources_contract_router
@@ -209,6 +210,7 @@ def create_app(
     for catalog in (catalog_csv.SOURCES, catalog_csv.SETS):
         application.include_router(catalog_csv_routes(catalog), prefix="/api/v1")
     application.include_router(source_router, prefix="/api/v1")
+    application.include_router(set_activities_router, prefix="/api/v1")
     application.include_router(set_router, prefix="/api/v1")
     application.include_router(work_router, prefix="/api/v1")
     application.include_router(maintenance_router, prefix="/api/v1")
