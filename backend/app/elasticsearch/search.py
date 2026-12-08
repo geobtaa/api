@@ -964,9 +964,26 @@ def _accession_day_query(query: str, field: str | None = None) -> dict | None:
     }
 
 
-# Quoted phrases and slash-delimited Lucene regexes already handle their own
-# punctuation. Escape every other slash, including consecutive slashes in URLs.
-_QUOTED_REGEX_OR_SLASH = re.compile(r'"(?:\\.|[^"\\])*"|(?<![^\s(+-])/(?:\\.|[^/\\])+/|/')
+def _escape_slash_query(query: str) -> str:
+    """Escape literal punctuation outside Lucene phrases and regular expressions."""
+    parts = []
+    delimiter = None
+    at_clause_start = True
+    chars = iter(query)
+    for char in chars:
+        if delimiter:
+            parts.append(char)
+            if char == "\\":
+                parts.append(next(chars, ""))
+            elif char == delimiter:
+                delimiter = None
+        elif char == '"' or (char == "/" and at_clause_start):
+            delimiter = char
+            parts.append(char)
+        else:
+            parts.append(r"\/" if char == "/" else _escape_query_string_brackets(char))
+        at_clause_start = char.isspace() or char == "(" or (at_clause_start and char in "+-")
+    return "".join(parts)
 
 
 def _build_all_fields_query(query: str) -> dict:
@@ -978,15 +995,15 @@ def _build_all_fields_query(query: str) -> dict:
         if day_query:
             day = query.strip().strip('"')
             escaped = f'"{day}"'
-        elif mime := re.fullmatch(r"([a-zA-Z][\w.+-]*/)\*", query.strip()):
+        elif re.fullmatch(r"[a-zA-Z][a-zA-Z0-9.+_-]{0,126}/\*", query.strip()):
             # Keep the slash in the prefix: "image/*" must not match "imagery".
             return {
-                "prefix": {"dct_format_s.keyword": {"value": mime[1], "case_insensitive": True}}
+                "prefix": {
+                    "dct_format_s.keyword": {"value": query.strip()[:-1], "case_insensitive": True}
+                }
             }
         elif "/" in query:
-            escaped = _QUOTED_REGEX_OR_SLASH.sub(
-                lambda token: r"\/" if token[0] == "/" else token[0], escaped
-            )
+            escaped = _escape_slash_query(query)
     text_query = {
         "query_string": {
             "query": escaped,

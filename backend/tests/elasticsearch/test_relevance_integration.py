@@ -719,7 +719,7 @@ async def test_keyword_metadata_in_results_facets_and_maps(catalog, monkeypatch)
         for i, (fields, _) in enumerate(cases)
         if fields.get("dct_format_s") == "image/tiff"
     )
-    for query in ("IMAGE/*", "/tif+/ OR /tiff/"):
+    for query in ("IMAGE/*", r"image/tiff AND (/ti[f]+/ OR /a\/b/)"):
         for text, advanced in [
             (query, None),
             (None, [{"op": "AND", "f": "all_fields", "q": query}]),
