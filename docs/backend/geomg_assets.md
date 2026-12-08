@@ -38,6 +38,8 @@ file_key,resource_id,reference_type,display_label
 
 Use a controlled reference type such as `download`. Preview validates every row against both Sets, the Resource revision and the accepted file. Correct reported errors and preview again before confirming. Confirmation creates a batch with one durable job per target Set. The worker rechecks access and revisions, including earlier successful rows for the same Resource. The batch view reports results in CSV order. Retrying unsuccessful rows creates a fresh preview. Replaying the original confirmation returns the existing receipt.
 
+A running worker picks up confirmed batches automatically. It uses the file keys of verified inbox assets and needs no object-storage credentials for attachment.
+
 For local execution, enable `ASSET_MANIFEST_ENABLED=true` on the API and worker and run `make backend-worker` from `admin/`. The worker needs the same pilot Set and delivery settings. Submission requires job submit/read and Set read permissions. Downloading row results requires `jobs:artifacts:read`.
 
 ## Release sequence
