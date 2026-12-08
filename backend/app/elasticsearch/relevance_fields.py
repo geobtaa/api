@@ -1,5 +1,21 @@
 """Shared mapping/query fields for catalog relevance."""
 
+# Keep date/year and facet mappings intact. Elasticsearch copies these values into
+# a text field where ordinary keywords and literal phrases can use different analyzers.
+KEYWORD_METADATA_FIELD = "catalog_keyword_metadata"
+LANGUAGE_TERMS_FIELD = "catalog_language_terms"
+KEYWORD_METADATA_SOURCES = (
+    "dct_temporal_sm",
+    "dct_issued_s",
+    "gbl_indexYear_im",
+    "gbl_dateRange_drsim",
+    "dct_format_s",
+    "b1g_geodcat_spatialResolutionAsText_sm",
+    "b1g_dct_conformsTo_sm",
+    "b1g_dct_provenance_sm",
+    "b1g_dct_provenanceStatement_sm",
+)
+
 SEARCH_FIELD_WEIGHTS = {
     "dct_title_s": 3,
     "dct_alternative_sm": 2,
@@ -17,4 +33,5 @@ SEARCH_FIELD_WEIGHTS = {
     "gbl_resourceType_sm": 1,
     "b1g_localCollectionLabel_sm": 1,
     "collection_titles": 1,
+    KEYWORD_METADATA_FIELD: 1,
 }

@@ -1,4 +1,9 @@
-from .relevance_fields import SEARCH_FIELD_WEIGHTS
+from .relevance_fields import (
+    KEYWORD_METADATA_FIELD,
+    KEYWORD_METADATA_SOURCES,
+    LANGUAGE_TERMS_FIELD,
+    SEARCH_FIELD_WEIGHTS,
+)
 
 INDEX_MAPPING = {
     "mappings": {
@@ -236,9 +241,23 @@ INDEX_MAPPING["mappings"]["_meta"] = {
     "search_relevance": "v2",
     "search_relevance_ready": False,
 }
-INDEX_MAPPING["mappings"]["properties"]["collection_titles"] = {"type": "text"}
+_properties = INDEX_MAPPING["mappings"]["properties"]
+_properties["collection_titles"] = {"type": "text"}
+_properties[KEYWORD_METADATA_FIELD] = {"type": "text"}
+_properties[LANGUAGE_TERMS_FIELD] = {
+    "type": "keyword",
+    "normalizer": "lowercase",
+    "ignore_above": 8191,
+    "copy_to": KEYWORD_METADATA_FIELD,
+}
+for _field in KEYWORD_METADATA_SOURCES:
+    # Fields formerly mapped dynamically as strings retain their keyword facet.
+    _properties.setdefault(
+        _field, {"type": "text", "fields": {"keyword": {"type": "keyword", "ignore_above": 256}}}
+    )["copy_to"] = KEYWORD_METADATA_FIELD
+
 for _field in SEARCH_FIELD_WEIGHTS:
-    INDEX_MAPPING["mappings"]["properties"][_field].setdefault("fields", {})["search_en"] = {
+    _properties[_field].setdefault("fields", {})["search_en"] = {
         "type": "text",
         "analyzer": "catalog_english",
         "search_analyzer": "catalog_english",

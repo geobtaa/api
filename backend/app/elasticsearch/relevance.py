@@ -13,8 +13,9 @@ from functools import wraps
 from fastapi import HTTPException
 
 from app.services.cache_service import CacheService
+from app.services.language_service import LANGUAGE_CODES
 
-from .relevance_fields import SEARCH_FIELD_WEIGHTS
+from .relevance_fields import LANGUAGE_TERMS_FIELD, SEARCH_FIELD_WEIGHTS
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +89,12 @@ def candidate_query(query: str, *, partial: bool = False) -> dict:
     }
     if partial:
         combined["minimum_should_match"] = "2<75%"
-    return {"combined_fields": combined}
+    candidate = {"combined_fields": combined}
+    code = query.strip().casefold()
+    if code in LANGUAGE_CODES:
+        # Codes such as "it" and "no" are stop words in the English text analyzer.
+        return {"bool": {"should": [candidate, {"term": {LANGUAGE_TERMS_FIELD: code}}]}}
+    return candidate
 
 
 def text_query(query: str, literal_query: dict, *, partial: bool = False) -> dict:

@@ -72,6 +72,7 @@ jobs:
       BACKUP_TEST_CLIENT_PORT: "5432"
       APPLICATION_URL: http://localhost:8000
       ELASTICSEARCH_URL: http://localhost:9200
+      SEARCH_RELEVANCE_TEST_URL: http://localhost:9200
       ELASTICSEARCH_INDEX: btaa_geospatial_api_test
       REDIS_HOST: localhost
       REDIS_PORT: "6379"
