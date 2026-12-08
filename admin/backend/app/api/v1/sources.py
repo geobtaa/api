@@ -55,7 +55,7 @@ async def index(
     offset: Annotated[int, Query(ge=0, le=1000000)] = 0,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ):
-    """Staff-only Source search by ID, title, or legacy code."""
+    """Staff-only Source search by ID, title, code, or legacy code."""
     return await service.list_sources(database, actor, q.strip(), offset, limit)
 
 
@@ -98,7 +98,7 @@ async def create(
     """Create an independent Source and its Activity atomically; IDs are immutable.
 
     Requires human staff sources:read and sources:create, not Lifecycle membership.
-    Supply an inventory ID or omit source_id to generate one. No publication is implied.
+    The server generates the immutable Source ID and timestamps.
     """
     result = await service.mutate(
         database, actor, command, key, request.app.state.settings.app_version
@@ -124,8 +124,9 @@ async def edit(
 ):
     """Update supplied fields only, comparing lock_version.
 
-    Null clears landing_page; empty strings clear description/admin_notes. Omitted fields
-    are preserved. Retry the identical request and Idempotency-Key after an uncertain result.
+    Empty lists clear content_type and geographic_scope. Null clears optional scalar fields.
+    Empty strings clear description and admin_notes. Omitted fields are preserved.
+    Retry the identical request and Idempotency-Key after an uncertain result.
     """
     return await service.mutate(
         database, actor, command, key, request.app.state.settings.app_version, source_id

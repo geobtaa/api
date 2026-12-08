@@ -1,7 +1,12 @@
 import { encodeId, decodeId } from '../urlIds';
 import { DetailTabs } from '../ui/DetailTabs';
 import { ui } from '../ui/styles';
-import { TextInput, TextArea, ActionButton } from '../ui/controls';
+import {
+  TextInput,
+  TextArea,
+  SelectControl,
+  ActionButton,
+} from '../ui/controls';
 import { useEffect, useRef, useState } from 'react';
 import {
   Link,
@@ -116,6 +121,37 @@ export function SourcePage({
                           ) : (
                             <p>No landing page.</p>
                           )}
+                          <dl className={ui.definitionList}>
+                            {(
+                              [
+                                'code',
+                                'organization',
+                                'btaa_contributor',
+                                'platform',
+                                'status',
+                                'content_type',
+                                'geographic_scope',
+                              ] as const
+                            ).map((name) => {
+                              const value = item[name];
+                              return (
+                                <div key={name}>
+                                  <dt>{labels[name]}</dt>
+                                  <dd className="whitespace-pre-line [overflow-wrap:anywhere]">
+                                    {(Array.isArray(value)
+                                      ? value.join('\n')
+                                      : value) || '—'}
+                                  </dd>
+                                </div>
+                              );
+                            })}
+                          </dl>
+                          <p className="mt-4 mb-0 text-xs text-text-secondary">
+                            Created{' '}
+                            <time dateTime={item.created_at}>
+                              {new Date(item.created_at).toLocaleString()}
+                            </time>
+                          </p>
                           <p className="mt-4 mb-0 text-xs text-text-secondary">
                             Last updated{' '}
                             <time dateTime={item.updated_at}>
@@ -187,15 +223,29 @@ export function SourcePage({
 }
 const labels = {
   title: 'Title',
+  code: 'Code',
+  organization: 'Organization',
+  btaa_contributor: 'BTAA contributor',
+  platform: 'Platform',
+  status: 'Status',
+  content_type: 'Content type',
+  geographic_scope: 'Geographic scope',
   legacy_code: 'Legacy code',
   description: 'Description',
   landing_page: 'Landing page',
   admin_notes: 'Staff-only notes',
 };
 type Fields = Record<keyof typeof labels, string>;
-function fields(item: Source | null): Fields {
+function fields(item: Source | null, contract: SourceContract): Fields {
   return {
     title: item?.title ?? '',
+    code: item?.code ?? '',
+    organization: item?.organization ?? '',
+    btaa_contributor: item?.btaa_contributor ?? '',
+    platform: item?.platform ?? '',
+    status: item?.status ?? contract.fields.status.default ?? '',
+    content_type: item?.content_type.join('\n') ?? '',
+    geographic_scope: item?.geographic_scope.join('\n') ?? '',
     legacy_code: item?.legacy_code ?? '',
     description: item?.description ?? '',
     landing_page: item?.landing_page ?? '',
@@ -210,8 +260,7 @@ function SourceForm({
   contract: SourceContract;
 }) {
   const [item, setItem] = useState(initial);
-  const [draft, setDraft] = useState(() => fields(initial));
-  const [id, setId] = useState('');
+  const [draft, setDraft] = useState(() => fields(initial, contract));
   const [error, setError] = useState<ApiError | null>(null);
   const [latest, setLatest] = useState<Source | null>(null);
   const [conflicted, setConflicted] = useState(false);
@@ -223,9 +272,11 @@ function SourceForm({
   const allow = useRef(false);
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const dirty =
-    JSON.stringify(draft) !== JSON.stringify(fields(item)) ||
-    (!item && id !== '');
+  const original = fields(item, contract);
+  const changed = (Object.keys(labels) as (keyof Fields)[]).filter(
+    (name) => draft[name] !== original[name]
+  );
+  const dirty = changed.length > 0;
   const blocker = useBlocker(() => (dirty || busy) && !allow.current);
   useBeforeUnload((event) => {
     if (dirty || busy) {
@@ -242,9 +293,6 @@ function SourceForm({
   useEffect(() => {
     if (!dirty && !busy && blocker.state === 'blocked') blocker.proceed();
   }, [dirty, busy, blocker]);
-  const changed = Object.keys(labels).filter(
-    (name) => draft[name as keyof Fields] !== fields(item)[name as keyof Fields]
-  ) as (keyof Fields)[];
   const canEdit = item ? contract.update : contract.create;
   async function save(event: React.FormEvent) {
     event.preventDefault();
@@ -253,6 +301,18 @@ function SourceForm({
     setSaved('');
     const values = {
       ...draft,
+      code: draft.code || null,
+      organization: draft.organization || null,
+      platform: draft.platform || null,
+      btaa_contributor: draft.btaa_contributor || null,
+      content_type: draft.content_type
+        .split('\n')
+        .map((value) => value.trim())
+        .filter(Boolean),
+      geographic_scope: draft.geographic_scope
+        .split('\n')
+        .map((value) => value.trim())
+        .filter(Boolean),
       landing_page: draft.landing_page || null,
       legacy_code: draft.legacy_code || null,
     };
@@ -262,7 +322,7 @@ function SourceForm({
             ...Object.fromEntries(changed.map((name) => [name, values[name]])),
             lock_version: item.lock_version,
           }
-        : { ...values, ...(id ? { source_id: id } : {}) }
+        : values
     );
     if (receipt.current?.body !== body)
       receipt.current = { body, key: crypto.randomUUID() };
@@ -283,7 +343,7 @@ function SourceForm({
       );
       receipt.current = null;
       setItem(result);
-      setDraft(fields(result));
+      setDraft(fields(result, contract));
       setLatest(null);
       setConflicted(false);
       setSaved('Source saved.');
@@ -320,7 +380,7 @@ function SourceForm({
     }
   }
   function adopt(keep: boolean) {
-    const next = fields(latest!);
+    const next = fields(latest!, contract);
     if (keep) for (const name of changed) next[name] = draft[name];
     setDraft(next);
     setItem(latest);
@@ -352,7 +412,7 @@ function SourceForm({
             <ul>
               {error.fields.map((field, index) => (
                 <li key={index}>
-                  <a href={`#source-${field.field}`}>
+                  <a href={`#source-${field.field.split('.')[0]}`}>
                     {field.field}: {field.message}
                   </a>
                 </li>
@@ -378,7 +438,7 @@ function SourceForm({
               <div key={name}>
                 <dt>{labels[name]}</dt>
                 <dd>
-                  Saved: {fields(latest)[name] || '(empty)'}
+                  Saved: {fields(latest, contract)[name] || '(empty)'}
                   <br />
                   Your draft: {draft[name] || '(empty)'}
                 </dd>
@@ -410,64 +470,79 @@ function SourceForm({
             className="grid grid-cols-1 items-start gap-x-5 gap-y-4 md:grid-cols-2"
           >
             <legend className="sr-only">Source fields</legend>
-            {!item && (
-              <div className={ui.field}>
-                <label htmlFor="source-source_id">Source ID (optional)</label>
-                <TextInput
-                  id="source-source_id"
-                  aria-describedby="source-id-help"
-                  value={id}
-                  maxLength={contract.fields.source_id.maxLength}
-                  pattern={contract.fields.source_id.pattern}
-                  onChange={(event) => setId(event.target.value)}
-                />
-                <small id="source-id-help">
-                  Leave blank to generate an ID. The ID cannot be changed later.
-                </small>
-              </div>
-            )}
-            {(Object.keys(labels) as (keyof Fields)[]).map((name) => (
-              <label
-                className={`${ui.field} gap-1 ${['description', 'admin_notes', 'set_scope', 'landing_page', 'endpoint_url'].includes(name) ? 'md:col-span-2' : ''}`}
-                key={name}
-                htmlFor={`source-${name}`}
-              >
-                {labels[name]}
-                {name === 'title' && ' (required)'}
-                {name === 'description' || name === 'admin_notes' ? (
-                  <TextArea
-                    id={`source-${name}`}
-                    value={draft[name]}
-                    maxLength={contract.fields[name].maxLength}
-                    rows={name === 'admin_notes' ? 8 : 5}
-                    aria-invalid={
-                      error?.fields.some((field) => field.field === name) ||
-                      undefined
-                    }
-                    onChange={(event) => {
-                      setDraft({ ...draft, [name]: event.target.value });
-                      setSaved('');
-                    }}
-                  />
-                ) : (
-                  <TextInput
-                    id={`source-${name}`}
-                    value={draft[name]}
-                    type={name === 'landing_page' ? 'url' : 'text'}
-                    required={name === 'title'}
-                    maxLength={contract.fields[name].maxLength}
-                    aria-invalid={
-                      error?.fields.some((field) => field.field === name) ||
-                      undefined
-                    }
-                    onChange={(event) => {
-                      setDraft({ ...draft, [name]: event.target.value });
-                      setSaved('');
-                    }}
-                  />
-                )}
-              </label>
-            ))}
+            {(Object.keys(labels) as (keyof Fields)[]).map((name) => {
+              const field = contract.fields[name];
+              const multiple =
+                name === 'content_type' || name === 'geographic_scope';
+              const multiline =
+                multiple || name === 'description' || name === 'admin_notes';
+              const required = name === 'title' || name === 'status';
+              const props = {
+                id: `source-${name}`,
+                value: draft[name],
+                required,
+                'aria-invalid':
+                  error?.fields.some(
+                    (issue) => issue.field.split('.')[0] === name
+                  ) || undefined,
+                onChange: (
+                  event: React.ChangeEvent<
+                    HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
+                  >
+                ) => {
+                  setDraft({ ...draft, [name]: event.target.value });
+                  setSaved('');
+                },
+              };
+              return (
+                <div
+                  className={`${ui.field} gap-1 ${multiline || name === 'landing_page' ? 'md:col-span-2' : ''}`}
+                  key={name}
+                >
+                  <label htmlFor={props.id}>
+                    {labels[name]}
+                    {required && ' (required)'}
+                  </label>
+                  {name === 'status' || name === 'btaa_contributor' ? (
+                    <SelectControl {...props}>
+                      {!required && (
+                        <option value="">Select a contributor</option>
+                      )}
+                      {(
+                        field.enum ??
+                        field.anyOf?.find((option) => option.enum)?.enum
+                      )?.map((value) => (
+                        <option key={value} value={value}>
+                          {value}
+                        </option>
+                      ))}
+                    </SelectControl>
+                  ) : multiline ? (
+                    <TextArea
+                      {...props}
+                      maxLength={field.maxLength}
+                      rows={name === 'admin_notes' ? 8 : 5}
+                      aria-describedby={
+                        multiple ? `${props.id}-hint` : undefined
+                      }
+                    />
+                  ) : (
+                    <TextInput
+                      {...props}
+                      type={name === 'landing_page' ? 'url' : 'text'}
+                      maxLength={field.maxLength}
+                    />
+                  )}
+                  {multiple && (
+                    <small id={`${props.id}-hint`}>
+                      {name === 'content_type'
+                        ? 'Enter one value per line, such as Maps, Data, or Imagery.'
+                        : 'Enter one value per line.'}
+                    </small>
+                  )}
+                </div>
+              );
+            })}
           </fieldset>
           <div className={ui.actions}>
             <ActionButton

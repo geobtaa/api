@@ -2,6 +2,7 @@
 
 import csv
 import io
+import json
 from dataclasses import replace
 from uuid import uuid4
 
@@ -48,7 +49,14 @@ async def test_catalog_create_export_edit_replay_and_scope(api):
     )
     actors[0] = staff
     for base, name, csv_text in [
-        (SOURCE, "source_id", "source_id,title,description\nCampus,=Campus,Historical"),
+        (
+            SOURCE,
+            "source_id",
+            document(
+                ["source_id", "title", "description", "content_type", "geographic_scope"],
+                ["Campus", "=Campus", "Historical", '["Maps","Postcards"]', '["Madison, WI"]'],
+            ),
+        ),
         (SET, "set_id", "set_id,source_id,title,description\nMaps,Campus,Maps,Historical"),
     ]:
         body, report = await preview(client, base, "create", csv_text)
@@ -63,6 +71,17 @@ async def test_catalog_create_export_edit_replay_and_scope(api):
         exported_row = next(csv.DictReader(io.StringIO(exported.text)))
         if base == SOURCE:
             assert exported_row["title"] == "'=Campus"
+            assert json.loads(exported_row["content_type"]) == ["Maps", "Postcards"]
+            assert json.loads(exported_row["geographic_scope"]) == ["Madison, WI"]
+            _, clear = await preview(
+                client,
+                SOURCE,
+                "update",
+                document(
+                    [name, "lock_version", "content_type__clear"], [exported_row[name], "1", "true"]
+                ),
+            )
+            assert clear["items"][0]["changes"]["content_type"]["after"] == []
         _, same = await preview(client, base, "update", exported.text)
         assert same["items"][0]["outcome"] == "unchanged"
         identifier = exported_row[name]

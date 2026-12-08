@@ -14,6 +14,7 @@ from migrations.catalog.managed_assets import ADD_STORAGE_PREFIX
 from migrations.catalog.managed_assets import UPGRADE as ASSET_DDL
 from migrations.catalog.queue_priority import UPGRADE as QUEUE_PRIORITY_DDL
 from migrations.catalog.relationship_index import UPGRADE as RELATIONSHIP_INDEX_DDL
+from migrations.catalog.source_fields import UPGRADE as SOURCE_FIELDS_DDL
 
 ROOT = Path(__file__).resolve().parents[2]
 DDL = ROOT / "migrations/catalog/alpha_support.sql"
@@ -38,7 +39,7 @@ ADDITIONS = [
     "lifecycle_id",
 ]
 DEPLOYED_COLUMNS = "3a04d6c17051f3d1b5533cb7236274bca1d5019ba55d1004c87caf2cf396fb13"
-REVISION = "asset_prefix_01"
+REVISION = "source_fields_01"
 ASSET_PREFIX_DDL = (ADD_STORAGE_PREFIX,)
 
 
@@ -197,10 +198,11 @@ async def migrate(conn, scope, ids, scope_hash, pilot_hash, *, expected_db, conf
                 "queue_priority_01": (*RELATIONSHIP_INDEX_DDL, *ASSET_DDL, *ASSET_PREFIX_DDL),
                 "relationship_gin_01": (*ASSET_DDL, *ASSET_PREFIX_DDL),
                 "managed_assets_01": ASSET_PREFIX_DDL,
+                "asset_prefix_01": (),
             }
             if revision not in pending_by_revision:
                 raise ValueError("Existing GEOMG schema version differs")
-            pending = pending_by_revision[revision]
+            pending = (*pending_by_revision[revision], *SOURCE_FIELDS_DDL)
             fingerprint = sha(
                 json.dumps(
                     [expected_db, revision, REVISION, scope_hash, pilot_hash, pending]
@@ -248,7 +250,7 @@ async def migrate(conn, scope, ids, scope_hash, pilot_hash, *, expected_db, conf
                     REVISION,
                     sha(DDL.read_bytes()),
                     sha("\n".join((*QUEUE_PRIORITY_DDL, *RELATIONSHIP_INDEX_DDL)).encode()),
-                    sha("\n".join((*ASSET_DDL, *ASSET_PREFIX_DDL)).encode()),
+                    sha("\n".join((*ASSET_DDL, *ASSET_PREFIX_DDL, *SOURCE_FIELDS_DDL)).encode()),
                     scope_hash,
                     matched,
                     sha("\n".join(ids).encode()),
@@ -301,7 +303,7 @@ async def migrate(conn, scope, ids, scope_hash, pilot_hash, *, expected_db, conf
             actor,
             uuid4(),
         )
-        for statement in (*ASSET_DDL, *ASSET_PREFIX_DDL):
+        for statement in (*ASSET_DDL, *ASSET_PREFIX_DDL, *SOURCE_FIELDS_DDL):
             await conn.execute(statement)
         if await inventory(conn, ids) != before:
             raise ValueError("Catalog counts, publication states or pilot metadata changed")

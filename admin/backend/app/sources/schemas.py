@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -9,7 +9,9 @@ SourceID = Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[A-Za-z
 Title = Annotated[str, Field(min_length=1, max_length=250)]
 
 
-class SourceFields(BaseModel):
+class LegacySourceFields(BaseModel):
+    """Fields available to the historical 0022 ownership manifest."""
+
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     title: Title
@@ -43,11 +45,49 @@ class SourceFields(BaseModel):
         return value
 
 
+SourceStatus = Literal["active", "retired"]
+Contributor = Literal[
+    "BTAA-GIN",
+    "Indiana University",
+    "Michigan State University",
+    "Northwestern University",
+    "The Ohio State University",
+    "Pennsylvania State University",
+    "Purdue University",
+    "Rutgers University",
+    "University of Chicago",
+    "University of Illinois",
+    "University of Iowa",
+    "University of Maryland",
+    "University of Michigan",
+    "University of Minnesota",
+    "University of Nebraska-Lincoln",
+    "University of Oregon",
+    "University of Washington",
+    "University of Wisconsin-Madison",
+    "University of Southern California",
+]
+CatalogTerm = Annotated[str, Field(min_length=1, pattern=r"^[^\r\n]+$")]
+
+
+class SourceFields(LegacySourceFields):
+    code: str | None = None
+    organization: str | None = None
+    btaa_contributor: Contributor | None = None
+    platform: str | None = None
+    status: SourceStatus = "active"
+    content_type: list[CatalogTerm] = Field(default_factory=list)
+    geographic_scope: list[CatalogTerm] = Field(default_factory=list)
+
+
 class SourceCreate(SourceFields):
-    source_id: SourceID = Field(
-        default_factory=lambda: uuid4().hex,
-        description="Immutable, case-sensitive ID. Supply an inventory ID or omit to generate.",
-    )
+    """Create an independent Source with a system-generated ID."""
+
+
+class InventorySourceCreate(SourceCreate):
+    """Retain an existing inventory identity during catalog import."""
+
+    source_id: SourceID
 
 
 class SourceUpdate(SourceFields):

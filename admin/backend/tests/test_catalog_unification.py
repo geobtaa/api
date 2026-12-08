@@ -13,7 +13,8 @@ from app.resources import unify
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    "older_catalog", [None, "queue_priority_01", "relationship_gin_01", "managed_assets_01"]
+    "older_catalog",
+    [None, "queue_priority_01", "relationship_gin_01", "managed_assets_01", "asset_prefix_01"],
 )
 async def test_adoption_preserves_native_rows_associations_and_dependent_fk(
     older_catalog, monkeypatch
@@ -88,9 +89,11 @@ async def test_adoption_preserves_native_rows_associations_and_dependent_fk(
                     old.setattr(unify, "REVISION", older_catalog)
                     if older_catalog == "queue_priority_01":
                         old.setattr(unify, "RELATIONSHIP_INDEX_DDL", ())
-                    if older_catalog != "managed_assets_01":
+                    if older_catalog in {"queue_priority_01", "relationship_gin_01"}:
                         old.setattr(unify, "ASSET_DDL", ())
-                    old.setattr(unify, "ASSET_PREFIX_DDL", ())
+                    if older_catalog != "asset_prefix_01":
+                        old.setattr(unify, "ASSET_PREFIX_DDL", ())
+                    old.setattr(unify, "SOURCE_FIELDS_DDL", ())
                     first = await run()
                     await run(first["preview_sha256"])
                 preview = await run()
@@ -116,6 +119,12 @@ async def test_adoption_preserves_native_rows_associations_and_dependent_fk(
             )
             assert await conn.fetchval("SELECT to_regclass('public.asset_versions') IS NOT NULL")
             await conn.execute("SELECT storage_prefix FROM asset_uploads LIMIT 0")
+            assert tuple(
+                await conn.fetchrow(
+                    "SELECT status, geographic_scope, content_type, btaa_contributor "
+                    "FROM sources WHERE source_id='s'"
+                )
+            ) == ("active", [], [], None)
             assert await unify.inventory(conn, ["pilot"]) == before
             assert (await run(preview["preview_sha256"]))["status"] == "already applied"
             assert (

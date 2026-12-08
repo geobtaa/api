@@ -114,7 +114,10 @@ export function SourceList() {
   return (
     <main id="main-content" className={ui.page}>
       <h1>Sources</h1>
-      <p className={ui.intro}>Independent groupings of Resources.</p>
+      <p className={ui.intro}>
+        Websites, portals, repositories, and other providers of geospatial
+        resources.
+      </p>
       <Load<SourceContract> url={'/api/v1/admin/contracts/sources'}>
         {(contract) => (
           <>
@@ -147,7 +150,7 @@ export function SourceList() {
               }}
             >
               <label htmlFor="source-search">
-                Search Sources by title, ID, or legacy code
+                Search Sources by title, ID, code, or legacy code
               </label>
               <div className={ui.inline}>
                 <TextInput

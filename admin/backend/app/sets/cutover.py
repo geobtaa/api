@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.config import get_settings
 from app.sets.schemas import SetFields, SetID, SetStatus
-from app.sources.schemas import SourceCreate, SourceID
+from app.sources.schemas import LegacySourceFields, SourceID
 
 UNSUPPORTED = (
     "workflows",
@@ -53,7 +53,7 @@ class Definition(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
-class NewSource(SourceCreate):
+class NewSource(LegacySourceFields):
     source_id: SourceID = Field(...)
 
 

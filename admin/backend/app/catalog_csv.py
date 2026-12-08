@@ -2,6 +2,7 @@
 
 import csv
 import io
+import json
 import sys
 from collections import Counter
 from dataclasses import dataclass
@@ -9,7 +10,7 @@ from typing import Literal
 from uuid import uuid5
 
 from pydantic import BaseModel, Field
-from sqlalchemy import select, update
+from sqlalchemy import ARRAY, select, update
 
 from app.csv_exchange import CsvInput, chunks, csv_line, safe_cell
 from app.domain import DomainError
@@ -20,7 +21,7 @@ from app.sets.models import sets
 from app.sets.schemas import SetCreate, SetUpdate
 from app.sources import service as source_service
 from app.sources.models import sources
-from app.sources.schemas import SourceCreate, SourceUpdate
+from app.sources.schemas import InventorySourceCreate, SourceUpdate
 from app.workflows.catalog import require_catalog
 
 
@@ -76,7 +77,7 @@ class Catalog:
             "lock_version",
             *self.editable,
             "_csv_encoding",
-            *(k + "__clear" for k in self.editable if k != "title"),
+            *(k + "__clear" for k in self.editable if k not in {"title", "status"}),
         ]
 
     def query(self, actor):
@@ -98,7 +99,7 @@ class Catalog:
         self.service.authorize(actor, *permissions)
 
 
-SOURCES = Catalog("sources", "source_id", SourceCreate, SourceUpdate)
+SOURCES = Catalog("sources", "source_id", InventorySourceCreate, SourceUpdate)
 SETS = Catalog("sets", "set_id", SetCreate, SetUpdate)
 
 
@@ -132,10 +133,14 @@ async def export(connection, spec, actor):
     rows = await connection.stream(
         spec.query(actor).order_by(spec.table.c[spec.id_field]).execution_options(yield_per=500)
     )
+    array_fields = [name for name in spec.editable if isinstance(spec.table.c[name].type, ARRAY)]
     async for row in rows.mappings():
+        cells = dict(row)
+        for name in array_fields:
+            cells[name] = json.dumps(cells[name], ensure_ascii=False)
         yield csv_line(
             [
-                "apostrophe-v1" if k == "_csv_encoding" else safe_cell(str(row.get(k) or ""))
+                "apostrophe-v1" if k == "_csv_encoding" else safe_cell(str(cells.get(k) or ""))
                 for k in names
             ]
         )
@@ -155,11 +160,16 @@ def values_for(spec, mode, raw, row):
             if mode == "create" or value:
                 raise ValueError(f"{name}: a clear requires update mode and an empty cell")
             row.clear_fields.append(name)
-            values[name] = None if spec.table.c[name].nullable else ""
+            if isinstance(spec.table.c[name].type, ARRAY):
+                values[name] = []
+            else:
+                values[name] = None if spec.table.c[name].nullable else ""
         elif value:
             if not value.strip():
                 raise ValueError(f"{name}: whitespace-only cells are ambiguous")
-            values[name] = value
+            values[name] = (
+                json.loads(value) if isinstance(spec.table.c[name].type, ARRAY) else value
+            )
     return values
 
 
