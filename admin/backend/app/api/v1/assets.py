@@ -6,7 +6,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
@@ -164,9 +164,9 @@ async def complete(key: UUID, actor: Staff, database: Database, request: Request
 
 @router.post(
     "/uploads/{key}/verify",
-    response_model=schemas.AssetRecord | None,
+    response_model=schemas.AssetRecord,
     dependencies=MUTATE,
-    responses={202: {"description": "Verification in progress"}},
+    responses={202: {"description": "Verification in progress", "model": type(None)}},
     summary="Start verification or check the result of a previous attempt",
 )
 async def verify_upload(
@@ -175,7 +175,6 @@ async def verify_upload(
     database: Database,
     request: Request,
     tasks: BackgroundTasks,
-    response: Response,
 ):
     async with database.begin() as conn:
         subject = await actor_identity(conn, actor)
@@ -193,8 +192,7 @@ async def verify_upload(
         request.app.state.settings.app_version,
         background=True,
     )
-    response.status_code = 202
-    return None
+    return JSONResponse(status_code=202, content=None)
 
 
 @router.post(
