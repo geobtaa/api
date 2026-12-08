@@ -249,7 +249,7 @@ it('offers upload from a Resource link using only its ID', async () => {
     </MemoryRouter>
   );
   fireEvent.click(await screen.findByText('Upload to this Resource'));
-  expect(screen.getByLabelText('Files')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Choose files' })).toBeVisible();
   expect(screen.queryByRole('combobox', { name: 'Private inbox' })).toBeNull();
 });
 
@@ -283,7 +283,7 @@ it('offers attach and confirmed deletion for a managed inbox file', async () => 
     </MemoryRouter>
   );
   fireEvent.click(await screen.findByText('Add asset'));
-  expect(screen.getByLabelText('Files')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Choose files' })).toBeVisible();
   expect(screen.queryByText('Private inbox')).toBeNull();
   fireEvent.click(
     await screen.findByRole('button', { name: 'Manage lake.zip' })
@@ -294,4 +294,53 @@ it('offers attach and confirmed deletion for a managed inbox file', async () => 
   expect(
     screen.getByRole('button', { name: 'Confirm deletion' })
   ).toBeVisible();
+});
+
+it('collects chosen and dropped files for review before upload', async () => {
+  const fetch = vi.fn(
+    async (url: string) =>
+      new Response(
+        JSON.stringify(
+          url.endsWith('/options')
+            ? {
+                sets: [{ set_id: 'pilot', title: 'Pilot' }],
+                types: ['download'],
+              }
+            : { items: [], total: 0, limit: 25, offset: 0 }
+        )
+      )
+  );
+  vi.stubGlobal('fetch', fetch);
+  render(
+    <MemoryRouter>
+      <AssetsPage />
+    </MemoryRouter>
+  );
+  fireEvent.click(await screen.findByText('Add asset'));
+  const picker = screen.getByLabelText('Files');
+  const open = vi.spyOn(picker, 'click');
+  fireEvent.click(screen.getByRole('button', { name: 'Choose files' }));
+  expect(open).toHaveBeenCalledOnce();
+  const file = new File(['metadata'], 'survey.xml');
+  fireEvent.change(picker, { target: { files: [file] } });
+  const zone = screen.getByRole('group', { name: 'File drop area' });
+  const dataTransfer = {
+    types: ['Files'],
+    files: [new File(['second'], 'survey.xml')],
+  };
+  fireEvent.dragEnter(zone, { dataTransfer });
+  expect(screen.getByText('Release to add files')).toBeVisible();
+  fireEvent.drop(zone, { dataTransfer });
+  expect(screen.getByText('Drag and drop files here')).toBeVisible();
+  expect(screen.getByText('2 files selected')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Upload 2 files' })).toBeEnabled();
+  fireEvent.click(
+    screen.getAllByRole('button', { name: 'Remove survey.xml' })[0]
+  );
+  expect(screen.getByRole('button', { name: 'Upload 1 file' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Remove survey.xml' }));
+  expect(screen.queryByRole('list', { name: 'Selected files' })).toBeNull();
+  expect(fetch.mock.calls.some(([url]) => url.endsWith('/uploads'))).toBe(
+    false
+  );
 });

@@ -1,6 +1,7 @@
 import { useRef, useState, useEffect } from 'react';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
+import { fileSize } from './files';
 import { ui } from '../ui/styles';
 import { mutate, errorMessage, type Asset, type Options } from './api';
 
@@ -56,12 +57,25 @@ export function Uploads({
   onChange: () => void;
 }) {
   const [files, setFiles] = useState<{ file: File; key: string }[]>([]);
+  const picker = useRef<HTMLInputElement>(null);
+  const dragDepth = useRef(0);
+  const [dragging, setDragging] = useState(false);
   const [sid, setSid] = useState(options.sets[0]?.set_id ?? '');
   const [kind, setKind] = useState('download');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
+  function addFiles(selection: File[]) {
+    if (busy || !selection.length) return;
+    const additions = selection.map((file) => ({
+      file,
+      key: crypto.randomUUID(),
+    }));
+    setFiles((current) => [...current, ...additions]);
+    setStatus('');
+  }
+
   async function submit() {
     const abort = new AbortController();
     controller.current = abort;
@@ -130,13 +144,12 @@ export function Uploads({
           void submit();
         }}
       >
-        <fieldset disabled={busy} className={ui.fieldGrid}>
-          {!rid && (
-            <p>
-              Upload files to your private inbox. You can attach them to a
-              Resource later.
-            </p>
-          )}
+        <fieldset disabled={busy} className="asset-upload-fields">
+          <p className="asset-upload-destination">
+            {rid
+              ? 'Files will be attached to this Resource.'
+              : 'Files go to your private inbox. You can attach them to a Resource later.'}
+          </p>
           {!rid && options.sets.length > 1 && (
             <label className={ui.field}>
               Private inbox
@@ -159,38 +172,108 @@ export function Uploads({
               </select>
             </label>
           )}
-          <label className={ui.field}>
-            Files
+          <div
+            className={'asset-dropzone' + (dragging ? ' is-dragging' : '')}
+            role="group"
+            aria-label="File drop area"
+            onDragEnter={(event) => {
+              if (!event.dataTransfer.types.includes('Files')) return;
+              event.preventDefault();
+              if (!busy) {
+                dragDepth.current++;
+                setDragging(true);
+              }
+            }}
+            onDragOver={(event) => {
+              if (!event.dataTransfer.types.includes('Files')) return;
+              event.preventDefault();
+              event.dataTransfer.dropEffect = busy ? 'none' : 'copy';
+            }}
+            onDragLeave={(event) => {
+              if (!event.dataTransfer.types.includes('Files')) return;
+              dragDepth.current = Math.max(0, dragDepth.current - 1);
+              if (!dragDepth.current) setDragging(false);
+            }}
+            onDrop={(event) => {
+              event.preventDefault();
+              dragDepth.current = 0;
+              setDragging(false);
+              if (busy) return;
+              const dropped = Array.from(event.dataTransfer.files);
+              addFiles(dropped);
+            }}
+          >
+            <span className="asset-drop-icon" aria-hidden="true">
+              ↑
+            </span>
+            <strong>
+              {dragging ? 'Release to add files' : 'Drag and drop files here'}
+            </strong>
+            <span className="asset-drop-or">or</span>
+            <button
+              className="asset-choose-files"
+              type="button"
+              onClick={() => picker.current?.click()}
+            >
+              Choose files
+            </button>
             <input
+              ref={picker}
               type="file"
               multiple
-              onChange={(e) =>
-                setFiles(
-                  Array.from(e.target.files ?? [], (file) => ({
-                    file,
-                    key: crypto.randomUUID(),
-                  }))
-                )
-              }
+              hidden
+              aria-label="Files"
+              onChange={(event) => {
+                addFiles(Array.from(event.currentTarget.files ?? []));
+                event.currentTarget.value = '';
+              }}
             />
-          </label>
-          <button
-            className={ui.primary}
-            disabled={!files.length || (!rid && !sid)}
-          >
-            Upload files
-          </button>
+          </div>
+          {files.length > 0 && (
+            <ul className="asset-selection" aria-label="Selected files">
+              {files.map(({ file, key }) => (
+                <li key={key}>
+                  <span>{file.name}</span>
+                  <small>{fileSize(file.size)}</small>
+                  <button
+                    type="button"
+                    aria-label={'Remove ' + file.name}
+                    onClick={() =>
+                      setFiles((current) =>
+                        current.filter((item) => item.key !== key)
+                      )
+                    }
+                  >
+                    Remove
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </fieldset>
-        {busy && (
-          <button
-            type="button"
-            className={ui.secondary}
-            onClick={() => controller.current?.abort()}
-          >
-            Cancel transfer
-          </button>
-        )}
-        <p role="status">{status}</p>
+        <div className="asset-upload-footer">
+          <p role="status">
+            {status ||
+              (files.length > 0 &&
+                `${files.length} ${files.length === 1 ? 'file' : 'files'} selected`) ||
+              ''}
+          </p>
+          {busy ? (
+            <button
+              type="button"
+              className={ui.secondary}
+              onClick={() => controller.current?.abort()}
+            >
+              Cancel transfer
+            </button>
+          ) : (
+            files.length > 0 && (
+              <button className={ui.primary} disabled={!rid && !sid}>
+                Upload {files.length === 1 ? '1 file' : `${files.length} files`}
+              </button>
+            )
+          )}
+        </div>
       </form>
     </details>
   );
