@@ -48,7 +48,8 @@ async def test_catalog_management_and_shared_set_values(api):
     url = "/api/v1/admin/workflow-catalog"
     path = url + "/custom"
     entry = {"workflow_id": "custom", "label": "Custom"}
-    assert (await client.get(url)).status_code == 200
+    listing = await client.get(url)
+    assert listing.status_code == 200
     manager = replace(EDITOR, permissions=EDITOR.permissions | {"identity:manage"})
     for denied in (
         EDITOR,
@@ -56,17 +57,21 @@ async def test_catalog_management_and_shared_set_values(api):
         replace(manager, kind="service_account"),
     ):
         actors[0] = denied
-        assert (await client.get(url + "/management")).status_code == 403
-        assert (await client.post(url, json=entry, headers=headers())).status_code == 403
-        assert (
-            await client.put(path, json={"label": "Change"}, headers=headers())
-        ).status_code == 403
-        assert (await client.delete(path, headers=headers())).status_code == 403
+        management = await client.get(url + "/management")
+        assert management.status_code == 403
+        creation = await client.post(url, json=entry, headers=headers())
+        assert creation.status_code == 403
+        edit = await client.put(path, json={"label": "Change"}, headers=headers())
+        assert edit.status_code == 403
+        deletion = await client.delete(path, headers=headers())
+        assert deletion.status_code == 403
 
     actors[0] = manager
-    assert (await client.post(url, json=entry)).status_code == 422
+    missing_headers = await client.post(url, json=entry)
+    assert missing_headers.status_code == 422
     for invalid in ({**entry, "workflow_id": ""}, {**entry, "label": "   "}):
-        assert (await client.post(url, json=invalid, headers=headers())).status_code == 422
+        invalid_entry = await client.post(url, json=invalid, headers=headers())
+        assert invalid_entry.status_code == 422
     created = await client.post(url, json=entry, headers=headers())
     assert created.status_code == 201
     revision = created.json()["edit_token"]
@@ -76,8 +81,10 @@ async def test_catalog_management_and_shared_set_values(api):
         "acquisition_mode": "",
         "edit_token": revision,
     }
-    assert (await client.post(url, json=entry, headers=headers())).status_code == 409
-    assert (await client.put(path, json=entry, headers=headers())).status_code == 422
+    duplicate = await client.post(url, json=entry, headers=headers())
+    assert duplicate.status_code == 409
+    invalid_edit = await client.put(path, json=entry, headers=headers())
+    assert invalid_edit.status_code == 422
 
     for set_id in ("maps", "archives"):
         await create(client, set_id=set_id, workflow_catalog_id="custom")
@@ -97,9 +104,8 @@ async def test_catalog_management_and_shared_set_values(api):
     actors[0] = replace(EDITOR, permissions=EDITOR.permissions | {"workflow-catalog:manage"})
     items = (await client.get(url + "/management")).json()
     assert next(row for row in items if row["workflow_id"] == "custom")["used_by_sets"]
-    assert (
-        await client.request("DELETE", path, headers=headers(), json=current)
-    ).status_code == 409
+    in_use = await client.request("DELETE", path, headers=headers(), json=current)
+    assert in_use.status_code == 409
     for set_id in ("maps", "archives"):
         response = await client.patch(
             BASE + "/" + set_id,
@@ -107,13 +113,12 @@ async def test_catalog_management_and_shared_set_values(api):
             json={"lock_version": 1, "workflow_catalog_id": None},
         )
         assert response.status_code == 200
-    assert (
-        await client.request("DELETE", path, headers=headers(), json=current)
-    ).status_code == 200
-    assert (
-        await client.request("DELETE", path, headers=headers(), json=current)
-    ).status_code == 404
-    assert not any(row["workflow_id"] == "custom" for row in (await client.get(url)).json())
+    deleted = await client.request("DELETE", path, headers=headers(), json=current)
+    assert deleted.status_code == 200
+    already_deleted = await client.request("DELETE", path, headers=headers(), json=current)
+    assert already_deleted.status_code == 404
+    remaining = await client.get(url)
+    assert not any(row["workflow_id"] == "custom" for row in remaining.json())
 
 
 @pytest.mark.integration
@@ -141,22 +146,19 @@ async def test_stale_and_retried_workflow_writes(api):
     edit = {**original, "label": "Renamed"}
     updated = await client.put(path, json=edit, headers=update_key)
     assert updated.status_code == 200
-    assert (await client.put(path, json=edit, headers=update_key)).json() == updated.json()
+    retried_update = await client.put(path, json=edit, headers=update_key)
+    assert retried_update.json() == updated.json()
     actors[0] = replace(admin, actor_id="second-admin")
     stale = await client.put(
         path, json={**original, "label": "Original", "description": "Other edit"}, headers=headers()
     )
     assert stale.status_code == 409
     assert stale.json()["detail"]["code"] == "stale_version"
-    assert (
-        await client.request("DELETE", path, json=original, headers=headers())
-    ).status_code == 409
-    assert (
-        next(row for row in (await client.get(url)).json() if row["workflow_id"] == "shared")[
-            "label"
-        ]
-        == "Renamed"
-    )
+    stale_delete = await client.request("DELETE", path, json=original, headers=headers())
+    assert stale_delete.status_code == 409
+    listing = await client.get(url)
+    shared = next(row for row in listing.json() if row["workflow_id"] == "shared")
+    assert shared["label"] == "Renamed"
 
     delete_key = headers()
     current = {"edit_token": updated.json()["edit_token"]}
@@ -167,9 +169,10 @@ async def test_stale_and_retried_workflow_writes(api):
     assert recreated.json()["edit_token"] != original["edit_token"]
     replay = await client.request("DELETE", path, json=current, headers=delete_key)
     assert replay.status_code == 200 and replay.json() == deleted.json()
-    assert (
-        await client.request("DELETE", path, json=original, headers=headers())
-    ).status_code == 409
-    assert (await client.put(path, json=edit, headers=update_key)).status_code == 409
+    stale_delete = await client.request("DELETE", path, json=original, headers=headers())
+    assert stale_delete.status_code == 409
+    stale_update = await client.put(path, json=edit, headers=update_key)
+    assert stale_update.status_code == 409
     actors[0] = EDITOR
-    assert (await client.post(url, json=entry, headers=create_key)).status_code == 403
+    denied_replay = await client.post(url, json=entry, headers=create_key)
+    assert denied_replay.status_code == 403
