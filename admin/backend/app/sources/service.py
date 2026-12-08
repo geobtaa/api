@@ -14,7 +14,7 @@ from app.auth import Actor
 from app.domain import DomainError
 from app.identity.actors import actor_identity
 from app.sources.models import commands, sources
-from app.sources.schemas import SourceCreate, SourceResponse, SourceUpdate
+from app.sources.schemas import InventorySourceCreate, SourceCreate, SourceResponse, SourceUpdate
 
 READ = "sources:read"
 CREATE = "sources:create"
@@ -53,6 +53,7 @@ async def list_sources(engine, actor, q, offset, limit):
     predicate = or_(
         sources.c.title.icontains(q, autoescape=True),
         sources.c.source_id.icontains(q, autoescape=True),
+        sources.c.code.icontains(q, autoescape=True),
         sources.c.legacy_code.icontains(q, autoescape=True),
     )
     async with engine.connect() as connection:
@@ -159,7 +160,7 @@ async def mutate(
     connection=None,
 ):
     authorize(actor, CREATE if source_id is None else UPDATE)
-    # Excluding the generated ID makes retries of an omitted-ID create replayable.
+    # Hash only caller-supplied values so generated-ID retries replay the original result.
     payload = command.model_dump(mode="json", exclude_unset=True)
     operation = "create" if source_id is None else f"update:{source_id}"
     # CSV batches supply their outer transaction so all rows and evidence commit together.
@@ -174,11 +175,14 @@ async def mutate(
         if replay is not None:
             return replay
         if previous is None:
-            source_id = command.source_id
+            source_id = (
+                command.source_id if isinstance(command, InventorySourceCreate) else uuid4().hex
+            )
             try:
                 await connection.execute(
                     insert(sources).values(
-                        **command.model_dump(),
+                        source_id=source_id,
+                        **command.model_dump(exclude={"source_id"}),
                         created_by_actor_id=actor_id,
                         updated_by_actor_id=actor_id,
                     )

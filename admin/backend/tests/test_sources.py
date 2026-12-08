@@ -53,7 +53,6 @@ async def create(client, **fields):
         BASE,
         headers=headers(),
         json={
-            "source_id": "Synthetic_A-01",
             "title": "Example portal",
             **fields,
         },
@@ -70,9 +69,19 @@ async def test_independent_source_create_edit_search_and_evidence(api, database_
         admin_notes="Staff secret",
         legacy_code="20d-0006",
         description="Public description",
+        code="current-06",
+        organization="State Library",
+        btaa_contributor="BTAA-GIN",
+        platform="Library catalog",
+        content_type=["Maps", "Field notes"],
+        geographic_scope=["Madison, WI", "Great Lakes"],
         landing_page="https://example.org/browse?collection=maps#results",
     )
-    assert item["source_id"] == "Synthetic_A-01" and item["lock_version"] == 1
+    assert item["source_id"] and item["lock_version"] == 1
+    assert item["status"] == "active"
+    assert item["content_type"] == ["Maps", "Field notes"]
+    assert item["geographic_scope"] == ["Madison, WI", "Great Lakes"]
+    assert (await client.get(BASE, params={"q": "current-06"})).json()["total"] == 1
     assert item["legacy_code"] == "20d-0006"
     assert "lifecycle_id" not in item
     path = BASE + "/" + item["source_id"]
@@ -85,15 +94,15 @@ async def test_independent_source_create_edit_search_and_evidence(api, database_
     assert edited.json()["updated_at"] >= item["updated_at"]
     assert edited.json()["admin_notes"] == "Staff secret"
     assert (await client.get(path)).json() == edited.json()
-    await create(client, source_id="Synthetic_B-02", title="Updated portal")
+    other = await create(client, title="Updated portal B")
     assert (await client.get(BASE, params={"q": "20d-0006"})).json()["total"] == 1
     page = (await client.get(BASE, params={"q": "PORTAL", "limit": 1})).json()
     assert page["total"] == 2 and page["items"][0]["source_id"] == item["source_id"]
     assert (await client.get(BASE, params={"q": "portal", "offset": 1, "limit": 1})).json()[
         "items"
-    ][0]["source_id"] == "Synthetic_B-02"
+    ][0]["source_id"] == other["source_id"]
     assert (await client.get(BASE, params={"q": "%"})).json()["total"] == 0
-    assert (await client.get(BASE, params={"q": "Synthetic_A-01"})).json()["total"] == 1
+    assert (await client.get(BASE, params={"q": item["source_id"]})).json()["total"] == 1
     assert (await client.get(BASE, params={"offset": 2})).json()["items"] == []
     async with database_engine.connect() as connection:
         assert await connection.scalar(select(func.count()).select_from(lifecycles)) == 0
@@ -154,9 +163,7 @@ async def test_duplicate_and_concurrent_stale_version(api, database_engine):
     duplicate = await client.post(
         BASE, headers=headers(), json={"source_id": item["source_id"], "title": "Duplicate"}
     )
-    assert (
-        duplicate.status_code == 409 and duplicate.json()["detail"]["code"] == "duplicate_source_id"
-    )
+    assert duplicate.status_code == 422
     path = BASE + "/" + item["source_id"]
     results = await asyncio.gather(
         *[
@@ -239,7 +246,12 @@ async def test_permissions_independent_of_lifecycle_and_no_public_routes(api, da
         {"source_id": "a/b"},
         {"source_id": "x" * 129},
         {"lifecycle_id": str(uuid4())},
-        {"status": "active"},
+        {"status": "inactive"},
+        {"status": None},
+        {"btaa_contributor": "Unlisted"},
+        {"content_type": "Maps, Imagery"},
+        {"content_type": [" "]},
+        {"geographic_scope": ["two\nlines"]},
         {"description": None},
         {"admin_notes": "x" * 10001},
         {"description": "x" * 5001},
@@ -263,7 +275,12 @@ async def test_invalid_create_is_not_persisted(api, database_engine, fields):
 async def test_patch_clears_and_request_validation(api):
     client, _ = api
     item = await create(
-        client, description="Description", admin_notes="Note", landing_page="https://example.org"
+        client,
+        description="Description",
+        admin_notes="Note",
+        landing_page="https://example.org",
+        btaa_contributor="University of Oregon",
+        geographic_scope=["Oregon"],
     )
     path = BASE + "/" + item["source_id"]
     for patch in [
@@ -277,10 +294,23 @@ async def test_patch_clears_and_request_validation(api):
     result = await client.patch(
         path,
         headers=headers(),
-        json={"lock_version": 1, "landing_page": None, "description": "", "admin_notes": ""},
+        json={
+            "lock_version": 1,
+            "landing_page": None,
+            "description": "",
+            "admin_notes": "",
+            "geographic_scope": [],
+            "content_type": ["Charts"],
+            "status": "retired",
+            "btaa_contributor": None,
+        },
     )
     assert result.status_code == 200
     assert result.json()["title"] == item["title"]
+    assert result.json()["status"] == "retired"
+    assert result.json()["geographic_scope"] == []
+    assert result.json()["content_type"] == ["Charts"]
+    assert result.json()["btaa_contributor"] is None
     assert result.json()["landing_page"] is None
     assert result.json()["description"] == result.json()["admin_notes"] == ""
     for params in [{"limit": 501}, {"limit": 0}, {"offset": -1}, {"q": "x" * 201}]:
@@ -347,6 +377,8 @@ async def test_database_subject_integrity_and_history_protection(api, database_e
         "UPDATE sources SET source_id = 'renamed'",
         "UPDATE sources SET title = ' '",
         "UPDATE sources SET lock_version = 0",
+        "UPDATE sources SET status = 'unknown'",
+        "UPDATE sources SET btaa_contributor = 'unknown'",
         "DELETE FROM sources",
         "UPDATE lifecycle_activity_entries SET details = '{}'",
         "DELETE FROM lifecycle_activity_entries",
@@ -431,3 +463,25 @@ async def test_durable_source_grants_and_revocation_without_lifecycle(database_e
             await service.get_source(connection, current, result.source_id)
         ).source_id == result.source_id
         assert await connection.scalar(select(func.count()).select_from(lifecycles)) == 0
+
+
+async def test_existing_source_survives_catalog_migration(api, database_engine):
+    client, _ = api
+    original = await create(client, legacy_code="old-code", admin_notes="Staff memo")
+    async with database_engine.begin() as connection:
+        await connection.run_sync(
+            lambda sync: command.downgrade(alembic_config(sync), "asset_prefix_01")
+        )
+        await connection.run_sync(lambda sync: command.upgrade(alembic_config(sync), "head"))
+    path = BASE + "/" + original["source_id"]
+    assert (await client.get(path)).json() == original
+    assert original["content_type"] == original["geographic_scope"] == []
+    assert original["code"] is None and original["status"] == "active"
+    assert (
+        await client.patch(path, headers=headers(), json={"lock_version": 1, "status": "retired"})
+    ).status_code == 200
+    with pytest.raises(DBAPIError, match="Cannot discard populated Source"):
+        async with database_engine.begin() as connection:
+            await connection.run_sync(
+                lambda sync: command.downgrade(alembic_config(sync), "asset_prefix_01")
+            )

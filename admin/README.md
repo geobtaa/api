@@ -10,6 +10,19 @@ After a verified full reindex, operators can set `GEOMG_PROJECTION_BASELINE_END`
 
 Staff may correct already-published legacy records while required fields are missing. Each edit must preserve every currently populated required field. New publication requires the full publication metadata.
 
+## Source catalog
+
+Staff can create a Source with a title before it has any Sets or Resources.
+GEOMG assigns the ID and timestamps. The detail editor supports code, organization,
+BTAA contributor, description, platform, landing page, status, content type,
+geographic scope, and staff-only notes. New and existing Sources default to active.
+The editor gets status and contributor choices from the staff API.
+
+Enter one content type or geographic scope per line. GEOMG stores each as a
+PostgreSQL text array and uses JSON arrays in catalog CSV cells, so values can
+contain commas. Inventory CSV imports preserve existing IDs. Staff can search by
+title, ID, current code, or legacy code.
+
 ## Local development
 
 From this directory, copy `.env.example` to `.env` and run `docker compose up --build`. The UI listens on port 3000 and the API on port 8000. Run `make backend-migrate` against the local GEOMG development database to initialize the administrative tables. Local PostgreSQL, Python 3.14 with uv, and Node.js 24 are used for development and testing.

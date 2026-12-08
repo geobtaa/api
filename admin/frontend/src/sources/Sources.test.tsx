@@ -15,6 +15,14 @@ import type { Source } from './api';
 const item: Source = {
   source_id: 'State_Maps',
   legacy_code: '20d-0006',
+  code: 'WI',
+  organization: 'State Library',
+  btaa_contributor: 'BTAA-GIN',
+  platform: 'Local repository',
+  status: 'active',
+  content_type: ['Maps', 'Oral histories'],
+  geographic_scope: ['Madison, WI', 'Wisconsin'],
+  created_at: '2026-09-01T12:00:00Z',
   title: 'State Maps',
   description: 'Maps and imagery',
   landing_page: 'https://example.org/maps',
@@ -28,7 +36,15 @@ const contract = {
   activity_read: true,
   resource_read: true,
   fields: {
-    source_id: { maxLength: 128 },
+    code: {},
+    organization: {},
+    platform: {},
+    geographic_scope: {},
+    content_type: {},
+    status: { enum: ['active', 'retired'], default: 'active' },
+    btaa_contributor: {
+      anyOf: [{ enum: ['BTAA-GIN', 'Indiana University'] }, { type: 'null' }],
+    },
     title: { maxLength: 250 },
     description: { maxLength: 5000 },
     landing_page: {},
@@ -111,7 +127,7 @@ it('browses Sources with URL search, pagination, stable IDs and return context',
   expect(await screen.findByText('26–26 of 30')).toBeInTheDocument();
   click('Previous');
   await screen.findByText('1–1 of 30');
-  input('Search Sources by title, ID, or legacy code', 'missing');
+  input('Search Sources by title, ID, code, or legacy code', 'missing');
   fireEvent.submit(screen.getByRole('search'));
   expect(await screen.findByText(/No Sources found/)).toBeInTheDocument();
   expect(router.state.location.search).not.toContain('offset');
@@ -169,6 +185,19 @@ it('renders protected history and scoped Resources with direct navigation', asyn
   await screen.findByRole('heading', { name: item.title });
   expect(screen.getByText('20d-0006')).toBeInTheDocument();
   expect(screen.getByText('Staff context')).toBeInTheDocument();
+  const overview = within(
+    screen.getByRole('region', { name: 'Source overview' })
+  );
+  for (const value of [
+    'WI',
+    'State Library',
+    'BTAA-GIN',
+    'Local repository',
+    'active',
+  ]) {
+    expect(overview.getByText(value)).toBeInTheDocument();
+  }
+  expect(overview.getByText(/Madison, WI/)).toHaveTextContent('Wisconsin');
   await screen.findByText('Reviewed metadata');
   fireEvent.click(screen.getByRole('tab', { name: 'Browse Resources' }));
   await screen.findByRole('link', { name: 'First map' });
@@ -248,7 +277,11 @@ it('preserves invalid create fields, focuses the summary and safely retries an u
   });
   await screen.findByLabelText('Title (required)');
   expect(screen.getByRole('heading', { name: 'Create Source' })).toHaveFocus();
-  input('Source ID (optional)', 'State_Maps');
+  expect(screen.queryByLabelText(/Source ID/)).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Status (required)')).toHaveValue('active');
+  input('BTAA contributor', 'Indiana University');
+  input('Content type', 'Maps\nField notes');
+  input('Geographic scope', 'Madison, WI\nGreat Lakes');
   input('Description', 'Draft description');
   click('Save Source');
   expect(await screen.findByRole('alert')).toHaveFocus();
@@ -262,6 +295,13 @@ it('preserves invalid create fields, focuses the summary and safely retries an u
   await screen.findByText(/API could not be reached/);
   click('Save Source');
   await screen.findByRole('heading', { name: 'New Source' });
+  const created = JSON.parse(String(writes[1].body));
+  expect(created).not.toHaveProperty('source_id');
+  expect(created).toMatchObject({
+    btaa_contributor: 'Indiana University',
+    content_type: ['Maps', 'Field notes'],
+    geographic_scope: ['Madison, WI', 'Great Lakes'],
+  });
   expect(writes[1].body).toBe(writes[2].body);
   expect(writes[1].headers).toEqual(writes[2].headers);
 });
@@ -484,7 +524,7 @@ it('links a Source to its filtered Set browser only with Set access', async () =
   ).not.toBeInTheDocument();
 });
 
-it('edits the Source legacy code independently of staff notes', async () => {
+it('edits catalog fields on the detail editor and clears optional metadata', async () => {
   const writes: RequestInit[] = [];
   setup('/sources/State_Maps/edit', (url, options) => {
     if (url.includes('/admin/contracts/')) return ok(contract);
@@ -497,9 +537,23 @@ it('edits the Source legacy code independently of staff notes', async () => {
   fireEvent.change(await screen.findByLabelText('Legacy code'), {
     target: { value: '20d-0007' },
   });
+  input('Code', 'new');
+  input('Organization', 'Campus Library');
+  input('Platform', 'Portal');
+  input('Status (required)', 'retired');
+  input('BTAA contributor', '');
+  input('Content type', '');
+  input('Geographic scope', 'County, State\nRegion');
   click('Save Source');
   await screen.findByText('Source saved.');
   expect(JSON.parse(String(writes[0].body))).toEqual({
+    code: 'new',
+    organization: 'Campus Library',
+    platform: 'Portal',
+    status: 'retired',
+    btaa_contributor: null,
+    content_type: [],
+    geographic_scope: ['County, State', 'Region'],
     legacy_code: '20d-0007',
     lock_version: 1,
   });

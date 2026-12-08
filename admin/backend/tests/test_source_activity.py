@@ -56,8 +56,8 @@ async def test_record_and_paginate_source_history_without_lifecycle(api, databas
         assert event["origin"] == "geomg-staff"
         assert event["details"] == {"source_version": 1, "recording": "staff_reported"}
         events.append(event)
-    await create(client, source_id="other", title="Other")
-    assert (await client.get(BASE + "/other/activity")).json()["total"] == 1
+    other = await create(client, title="Other")
+    assert (await client.get(f"{BASE}/{other['source_id']}/activity")).json()["total"] == 1
     expected = [initial["items"][0]["id"]] + sorted([e["id"] for e in events], reverse=True)
     actual = []
     for offset in [0, 2, 4]:
@@ -104,8 +104,10 @@ async def test_replay_conflicts_and_current_access(api, database_engine):
     actors[0] = STAFF
     assert (await client.post(path, headers=key, json=BODY)).json() == event
     # A request key is scoped to its actor and Source, not globally consumed.
-    await create(client, source_id="other")
-    assert (await client.post(BASE + "/other/activity", headers=key, json=BODY)).status_code == 201
+    other = await create(client)
+    assert (
+        await client.post(f"{BASE}/{other['source_id']}/activity", headers=key, json=BODY)
+    ).status_code == 201
     actors[0] = replace(STAFF, actor_id="another-staff")
     assert (await client.post(path, headers=key, json=BODY)).status_code == 201
     async with database_engine.connect() as connection:

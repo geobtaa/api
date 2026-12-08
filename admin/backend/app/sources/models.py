@@ -1,9 +1,13 @@
 """Source identity is independent of Lifecycle and Aardvark Resource identity."""
 
+from typing import get_args
+
 from sqlalchemy import (
+    ARRAY,
     CheckConstraint,
     Column,
     DateTime,
+    Enum,
     ForeignKey,
     Index,
     Integer,
@@ -16,6 +20,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 
 from app.persistence import metadata
+from app.sources.schemas import Contributor, SourceStatus
 
 sources = Table(
     "sources",
@@ -25,6 +30,29 @@ sources = Table(
     Column("description", Text, nullable=False, server_default=""),
     Column("landing_page", String(2048)),
     Column("admin_notes", Text, nullable=False, server_default=""),
+    Column("code", Text),
+    Column("organization", Text),
+    Column("platform", Text),
+    Column(
+        "status",
+        Enum(
+            *get_args(SourceStatus), native_enum=False, create_constraint=True, name="source_status"
+        ),
+        nullable=False,
+        server_default="active",
+    ),
+    Column(
+        "btaa_contributor",
+        Enum(
+            *get_args(Contributor),
+            length=64,
+            native_enum=False,
+            create_constraint=True,
+            name="source_btaa_contributor",
+        ),
+    ),
+    Column("content_type", ARRAY(Text), nullable=False, server_default="{}"),
+    Column("geographic_scope", ARRAY(Text), nullable=False, server_default="{}"),
     Column("legacy_code", String(128)),
     Column("lock_version", Integer, nullable=False, server_default="1"),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),

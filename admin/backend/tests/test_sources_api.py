@@ -122,4 +122,7 @@ async def test_source_form_contract_is_current_and_protected(kind, permissions, 
         ]:
             assert contract[capability] == (permission in permissions)
         assert contract["fields"]["title"]["maxLength"] == 250
-        assert contract["fields"]["source_id"]["maxLength"] == 128
+        assert "source_id" not in contract["fields"]
+        assert contract["fields"]["status"]["enum"] == ["active", "retired"]
+        contributors = contract["fields"]["btaa_contributor"]["anyOf"][0]["enum"]
+        assert len(contributors) == 19 and "University of Southern California" in contributors

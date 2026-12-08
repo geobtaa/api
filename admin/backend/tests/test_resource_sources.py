@@ -39,17 +39,15 @@ async def setup(api):
             "resources:associate",
         },
     )
-    for identifier in ["Source_A", "Source-B"]:
-        response = await client.post(
-            "/api/v1/admin/sources",
-            headers=headers(),
-            json={
-                "source_id": identifier,
-                "title": identifier,
-                "admin_notes": "Private source note",
-            },
-        )
-        assert response.status_code == 201, response.text
+    # Imported inventory IDs stay stable when testing historical relationships.
+    from test_staff_csv import SOURCE, apply
+    from test_staff_csv import preview as catalog_preview
+
+    source_csv = (
+        "source_id,title,admin_notes\nSource_A,Source A,Private source note\nSource-B,Source B,"
+    )
+    body, _ = await catalog_preview(client, SOURCE, "create", source_csv)
+    await apply(client, SOURCE, body)
     return client, actor, scope, record
 
 

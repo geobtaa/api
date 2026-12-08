@@ -3,6 +3,14 @@ export const sourceBase = '/api/v1/admin/sources';
 export type Source = {
   source_id: string;
   legacy_code?: string | null;
+  code: string | null;
+  organization: string | null;
+  btaa_contributor: string | null;
+  platform: string | null;
+  status: string;
+  content_type: string[];
+  geographic_scope: string[];
+  created_at: string;
   title: string;
   description: string;
   landing_page: string | null;
@@ -16,7 +24,15 @@ export type SourceContract = {
   activity_read: boolean;
   resource_read: boolean;
   set_read?: boolean;
-  fields: Record<string, { maxLength?: number; pattern?: string }>;
+  fields: Record<
+    string,
+    {
+      maxLength?: number;
+      default?: string | null;
+      enum?: string[];
+      anyOf?: { enum?: string[] }[];
+    }
+  >;
 };
 export function sourceResources(id: string) {
   return new URLSearchParams({ filters: JSON.stringify({ source: [id] }) });
