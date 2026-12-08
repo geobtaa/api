@@ -14,7 +14,14 @@ from app.resources import unify
 @pytest.mark.integration
 @pytest.mark.parametrize(
     "older_catalog",
-    [None, "queue_priority_01", "relationship_gin_01", "managed_assets_01", "asset_prefix_01"],
+    [
+        None,
+        "queue_priority_01",
+        "relationship_gin_01",
+        "managed_assets_01",
+        "asset_prefix_01",
+        "source_fields_01",
+    ],
 )
 async def test_adoption_preserves_native_rows_associations_and_dependent_fk(
     older_catalog, monkeypatch
@@ -91,9 +98,11 @@ async def test_adoption_preserves_native_rows_associations_and_dependent_fk(
                         old.setattr(unify, "RELATIONSHIP_INDEX_DDL", ())
                     if older_catalog in {"queue_priority_01", "relationship_gin_01"}:
                         old.setattr(unify, "ASSET_DDL", ())
-                    if older_catalog != "asset_prefix_01":
+                    if older_catalog not in {"asset_prefix_01", "source_fields_01"}:
                         old.setattr(unify, "ASSET_PREFIX_DDL", ())
-                    old.setattr(unify, "SOURCE_FIELDS_DDL", ())
+                    if older_catalog != "source_fields_01":
+                        old.setattr(unify, "SOURCE_FIELDS_DDL", ())
+                    old.setattr(unify, "SET_ACTIVITIES_DDL", ())
                     first = await run()
                     await run(first["preview_sha256"])
                 preview = await run()

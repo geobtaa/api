@@ -3,6 +3,7 @@
 from sqlalchemy import (
     CheckConstraint,
     Column,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -67,4 +68,26 @@ commands = Table(
     Column("request_hash", String(64), nullable=False),
     Column("response", JSONB),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+)
+
+set_activities = Table(
+    "set_activities",
+    metadata,
+    Column("activity_id", Uuid, primary_key=True, server_default=func.gen_random_uuid()),
+    Column("set_id", String(128), ForeignKey("sets.set_id"), nullable=False),
+    Column("date", Date, nullable=False),
+    Column("activity_type", Text, nullable=False),
+    Column("notes", Text),
+    Column("new_records", Integer, CheckConstraint("new_records >= 0")),
+    Column("retired_records", Integer, CheckConstraint("retired_records >= 0")),
+    Column("lock_version", Integer, nullable=False, server_default="1"),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    CheckConstraint(
+        "activity_type IN ('harvest','acquisition','ingest','review',"
+        "'enrich','update','retire','other')"
+    ),
+    CheckConstraint("lock_version > 0"),
+    Index("set_activities_date", "date", "activity_id"),
+    Index("set_activities_set_date", "set_id", "date", "activity_id"),
 )

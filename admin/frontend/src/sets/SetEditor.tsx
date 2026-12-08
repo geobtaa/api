@@ -1,5 +1,6 @@
 import { showWorkManagement } from '../config/features';
 import { encodeId, decodeId } from '../urlIds';
+import { SetActivityLog } from './Activities';
 import { SetActions } from './SetActions';
 import { ui } from '../ui/styles';
 import {
@@ -191,6 +192,15 @@ export function SetPage({
                         )}
                       </div>
                     </div>
+                    {contract.activity_read &&
+                      (item.status !== 'retired' ||
+                        contract.states?.includes('retired')) && (
+                        <SetActivityLog
+                          key={item.set_id}
+                          setId={item.set_id}
+                          contract={contract}
+                        />
+                      )}
                   </>
                 )
               }

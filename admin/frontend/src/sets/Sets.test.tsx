@@ -33,6 +33,7 @@ const contract = {
   create: true,
   update: true,
   activity_read: true,
+  activity_types: ['review'],
   fields: {
     status: { enum: ['active', 'inactive', 'retired'], default: 'active' },
     set_id: { maxLength: 128 },
@@ -59,19 +60,21 @@ function setup(
   handler: (url: string, options?: RequestInit) => unknown = () => ok(item)
 ) {
   const fetch = vi.fn(async (url: string, options?: RequestInit) =>
-    url.includes('/activity') &&
-    (path.endsWith('/edit') || path.endsWith('/new'))
+    url.includes('/activities?')
       ? ok(page([]))
-      : url.endsWith('/workflow-catalog')
-        ? ok([
-            {
-              workflow_id: 'py_ogm_aardvark',
-              label: 'OpenGeoMetadata repository',
-              description: 'OGM metadata',
-              acquisition_mode: 'automated_retrieval',
-            },
-          ])
-        : handler(url, options)
+      : url.includes('/activity') &&
+          (path.endsWith('/edit') || path.endsWith('/new'))
+        ? ok(page([]))
+        : url.endsWith('/workflow-catalog')
+          ? ok([
+              {
+                workflow_id: 'py_ogm_aardvark',
+                label: 'OpenGeoMetadata repository',
+                description: 'OGM metadata',
+                acquisition_mode: 'automated_retrieval',
+              },
+            ])
+          : handler(url, options)
   );
   vi.stubGlobal('fetch', fetch);
   const router = createMemoryRouter(

@@ -26,6 +26,7 @@ export type SetContract = {
   create: boolean;
   update: boolean;
   activity_read: boolean;
+  activity_types: string[];
   workflow_read?: boolean;
   representative_update?: boolean;
   states?: string[];

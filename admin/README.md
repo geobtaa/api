@@ -36,3 +36,40 @@ The sibling app supports a mounted UI at `/admin/` and API at `/admin/api/v1/`. 
 See the [public documentation policy](../docs/security_docs_policy.md) for the boundary around operational runbooks.
 
 The [asset management guide](../docs/backend/geomg_assets.md) covers inventory adoption, the persistent inbox, Resource attachments and CSV manifest jobs.
+
+## Set Activity Log
+
+Open a Set and choose **Add Activity** to record a curation event. The date
+defaults to today and accepts historical dates. A blank count means the count
+was unrecorded or inapplicable. Enter zero to record that no records were added
+or retired. Each entry can be edited or deleted on its Set. The **Activities**
+page lists entries across the Sets you can access and supports filtering by Set,
+activity type, and inclusive date range.
+
+The staff API provides `GET /api/v1/admin/activities`,
+`GET /api/v1/admin/activities/{activity_id}`, and
+`GET /api/v1/admin/sets/{set_id}/activities`. Use `set_id`, `activity_type`,
+`date_from`, `date_to`, `order` (`asc` or `desc`), `offset`, and `limit` on the
+cross-Set list. Reads require the human staff grants for reading Sets, Sources,
+and Set activities. Writes also require `sets:update`. Retired Sets require
+`sets:retired-read`. The existing Set history records system events separately.
+
+From this directory, import a prepared UTF-8 CSV against the local GEOMG API:
+
+```sh
+python3 scripts/import_set_activities.py historical-activities.csv
+```
+
+Use these headers and existing Set IDs:
+
+```csv
+set_id,date,activity_type,notes,new_records,retired_records
+county-maps,2020-04-17,review,Checked the county portal,0,
+```
+
+Valid activity types are `harvest`, `acquisition`, `ingest`, `review`, `enrich`,
+`update`, `retire`, and `other`. The script reports CSV line numbers for invalid
+records and imports the entire validated file in one transaction. Running the
+identical file again under the same staff identity replays the original result.
+Use `--api` for a different loopback origin and `--cookie-file` when the local
+API requires a signed-in staff session.

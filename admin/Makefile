@@ -20,14 +20,14 @@ build: ## Build the production application image
 	docker build --pull --target production -t geomg-admin:local .
 
 backend-lint: ## Lint backend Python
-	cd backend && uv run ruff check app tests migrations ../scripts/link_resource_sources.py ../scripts/recover_resource_sources.py ../scripts/link_resource_sets.py ../scripts/local_admin_api.py
+	cd backend && uv run ruff check app tests migrations ../scripts/link_resource_sources.py ../scripts/recover_resource_sources.py ../scripts/link_resource_sets.py ../scripts/local_admin_api.py ../scripts/import_set_activities.py
 
 backend-format: ## Format and safely fix backend Python
-	cd backend && uv run ruff format app tests migrations ../scripts/link_resource_sources.py ../scripts/recover_resource_sources.py ../scripts/link_resource_sets.py ../scripts/local_admin_api.py
-	cd backend && uv run ruff check --fix app tests migrations ../scripts/link_resource_sources.py ../scripts/recover_resource_sources.py ../scripts/link_resource_sets.py ../scripts/local_admin_api.py
+	cd backend && uv run ruff format app tests migrations ../scripts/link_resource_sources.py ../scripts/recover_resource_sources.py ../scripts/link_resource_sets.py ../scripts/local_admin_api.py ../scripts/import_set_activities.py
+	cd backend && uv run ruff check --fix app tests migrations ../scripts/link_resource_sources.py ../scripts/recover_resource_sources.py ../scripts/link_resource_sets.py ../scripts/local_admin_api.py ../scripts/import_set_activities.py
 
 backend-format-check: ## Check backend formatting without edits
-	cd backend && uv run ruff format --check app tests migrations ../scripts/link_resource_sources.py ../scripts/recover_resource_sources.py ../scripts/link_resource_sets.py ../scripts/local_admin_api.py
+	cd backend && uv run ruff format --check app tests migrations ../scripts/link_resource_sources.py ../scripts/recover_resource_sources.py ../scripts/link_resource_sets.py ../scripts/local_admin_api.py ../scripts/import_set_activities.py
 
 backend-test: ## Run backend tests with disposable PostgreSQL
 	sh scripts/run_backend_tests.sh
