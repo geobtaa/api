@@ -33,5 +33,13 @@ def test_ensure_b1g_language_derives_from_dct_language_codes():
 
 def test_search_preserves_codes_and_labels_from_both_language_fields():
     record = {"dct_language_sm": ["spa", "local-code"], "b1g_language_sm": ["eng", "Spanish"]}
-    assert language_search_values(record) == ["spa", "local-code", "eng", "Spanish", "English"]
+    assert language_search_values(record) == [
+        "spa",
+        "local-code",
+        "eng",
+        "Spanish",
+        "English",
+        "es",
+        "en",
+    ]
     assert derive_b1g_language_values(record) == ["English", "Spanish"]

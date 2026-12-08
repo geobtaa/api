@@ -23,7 +23,7 @@ from db.models import resources
 
 from .client import es
 from .collection_context import advance_search_revision, collection_titles_for_rows
-from .relevance_fields import KEYWORD_METADATA_FIELD
+from .relevance_fields import LANGUAGE_TERMS_FIELD
 from .suggest import build_suggest_inputs
 
 # Load environment variables from .env file
@@ -308,9 +308,8 @@ async def process_resource(resource_dict, *, collection_titles=None):
             processed_dict[key] = value
 
     processed_dict["collection_titles"] = collection_titles
-    # Other metadata is copied into this same field by the index mapping.
     if language_terms := language_search_values(processed_dict):
-        processed_dict[KEYWORD_METADATA_FIELD] = language_terms
+        processed_dict[LANGUAGE_TERMS_FIELD] = language_terms
     ensure_b1g_language(processed_dict)
     if "gbl_indexYear_im" in processed_dict or "gbl_dateRange_drsim" in processed_dict:
         processed_dict["gbl_indexYear_im"] = normalize_or_derive_index_year(

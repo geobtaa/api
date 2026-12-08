@@ -1,4 +1,9 @@
-from .relevance_fields import KEYWORD_METADATA_FIELD, KEYWORD_METADATA_SOURCES, SEARCH_FIELD_WEIGHTS
+from .relevance_fields import (
+    KEYWORD_METADATA_FIELD,
+    KEYWORD_METADATA_SOURCES,
+    LANGUAGE_TERMS_FIELD,
+    SEARCH_FIELD_WEIGHTS,
+)
 
 INDEX_MAPPING = {
     "mappings": {
@@ -239,6 +244,12 @@ INDEX_MAPPING["mappings"]["_meta"] = {
 _properties = INDEX_MAPPING["mappings"]["properties"]
 _properties["collection_titles"] = {"type": "text"}
 _properties[KEYWORD_METADATA_FIELD] = {"type": "text"}
+_properties[LANGUAGE_TERMS_FIELD] = {
+    "type": "keyword",
+    "normalizer": "lowercase",
+    "ignore_above": 8191,
+    "copy_to": KEYWORD_METADATA_FIELD,
+}
 for _field in KEYWORD_METADATA_SOURCES:
     # Fields formerly mapped dynamically as strings retain their keyword facet.
     _properties.setdefault(

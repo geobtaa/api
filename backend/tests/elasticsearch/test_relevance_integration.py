@@ -619,6 +619,7 @@ async def test_incomplete_strict_results_never_trigger_partial_retrieval(catalog
 @pytest.mark.asyncio(loop_scope="function")
 async def test_keyword_metadata_in_results_facets_and_maps(catalog, monkeypatch):
     from app.elasticsearch import index as indexer
+    from app.services.ogm_harvest.importer import OGMResourceImporter
 
     client, index = catalog
     monkeypatch.setattr(indexer, "get_resource_summaries", AsyncMock(return_value=[]))
@@ -628,18 +629,31 @@ async def test_keyword_metadata_in_results_facets_and_maps(catalog, monkeypatch)
     cases = [
         ({"dct_temporal_sm": ["circa 1656–1677?"]}, ["1656", "1677"]),
         ({"dct_issued_s": "1987-04-16"}, ["1987", "1987-04-16"]),
+        ({"dct_issued_s": "2021-02-03"}, ["2021-02-03"]),
         ({"gbl_indexYear_im": [1762, 1763]}, ["1762", "1763"]),
         (
-            {"gbl_dateRange_drsim": ["[1801 TO 1809]", "2021-08-31 to *"]},
-            ["1809", "[1801 TO 1809]", "2021"],
+            {"gbl_dateRange_drsim": ["[1801 TO 1809]", "2023-08-31 to *"]},
+            ["1809", "[1801 TO 1809]", "2023", "2023-08-31"],
         ),
         ({"dct_language_sm": ["fra"]}, ["fra", "French"]),
-        ({"b1g_language_sm": ["nld"]}, ["nld", "Dutch"]),
+        (
+            OGMResourceImporter()._normalize_record(
+                {"id": "imported", "b1g_language_sm": ["nld"]}, "example"
+            ),
+            ["nld", "Dutch"],
+        ),
+        ({"dct_language_sm": ["it"], "b1g_language_sm": ["Norwegian"]}, ["it", "no"]),
+        ({"b1g_language_sm": ["is"]}, ["is"]),
         ({"dct_format_s": "GeoTIFF"}, ["geotiff"]),
         ({"dct_format_s": "image/tiff"}, ["image/tiff"]),
         ({"b1g_geodcat_spatialResolutionAsText_sm": ["1:24,000"]}, ["1:24,000"]),
         ({"b1g_dct_conformsTo_sm": ["EPSG:26915"]}, ["EPSG:26915"]),
+        (
+            {"b1g_dct_conformsTo_sm": ["http://www.opengis.net/def/crs/EPSG/0/4326"]},
+            ["http://www.opengis.net/def/crs/EPSG/0/4326"],
+        ),
         ({"b1g_dct_provenance_sm": ["Gift of the survey office"]}, ["survey office"]),
+        ({"b1g_dct_provenanceStatement_sm": ["Held by the county archives"]}, ["county archives"]),
         ({"b1g_dateAccessioned_s": "2008-06-03T23:45:00Z"}, ["2008-06-03"]),
     ]
     provider = "Keyword contract"
@@ -652,7 +666,7 @@ async def test_keyword_metadata_in_results_facets_and_maps(catalog, monkeypatch)
     }
     for i, (fields, _) in enumerate(cases):
         doc = await indexer.process_resource(
-            {**common, "id": f"kw-{i}", **fields},
+            {**fields, **common, "id": f"kw-{i}"},
             collection_titles=[],
         )
         await client.index(index=index, id=doc["id"], document=doc)
@@ -662,6 +676,14 @@ async def test_keyword_metadata_in_results_facets_and_maps(catalog, monkeypatch)
         id="following-day",
         document={**common, "id": "following-day", "b1g_dateAccessioned_s": "2008-06-04T00:00:00Z"},
     )
+    for identifier, fields in [
+        ("swapped", {"dct_issued_s": "2021-03-02"}),
+        ("scattered", {"gbl_indexYear_im": [2021], "dct_temporal_sm": ["02", "03"]}),
+        ("word-prefix", {"dct_format_s": "Imagery"}),
+    ]:
+        await client.index(
+            index=index, id=identifier, document={**common, "id": identifier, **fields}
+        )
     # These otherwise matching records exercise visibility and the active provider filter.
     for identifier, overrides in [
         ("draft-record", {"publication_state": "draft"}),
@@ -680,6 +702,7 @@ async def test_keyword_metadata_in_results_facets_and_maps(catalog, monkeypatch)
             for query, advanced in [
                 (term, None),
                 (f'"{term}"', None),
+                (None, [{"op": "AND", "f": "all_fields", "q": term}]),
                 (None, [{"op": "AND", "f": "all_fields", "q": f'"{term}"'}]),
             ]:
                 opts = {"include_filters": filters, "adv_q": advanced}
@@ -691,6 +714,19 @@ async def test_keyword_metadata_in_results_facets_and_maps(catalog, monkeypatch)
                 grid = await search.map_h3_aggregation(q=query, **opts)
                 assert sum(count for _, count in grid["hexes"]) == 1
 
-    for absent in ("1805", "1661", "2022"):
+    mime_id = next(
+        f"kw-{i}"
+        for i, (fields, _) in enumerate(cases)
+        if fields.get("dct_format_s") == "image/tiff"
+    )
+    for query in ("IMAGE/*", "/tif+/ OR /tiff/"):
+        for text, advanced in [
+            (query, None),
+            (None, [{"op": "AND", "f": "all_fields", "q": query}]),
+        ]:
+            _, result = await run_query(text, include_filters=filters, adv_q=advanced)
+            assert [hit["_id"] for hit in result["hits"]["hits"]] == [mime_id]
+
+    for absent in ("1805", "1661", "2022", "2021-02-02"):
         _, response = await run_query(absent, include_filters=filters)
         assert response["hits"]["total"]["value"] == 0

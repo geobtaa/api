@@ -3,6 +3,7 @@
 # Keep date/year and facet mappings intact. Elasticsearch copies these values into
 # a text field where ordinary keywords and literal phrases can use different analyzers.
 KEYWORD_METADATA_FIELD = "catalog_keyword_metadata"
+LANGUAGE_TERMS_FIELD = "catalog_language_terms"
 KEYWORD_METADATA_SOURCES = (
     "dct_temporal_sm",
     "dct_issued_s",
@@ -12,6 +13,7 @@ KEYWORD_METADATA_SOURCES = (
     "b1g_geodcat_spatialResolutionAsText_sm",
     "b1g_dct_conformsTo_sm",
     "b1g_dct_provenance_sm",
+    "b1g_dct_provenanceStatement_sm",
 )
 
 SEARCH_FIELD_WEIGHTS = {

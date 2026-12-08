@@ -33,7 +33,7 @@ from .relevance import (
     resolve_groups,
     text_query,
 )
-from .relevance_fields import KEYWORD_METADATA_FIELD, SEARCH_FIELD_WEIGHTS
+from .relevance_fields import LANGUAGE_TERMS_FIELD, SEARCH_FIELD_WEIGHTS
 
 # Load environment variables from .env file
 try:
@@ -964,14 +964,29 @@ def _accession_day_query(query: str, field: str | None = None) -> dict | None:
     }
 
 
+# Quoted phrases and slash-delimited Lucene regexes already handle their own
+# punctuation. Escape every other slash, including consecutive slashes in URLs.
+_QUOTED_REGEX_OR_SLASH = re.compile(r'"(?:\\.|[^"\\])*"|(?<![^\s(+-])/(?:\\.|[^/\\])+/|/')
+
+
 def _build_all_fields_query(query: str) -> dict:
     escaped = _escape_query_string_brackets(query)
     fields = ALL_FIELDS_SEARCH_FIELDS
+    day_query = _accession_day_query(query)
     if relevance_version() == "v2":
         fields = V2_ALL_FIELDS_SEARCH_FIELDS
-        # Embedded slashes in MIME types and dates are punctuation. A leading
-        # slash still introduces a Lucene regular expression.
-        escaped = re.sub(r"(?<=\w)/(?=\w)", r"\\/", escaped)
+        if day_query:
+            day = query.strip().strip('"')
+            escaped = f'"{day}"'
+        elif mime := re.fullmatch(r"([a-zA-Z][\w.+-]*/)\*", query.strip()):
+            # Keep the slash in the prefix: "image/*" must not match "imagery".
+            return {
+                "prefix": {"dct_format_s.keyword": {"value": mime[1], "case_insensitive": True}}
+            }
+        elif "/" in query:
+            escaped = _QUOTED_REGEX_OR_SLASH.sub(
+                lambda token: r"\/" if token[0] == "/" else token[0], escaped
+            )
     text_query = {
         "query_string": {
             "query": escaped,
@@ -981,7 +996,6 @@ def _build_all_fields_query(query: str) -> dict:
             "allow_leading_wildcard": True,
         }
     }
-    day_query = _accession_day_query(query)
     if day_query:
         return {"bool": {"should": [text_query, day_query], "minimum_should_match": 1}}
     return text_query
@@ -2332,7 +2346,7 @@ async def process_search_response(
         for hit in hits:
             source = hit.get("_source", {})
             source.pop("collection_titles", None)
-            source.pop(KEYWORD_METADATA_FIELD, None)
+            source.pop(LANGUAGE_TERMS_FIELD, None)
         document_ids = [hit["_source"]["id"] for hit in hits]
         logger.debug("Found document IDs: %s", document_ids)
 

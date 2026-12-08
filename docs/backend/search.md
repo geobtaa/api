@@ -363,9 +363,9 @@ below. The same fields are available to quoted Keyword queries and advanced
 | Classification and notes | `gbl_resourceClass_sm`, `gbl_resourceType_sm`, `gbl_displaynote_sm` |
 | Collections | `b1g_localCollectionLabel_sm`, `collection_titles` |
 | Dates | `dct_temporal_sm`, `dct_issued_s`, `gbl_indexYear_im`, `gbl_dateRange_drsim` |
-| Languages | `dct_language_sm`, `b1g_language_sm`, including supplied codes and recognized language names |
+| Languages | `dct_language_sm`, `b1g_language_sm`, including recognized names and their two- and three-letter codes |
 | Format, scale, spatial reference | `dct_format_s`, `b1g_geodcat_spatialResolutionAsText_sm`, `b1g_dct_conformsTo_sm` |
-| Provenance | `b1g_dct_provenance_sm` |
+| Provenance and provenance statements | `b1g_dct_provenance_sm`, `b1g_dct_provenanceStatement_sm` |
 
 Literal All Fields searches also retain the existing record ID (`id`), BTAA
 code (`b1g_code_s`), and administrative tags (`b1g_adminTags_sm`).
@@ -375,14 +375,20 @@ Dates are searchable as text. For example, `1987` matches an issued date of
 `1987-04-16`. Either endpoint in `[1801 TO 1809]` or `circa 1656–1677?`
 can match. A year between the endpoints matches only if it is separately
 recorded or indexed. An open range such as `2021-08-31 to *` contributes the
-written date. A complete ISO day also searches Date Accessioned
+written date. A complete ISO day matches the year, month, and day in order
+within a single value. It also searches Date Accessioned
 (`b1g_dateAccessioned_s`, `b1g_dateAccessioned_dt`) from midnight UTC up to
 the start of the following day. Numeric year filters still use the original
 integer index years.
 
+Keyword accepts spatial-reference URLs without quotes. A standalone MIME
+wildcard such as `image/*` matches formats beginning with `image/`,
+regardless of case. Slash-delimited regular expressions retain their meaning.
+
 Rebuild the index from the catalog source to populate the new
-`catalog_keyword_metadata` text field for existing records, including language
-labels derived during document preparation. A mapping-only update or an
+`catalog_keyword_metadata` text field and the exact language terms for
+existing records. The indexer derives language codes from recognized labels,
+including labels normalized during harvest. A mapping-only update or an
 Elasticsearch-to-Elasticsearch copy of old documents cannot supply all of those
 values. New and updated records use the same preparation as the full rebuild.
 
@@ -405,7 +411,9 @@ covered by both the fixed fixture and full-catalog relevance checks.
 
 Quotes, Boolean syntax, wildcards, explicit search fields, advanced clauses,
 identifiers, and accession dates retain literal search behavior. Empty searches
-still browse; a nonempty search reduced entirely to stop words returns no hits.
+still browse. A standalone language code such as `it`, `is`, or `no` matches
+the language even when the English analyzer removes that word. Other searches
+reduced entirely to stop words return no hits.
 Errors and timeouts do not trigger broader matching. All explicit filters and
 publication/suppression rules remain in effect.
 
