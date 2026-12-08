@@ -171,10 +171,11 @@ export function SetPage({
                                   {name === 'tags' ? 'Tags' : labels[name]}
                                 </dt>
                                 <dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-                                  {item[name] ||
-                                    (name === 'workflow_catalog_id'
-                                      ? item.workflow || '—'
-                                      : '—')}
+                                  {name === 'workflow_catalog_id'
+                                    ? item.workflow_entry?.label ||
+                                      item.workflow ||
+                                      '—'
+                                    : item[name] || '—'}
                                 </dd>
                               </div>
                             ))}

@@ -24,6 +24,7 @@ from app.resources import unify
         "asset_verify_01",
         "catalog_asset_source_01",
         "set_activities_01",
+        "catalog_asset_activity_01",
     ],
 )
 async def test_adoption_preserves_native_rows_associations_and_dependent_fk(
@@ -97,6 +98,7 @@ async def test_adoption_preserves_native_rows_associations_and_dependent_fk(
             if older_catalog:
                 with monkeypatch.context() as old:
                     old.setattr(unify, "REVISION", older_catalog)
+                    old.setattr(unify, "WORKFLOW_CATALOG_DDL", ())
                     if older_catalog == "queue_priority_01":
                         old.setattr(unify, "RELATIONSHIP_INDEX_DDL", ())
                     if older_catalog in {"queue_priority_01", "relationship_gin_01"}:
@@ -111,11 +113,16 @@ async def test_adoption_preserves_native_rows_associations_and_dependent_fk(
                         "source_fields_01",
                         "catalog_asset_source_01",
                         "set_activities_01",
+                        "catalog_asset_activity_01",
                     }:
                         old.setattr(unify, "SOURCE_FIELDS_DDL", ())
-                    if older_catalog != "set_activities_01":
+                    if older_catalog not in {"set_activities_01", "catalog_asset_activity_01"}:
                         old.setattr(unify, "SET_ACTIVITIES_DDL", ())
-                    if older_catalog not in {"asset_verify_01", "catalog_asset_source_01"}:
+                    if older_catalog not in {
+                        "asset_verify_01",
+                        "catalog_asset_source_01",
+                        "catalog_asset_activity_01",
+                    }:
                         old.setattr(unify, "ASSET_VERIFY_DDL", ())
                     first = await run()
                     await run(first["preview_sha256"])
@@ -150,6 +157,7 @@ async def test_adoption_preserves_native_rows_associations_and_dependent_fk(
                     "FROM sources WHERE source_id='s'"
                 )
             ) == ("active", [], [], None)
+            await conn.execute("UPDATE workflow_catalog SET acquisition_mode = ''")
             assert await unify.inventory(conn, ["pilot"]) == before
             assert (await run(preview["preview_sha256"]))["status"] == "already applied"
             assert (

@@ -31,7 +31,7 @@ services:
       DEV_AUTH_ACTOR_ID: ${DEV_AUTH_ACTOR_ID:-local-developer}
       DEV_AUTH_DISPLAY_NAME: ${DEV_AUTH_DISPLAY_NAME:-Local Developer}
       DEV_AUTH_EMAIL: ${DEV_AUTH_EMAIL:-developer@localhost}
-      DEV_AUTH_PERMISSIONS: ${DEV_AUTH_PERMISSIONS:-admin.session:read,sources:read,sources:use,sources:create,sources:update,source-activity:read,source-activity:create,sets:read,sets:create,sets:update,set-activity:read,resources:read,resources:create,resources:associate,resources:import,resources:bulk-update,resources:update,tasks:read,tasks:create,tasks:update,tasks:complete,work:configure,work:report}
+      DEV_AUTH_PERMISSIONS: ${DEV_AUTH_PERMISSIONS:-admin.session:read,sources:read,sources:use,sources:create,sources:update,source-activity:read,source-activity:create,sets:read,sets:create,sets:update,workflow-catalog:manage,set-activity:read,resources:read,resources:create,resources:associate,resources:import,resources:bulk-update,resources:update,tasks:read,tasks:create,tasks:update,tasks:complete,work:configure,work:report}
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     depends_on:
