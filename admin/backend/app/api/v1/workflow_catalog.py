@@ -4,18 +4,18 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from app.api.dependencies import Database, mutation_header
+from app.api.dependencies import Database, RequestKey, mutation_header
 from app.auth import Actor, get_current_actor
 from app.workflows.catalog import (
-    CatalogFields,
+    CatalogEdit,
     CatalogID,
+    CatalogRecord,
+    CatalogVersion,
     ManagedEntry,
     WorkflowCatalogEntry,
-    create_entry,
-    delete_entry,
     list_catalog,
-    update_entry,
 )
+from app.workflows.catalog_commands import mutate
 
 router = APIRouter(prefix="/admin/workflow-catalog", tags=["workflows"])
 
@@ -56,33 +56,47 @@ async def management(database: Database, actor: Manager):
 
 @router.post(
     "",
-    response_model=WorkflowCatalogEntry,
+    response_model=CatalogRecord,
     status_code=201,
     dependencies=writes,
     operation_id="workflow_catalog_create",
 )
-async def create(command: WorkflowCatalogEntry, database: Database, actor: Manager):
+async def create(
+    command: WorkflowCatalogEntry, database: Database, actor: Manager, key: RequestKey
+):
     """Create a descriptive Workflow with a permanent catalog ID."""
-    return await create_entry(database, command)
+    return await mutate(database, actor, key, "create", command.workflow_id, command)
 
 
 @router.put(
     "/{workflow_id}",
-    response_model=WorkflowCatalogEntry,
+    response_model=CatalogRecord,
     dependencies=writes,
     operation_id="workflow_catalog_update",
 )
-async def edit(workflow_id: CatalogID, command: CatalogFields, database: Database, actor: Manager):
+async def edit(
+    workflow_id: CatalogID,
+    command: CatalogEdit,
+    database: Database,
+    actor: Manager,
+    key: RequestKey,
+):
     """Replace the descriptive fields shared by every associated Set."""
-    return await update_entry(database, workflow_id, command)
+    return await mutate(database, actor, key, "update", workflow_id, command)
 
 
 @router.delete(
     "/{workflow_id}",
-    response_model=WorkflowCatalogEntry,
+    response_model=CatalogRecord,
     dependencies=writes,
     operation_id="workflow_catalog_delete",
 )
-async def remove(workflow_id: CatalogID, database: Database, actor: Manager):
+async def remove(
+    workflow_id: CatalogID,
+    command: CatalogVersion,
+    database: Database,
+    actor: Manager,
+    key: RequestKey,
+):
     """Delete an unused catalog entry. Existing foreign keys protect all associations."""
-    return await delete_entry(database, workflow_id)
+    return await mutate(database, actor, key, "delete", workflow_id, command)

@@ -16,6 +16,7 @@ from migrations.catalog.queue_priority import UPGRADE as QUEUE_PRIORITY_DDL
 from migrations.catalog.relationship_index import UPGRADE as RELATIONSHIP_INDEX_DDL
 from migrations.catalog.set_activities import UPGRADE as SET_ACTIVITIES_DDL
 from migrations.catalog.source_fields import UPGRADE as SOURCE_FIELDS_DDL
+from migrations.catalog.workflow_catalog import ADD_EDIT_TOKEN
 from migrations.catalog.workflow_catalog import UPGRADE as WORKFLOW_CATALOG_DDL
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -41,7 +42,8 @@ ADDITIONS = [
     "lifecycle_id",
 ]
 DEPLOYED_COLUMNS = "3a04d6c17051f3d1b5533cb7236274bca1d5019ba55d1004c87caf2cf396fb13"
-REVISION = "workflow_catalog_02"
+REVISION = "workflow_catalog_03"
+WORKFLOW_TOKEN_DDL = (ADD_EDIT_TOKEN,)
 ASSET_PREFIX_DDL = (ADD_STORAGE_PREFIX,)
 ASSET_VERIFY_DDL = (ADD_VERIFICATION_ERROR,)
 
@@ -201,11 +203,17 @@ async def migrate(conn, scope, ids, scope_hash, pilot_hash, *, expected_db, conf
                 "source_fields_01": SET_ACTIVITIES_DDL,
                 "set_activities_01": ASSET_VERIFY_DDL,
                 "catalog_asset_activity_01": WORKFLOW_CATALOG_DDL,
+                "workflow_catalog_02": WORKFLOW_TOKEN_DDL,
             }
             if revision == "asset_verify_01":
-                pending = [*SOURCE_FIELDS_DDL, *SET_ACTIVITIES_DDL, *WORKFLOW_CATALOG_DDL]
+                pending = [
+                    *SOURCE_FIELDS_DDL,
+                    *SET_ACTIVITIES_DDL,
+                    *WORKFLOW_CATALOG_DDL,
+                    *WORKFLOW_TOKEN_DDL,
+                ]
             elif revision == "catalog_asset_source_01":
-                pending = [*SET_ACTIVITIES_DDL, *WORKFLOW_CATALOG_DDL]
+                pending = [*SET_ACTIVITIES_DDL, *WORKFLOW_CATALOG_DDL, *WORKFLOW_TOKEN_DDL]
             elif revision in upgrades:
                 revisions = list(upgrades)
                 remaining = revisions[revisions.index(revision) :]
@@ -268,6 +276,7 @@ async def migrate(conn, scope, ids, scope_hash, pilot_hash, *, expected_db, conf
                                 *SET_ACTIVITIES_DDL,
                                 *ASSET_VERIFY_DDL,
                                 *WORKFLOW_CATALOG_DDL,
+                                *WORKFLOW_TOKEN_DDL,
                             )
                         ).encode()
                     ),
@@ -330,6 +339,7 @@ async def migrate(conn, scope, ids, scope_hash, pilot_hash, *, expected_db, conf
             *SET_ACTIVITIES_DDL,
             *ASSET_VERIFY_DDL,
             *WORKFLOW_CATALOG_DDL,
+            *WORKFLOW_TOKEN_DDL,
         ):
             await conn.execute(statement)
         if await inventory(conn, ids) != before:

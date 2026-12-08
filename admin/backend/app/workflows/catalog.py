@@ -1,11 +1,10 @@
 """Shared descriptive workflow vocabulary for Sets."""
 
 from typing import Annotated
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import Column, String, Table, Text, delete, select, update
-from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import Column, String, Table, Text, Uuid, func, select
 
 from app.domain import DomainError
 from app.lifecycles.models import lifecycles
@@ -26,7 +25,20 @@ class WorkflowCatalogEntry(CatalogFields):
     workflow_id: CatalogID
 
 
-class ManagedEntry(WorkflowCatalogEntry):
+class CatalogVersion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    edit_token: UUID
+
+
+class CatalogEdit(CatalogFields, CatalogVersion):
+    pass
+
+
+class CatalogRecord(WorkflowCatalogEntry, CatalogVersion):
+    pass
+
+
+class ManagedEntry(CatalogRecord):
     used_by_sets: bool
     used_by_lifecycles: bool
 
@@ -34,6 +46,7 @@ class ManagedEntry(WorkflowCatalogEntry):
 catalog = Table(
     "workflow_catalog",
     metadata,
+    Column("edit_token", Uuid, nullable=False, server_default=func.gen_random_uuid()),
     Column("workflow_id", String(128), primary_key=True),
     Column("label", String(250), nullable=False),
     Column("description", Text, nullable=False),
@@ -42,9 +55,12 @@ catalog = Table(
 
 
 async def list_catalog(engine, *, management=False):
-    query = select(catalog).order_by(catalog.c.label, catalog.c.workflow_id)
+    query = select(*(catalog.c[name] for name in WorkflowCatalogEntry.model_fields)).order_by(
+        catalog.c.label, catalog.c.workflow_id
+    )
     if management:
         query = query.add_columns(
+            catalog.c.edit_token,
             select(sets.c.set_id)
             .where(sets.c.workflow_catalog_id == catalog.c.workflow_id)
             .exists()
@@ -65,47 +81,3 @@ async def require_catalog(connection, workflow_id):
         .with_for_update(read=True, key_share=True)
     ):
         raise DomainError(422, "unknown_workflow", "Choose a workflow from the catalog")
-
-
-async def create_entry(engine, entry):
-    async with engine.begin() as connection:
-        result = await connection.execute(
-            insert(catalog).values(**entry.model_dump()).on_conflict_do_nothing().returning(catalog)
-        )
-        row = result.mappings().first()
-        if row is None:
-            raise DomainError(409, "duplicate_workflow", "That Workflow ID already exists.")
-        return row
-
-
-async def update_entry(engine, workflow_id, fields):
-    async with engine.begin() as connection:
-        result = await connection.execute(
-            update(catalog)
-            .where(catalog.c.workflow_id == workflow_id)
-            .values(**fields.model_dump())
-            .returning(catalog)
-        )
-        return existing(result)
-
-
-def existing(result):
-    row = result.mappings().first()
-    if row is None:
-        raise DomainError(404, "not_found", "Workflow not found.")
-    return row
-
-
-async def delete_entry(engine, workflow_id):
-    try:
-        async with engine.begin() as connection:
-            result = await connection.execute(
-                delete(catalog).where(catalog.c.workflow_id == workflow_id).returning(catalog)
-            )
-            return existing(result)
-    except IntegrityError as exc:
-        if getattr(exc.orig, "sqlstate", None) == "23503":
-            raise DomainError(
-                409, "workflow_in_use", "A Set or legacy Lifecycle still uses this workflow."
-            ) from exc
-        raise

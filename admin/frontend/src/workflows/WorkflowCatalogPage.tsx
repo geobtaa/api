@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { request } from '../api';
 import { Load } from '../sources/SourceBrowse';
 import { DataTable, TextArea, TextInput } from '../ui/controls';
@@ -6,6 +6,7 @@ import { ui } from '../ui/styles';
 import { workflowCatalogUrl, type WorkflowEntry } from './catalog';
 
 type ManagedEntry = WorkflowEntry & {
+  edit_token: string;
   used_by_sets: boolean;
   used_by_lifecycles: boolean;
 };
@@ -46,7 +47,10 @@ export function WorkflowCatalogPage() {
                 action.kind === 'create' ? 'create' : action.entry.workflow_id
               }
               action={action}
-              cancel={() => setAction(null)}
+              cancel={() => {
+                setAction(null);
+                reload(revision + 1);
+              }}
               saved={saved}
             />
           ) : (
@@ -137,6 +141,7 @@ function WorkflowForm({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const receipt = useRef<{ body: string; key: string } | null>(null);
   const deleting = action.kind === 'delete';
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -144,6 +149,15 @@ function WorkflowForm({
     setError('');
     const { workflow_id, label, description, acquisition_mode } = draft;
     const fields = { label, description, acquisition_mode };
+    const body = JSON.stringify(
+      action.kind === 'create'
+        ? { ...fields, workflow_id }
+        : deleting
+          ? { edit_token: action.entry.edit_token }
+          : { ...fields, edit_token: action.entry.edit_token }
+    );
+    if (receipt.current?.body !== body)
+      receipt.current = { body, key: crypto.randomUUID() };
     try {
       const result = await request<WorkflowEntry>(
         action.kind === 'create'
@@ -158,12 +172,9 @@ function WorkflowForm({
           headers: {
             'Content-Type': 'application/json',
             'X-GEOMG-Request': '1',
+            'Idempotency-Key': receipt.current.key,
           },
-          body: deleting
-            ? undefined
-            : JSON.stringify(
-                action.kind === 'create' ? { ...fields, workflow_id } : fields
-              ),
+          body,
         }
       );
       saved(
@@ -186,7 +197,10 @@ function WorkflowForm({
             : 'Edit workflow'}
       </h2>
       {deleting ? (
-        <p>Deleting this workflow removes it from the Set editor.</p>
+        <p>
+          Deleting workflow <code>{draft.workflow_id}</code> removes it from the
+          Set editor.
+        </p>
       ) : (
         <fieldset disabled={busy} className={ui.fieldGrid}>
           <label className={ui.field}>

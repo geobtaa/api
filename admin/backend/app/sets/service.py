@@ -58,7 +58,7 @@ def set_query():
     return select(
         sets,
         count.label("resource_count"),
-        func.to_jsonb(catalog.table_valued()).label("workflow_entry"),
+        func.to_jsonb(catalog.table_valued()).op("-")("edit_token").label("workflow_entry"),
     ).outerjoin(catalog, catalog.c.workflow_id == sets.c.workflow_catalog_id)
 
 
