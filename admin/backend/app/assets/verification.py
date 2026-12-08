@@ -31,14 +31,14 @@ async def reservation(conn, subject, key, lock=""):
     return row
 
 
-async def complete(database, actor, key, version, *, background=False):
+async def complete(database, actor, key, version, *, background=False) -> dict | None:
     async with database.begin() as conn:
         subject = await actor_identity(conn, actor)
         upload = await reservation(
             conn, subject, key, " FOR UPDATE SKIP LOCKED" if background else " FOR UPDATE"
         )
         if upload is None or (background and upload["verification_error"]):
-            return
+            return None
         await service.write_set(conn, actor, upload["set_id"])
         if not upload["asset_id"]:
             try:
@@ -63,7 +63,7 @@ async def complete(database, actor, key, version, *, background=False):
                         ),
                     },
                 )
-                return
+                return None
             data = {**upload, **verified, "sums": json.dumps({"sha256": upload["sha256"]})}
             await conn.execute(
                 text("""INSERT INTO managed_assets(asset_id,set_id,title)
@@ -89,4 +89,5 @@ async def complete(database, actor, key, version, *, background=False):
                 version,
                 "uploaded",
             )
-        return service.exposed(await service.get(conn, actor, key))
+        asset = service.exposed(await service.get(conn, actor, key))
+    return asset
