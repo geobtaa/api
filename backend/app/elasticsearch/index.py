@@ -17,7 +17,7 @@ from shapely import wkt as shapely_wkt
 from shapely.geometry import mapping as shapely_mapping
 
 from app.services.language_service import ensure_b1g_language, language_search_values
-from app.services.temporal_normalization import normalize_or_derive_index_year
+from app.services.temporal_normalization import coverage_year_ranges, normalize_or_derive_index_year
 from db.database import database
 from db.models import resources
 
@@ -311,6 +311,8 @@ async def process_resource(resource_dict, *, collection_titles=None):
     if language_terms := language_search_values(processed_dict):
         processed_dict[LANGUAGE_TERMS_FIELD] = language_terms
     ensure_b1g_language(processed_dict)
+    if coverage := coverage_year_ranges(processed_dict.get("gbl_dateRange_drsim")):
+        processed_dict["coverage_year_range"] = coverage
     if "gbl_indexYear_im" in processed_dict or "gbl_dateRange_drsim" in processed_dict:
         processed_dict["gbl_indexYear_im"] = normalize_or_derive_index_year(
             processed_dict.get("gbl_indexYear_im"),

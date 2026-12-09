@@ -17,6 +17,7 @@ from elasticsearch import AsyncElasticsearch
 from elasticsearch.helpers import async_bulk
 
 from app.elasticsearch.suggest import build_suggest_inputs
+from app.services.temporal_normalization import coverage_year_ranges
 from db.database import database
 from db.models import resources
 
@@ -145,6 +146,8 @@ async def main():
                     logger.info(f"Processing resource {i + 1:,}/{total:,}")
 
                 doc = dict(row)
+                if coverage := coverage_year_ranges(doc.get("gbl_dateRange_drsim")):
+                    doc["coverage_year_range"] = coverage
 
                 # Fix array fields: normalize strings to arrays AND fix character-split arrays
                 array_fields = [

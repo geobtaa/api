@@ -230,7 +230,7 @@ async def test_init_elasticsearch_ignores_resource_already_exists(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_init_elasticsearch_respects_alias_backed_existing_mapping(monkeypatch):
-    """Do not put_mapping when an alias resolves to a concrete index with ogm_repo."""
+    """Do not put_mapping when an alias resolves to a concrete index with the required fields."""
     fake_es = Mock()
     fake_es.info = AsyncMock(return_value={"cluster_name": "test-cluster"})
     fake_es.indices = Mock()
@@ -238,9 +238,7 @@ async def test_init_elasticsearch_respects_alias_backed_existing_mapping(monkeyp
     fake_es.indices.get_mapping = AsyncMock(
         return_value={
             "btaa_geospatial_api_20260616010101": {
-                "mappings": {
-                    "properties": {"ogm_repo": INDEX_MAPPING["mappings"]["properties"]["ogm_repo"]}
-                }
+                "mappings": {"properties": INDEX_MAPPING["mappings"]["properties"]}
             }
         }
     )
@@ -256,8 +254,8 @@ async def test_init_elasticsearch_respects_alias_backed_existing_mapping(monkeyp
 
 
 @pytest.mark.asyncio
-async def test_init_elasticsearch_adds_missing_ogm_repo_with_canonical_mapping(monkeypatch):
-    """When ogm_repo is truly absent, add the same mapping used for new indices."""
+async def test_init_elasticsearch_adds_missing_fields_with_canonical_mapping(monkeypatch):
+    """Add missing fields to the concrete index using canonical mappings."""
     fake_es = Mock()
     fake_es.info = AsyncMock(return_value={"cluster_name": "test-cluster"})
     fake_es.indices = Mock()
@@ -277,6 +275,9 @@ async def test_init_elasticsearch_adds_missing_ogm_repo_with_canonical_mapping(m
     await es_client_mod.init_elasticsearch()
 
     fake_es.indices.put_mapping.assert_awaited_once_with(
-        index="btaa_geospatial_api",
-        properties={"ogm_repo": INDEX_MAPPING["mappings"]["properties"]["ogm_repo"]},
+        index="btaa_geospatial_api_20260616010101",
+        properties={
+            "ogm_repo": INDEX_MAPPING["mappings"]["properties"]["ogm_repo"],
+            "coverage_year_range": {"type": "integer_range"},
+        },
     )

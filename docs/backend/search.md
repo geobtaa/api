@@ -378,8 +378,20 @@ recorded or indexed. An open range such as `2021-08-31 to *` contributes the
 written date. A complete ISO day matches the year, month, and day in order
 within a single value. It also searches Date Accessioned
 (`b1g_dateAccessioned_s`, `b1g_dateAccessioned_dt`) from midnight UTC up to
-the start of the following day. Numeric year filters still use the original
-integer index years.
+the start of the following day.
+
+The Year filter (`include_filters[year_range][start]` and `[end]`) matches
+any recorded index year or any overlapping coverage interval. For example,
+filtering to 1950 finds a resource covering 1940–1960. Set both bounds to the
+same year for a single-year filter, or omit either bound for an open-ended
+filter. Results, facet counts, and map counts use the same inclusive boundaries.
+
+The indexer reads individual intervals from `gbl_dateRange_drsim`, including
+`[1940 TO 1960]`, `1940-1960`, and `[1940 TO *]`. Separate intervals keep
+their gaps. Bounds can also be Solr UTC timestamps, such as
+`[1940-01-01T00:00:00Z TO 1960-12-31T23:59:59Z]`. Unparseable values contribute no interval. Exact index-year facets,
+timeline bars, and year sorting still use `gbl_indexYear_im`. Reindex existing
+resources from source to populate their coverage intervals.
 
 Keyword accepts spatial-reference URLs without quotes. A standalone MIME
 wildcard such as `image/*` matches formats beginning with `image/`,

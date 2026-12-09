@@ -372,7 +372,10 @@ export function TimelineFacet({
                       <p className="font-semibold">
                         {isBucketed ? `${p.xKey}-${p.xEnd}` : p.label}
                       </p>
-                      <p className="text-gray-600">{`${payload[0].value} results`}</p>
+                      <p className="text-gray-600">
+                        Recorded year entries · {payload[0].value}
+                      </p>
+                      <p>Filtering also includes overlapping date ranges.</p>
                     </div>
                   );
                 }

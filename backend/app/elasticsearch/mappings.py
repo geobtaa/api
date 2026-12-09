@@ -34,6 +34,7 @@ INDEX_MAPPING = {
                 "fields": {"keyword": {"type": "keyword", "ignore_above": 8191}},
             },
             "gbl_indexYear_im": {"type": "integer"},
+            "coverage_year_range": {"type": "integer_range"},
             "time_period": {"type": "keyword"},
             "dct_language_sm": {
                 "type": "text",

@@ -27,20 +27,22 @@ logger = logging.getLogger(__name__)
 logger.setLevel(logging.DEBUG)
 
 
-def _mapping_entries(mapping_response: dict, requested_index: str) -> list[dict]:
-    """Return mapping entries for an index or alias response."""
-    direct_entry = mapping_response.get(requested_index)
-    if direct_entry is not None:
-        return [direct_entry]
-    return [entry for entry in mapping_response.values() if isinstance(entry, dict)]
+async def ensure_index_fields(client, index_name, mappings=None):
+    """Install additive mappings before a writer can infer incompatible field types."""
+    from .mappings import INDEX_MAPPING
 
-
-def _mapping_has_field(mapping_response: dict, requested_index: str, field_name: str) -> bool:
-    for entry in _mapping_entries(mapping_response, requested_index):
-        properties = (entry.get("mappings", {}) or {}).get("properties", {}) or {}
-        if field_name in properties:
-            return True
-    return False
+    if mappings is None:
+        mappings = await client.indices.get_mapping(index=index_name)
+    canonical = INDEX_MAPPING["mappings"]["properties"]
+    for concrete_index, entry in mappings.items():
+        existing = entry["mappings"].get("properties", {})
+        missing = {
+            name: canonical[name]
+            for name in ("ogm_repo", "coverage_year_range")
+            if name not in existing
+        }
+        if missing:
+            await client.indices.put_mapping(index=concrete_index, properties=missing)
 
 
 async def init_elasticsearch():
@@ -80,19 +82,7 @@ async def init_elasticsearch():
                     raise
         else:
             logger.info(f"Index {index_name} already exists")
-            # Ensure newly-added fields exist in mappings (non-destructive).
-            try:
-                current = await es.indices.get_mapping(index=index_name)
-                if not _mapping_has_field(current, index_name, "ogm_repo"):
-                    logger.info("Adding missing mapping field: ogm_repo")
-                    await es.indices.put_mapping(
-                        index=index_name,
-                        properties={
-                            "ogm_repo": INDEX_MAPPING["mappings"]["properties"]["ogm_repo"]
-                        },
-                    )
-            except Exception as e:
-                logger.warning(f"Could not ensure mappings for {index_name}: {e}")
+            await ensure_index_fields(es, index_name)
 
     except Exception as e:
         logger.error(f"Elasticsearch initialization error: {str(e)}", exc_info=True)

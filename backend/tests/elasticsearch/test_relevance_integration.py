@@ -617,6 +617,61 @@ async def test_incomplete_strict_results_never_trigger_partial_retrieval(catalog
 
 
 @pytest.mark.asyncio(loop_scope="function")
+async def test_year_filter_overlaps_in_results_facets_and_maps(catalog, monkeypatch):
+    from app.elasticsearch import index as indexer
+
+    client, index = catalog
+    monkeypatch.setattr(indexer, "get_resource_summaries", AsyncMock(return_value=[]))
+    monkeypatch.setattr(indexer, "get_spatial_facets", AsyncMock(return_value=None))
+    monkeypatch.setattr(indexer, "get_allmaps_overlay_status", AsyncMock(return_value=False))
+    provider = "Year overlap fixtures"
+    records = {
+        "intervals": {
+            "gbl_dateRange_drsim": ["1900-1910", "[1940-01-01T00:00:00Z TO 1960-12-31T23:59:59Z]"]
+        },
+        "indexed-year": {"gbl_indexYear_im": [1950]},
+        "both": {"gbl_indexYear_im": [1930, 1950], "gbl_dateRange_drsim": ["1945-1955"]},
+        "ongoing": {"gbl_dateRange_drsim": ["2000-02-29 to *"]},
+        "early": {"gbl_dateRange_drsim": ["[* TO 1880]"]},
+        "unbounded": {"gbl_dateRange_drsim": ["[* TO *]"]},
+        "unknown": {"gbl_dateRange_drsim": ["unknown"]},
+        "hidden": {"gbl_dateRange_drsim": ["1940-1960"], "gbl_suppressed_b": True},
+    }
+    for record_id, fields in records.items():
+        doc = await indexer.process_resource(
+            {
+                "id": record_id,
+                "schema_provider_s": provider,
+                "gbl_resourceClass_sm": ["Maps"],
+                "publication_state": "published",
+                "h3_res5": "85275027fffffff",
+                **fields,
+            },
+            collection_titles=[],
+        )
+        await client.index(index=index, id=record_id, document=doc)
+    await client.indices.refresh(index=index)
+
+    for bounds, expected in [
+        ({"start": "1950", "end": "1950"}, {"intervals", "indexed-year", "both", "unbounded"}),
+        ({"start": "1960", "end": "1965"}, {"intervals", "unbounded"}),
+        ({"start": "1930", "end": "1930"}, {"both", "unbounded"}),
+        ({"start": "1920", "end": "1925"}, {"unbounded"}),
+        ({"start": "2025"}, {"ongoing", "unbounded"}),
+        ({"end": "1800"}, {"early", "unbounded"}),
+        ({"start": "invalid", "end": "1880"}, {"early", "unbounded"}),
+        ({"start": "1960", "end": "1940"}, set()),
+    ]:
+        filters = {"schema_provider_s": [provider], "year_range": bounds}
+        _, result = await run_query(None, include_filters=filters)
+        assert {hit["_id"] for hit in result["hits"]["hits"]} == expected, bounds
+        facets = await search.get_facet_values("gbl_resourceClass_sm", include_filters=filters)
+        assert sum(bucket["doc_count"] for bucket in facets) == len(expected), bounds
+        grid = await search.map_h3_aggregation(include_filters=filters)
+        assert sum(count for _, count in grid["hexes"]) == len(expected), bounds
+
+
+@pytest.mark.asyncio(loop_scope="function")
 async def test_keyword_metadata_in_results_facets_and_maps(catalog, monkeypatch):
     from app.elasticsearch import index as indexer
     from app.services.ogm_harvest.importer import OGMResourceImporter
