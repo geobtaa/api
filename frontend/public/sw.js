@@ -1,3 +1,5 @@
+importScripts("/offline-brand.js");
+
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());
 });
@@ -27,20 +29,52 @@ function unreachablePage() {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Connection problem · Big Ten Academic Alliance Geoportal</title>
+  <title>Temporarily unavailable · Big Ten Academic Alliance Geoportal</title>
   <style>
-    body { margin: 12vh auto; max-width: 36rem; padding: 0 1.5rem; font: 1.125rem/1.5 system-ui, sans-serif; color: #17324d; }
-    h1 { line-height: 1.2; }
-    button { font: inherit; padding: .5rem 1rem; cursor: pointer; }
+    * { box-sizing: border-box; }
+    :root { --brand: #003c5b; font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    body { margin: 0; color: #111827; background: #f9fafb; }
+    header { background: var(--brand); color: white; }
+    .masthead, main { max-width: 76rem; margin: auto; padding-inline: clamp(1rem, 4vw, 2rem); }
+    .masthead { display: flex; align-items: center; gap: .75rem; padding-block: 1rem; }
+    .masthead img { height: 3rem; width: auto; }
+    .masthead span { border-left: 1px solid #ffffffa6; padding-left: .75rem; font: 600 1.5rem "Work Sans", system-ui, sans-serif; }
+    main { padding-block: clamp(2rem, 5vw, 4rem); }
+    .backdrop { background: linear-gradient(var(--brand) 5rem, transparent 5rem); }
+    .panel { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); min-height: 22rem;
+      background: white; border: 1px solid #e5e7eb; box-shadow: 0 2px 5px #0b294212; }
+    .message { align-self: center; padding: clamp(1.5rem, 4.5vw, 3.5rem); }
+    h1 { margin: 0; max-width: 15ch; font-size: clamp(2rem, 4vw, 3rem); line-height: 1.1; letter-spacing: -.03em; }
+    p { margin: 1.25rem 0 1.75rem; color: #374151; font-size: 1.125rem; line-height: 1.6; }
+    button { min-height: 44px; border: 0; padding: .65rem 1.25rem; background: var(--brand); color: white;
+      font: inherit; font-weight: 600; cursor: pointer; }
+    button:hover { background: #002f47; }
+    button:focus-visible { outline: 3px solid #2563eb; outline-offset: 3px; }
+    .map { background: linear-gradient(#003c5b88, #003c5bb3), url("${OFFLINE_MAP}") center / cover; }
+    @media (max-width: 42rem) {
+      .panel { grid-template-columns: 1fr; }
+      .map { height: 8rem; }
+      .masthead img { height: 2.5rem; }
+    }
   </style>
 </head>
 <body>
+  <header><div class="masthead">
+    <img src="${OFFLINE_LOGO}" alt="Big Ten Academic Alliance">
+    <span>Geoportal</span>
+  </div></header>
+  <div class="backdrop">
   <main>
-    <p>Big Ten Academic Alliance Geoportal</p>
-    <h1>We couldn’t reach the Geoportal from this network.</h1>
-    <p>Check your connection or try again in a moment.</p>
-    <button type="button" onclick="location.reload()">Try again</button>
+    <div class="panel">
+      <div class="message">
+        <h1>We’re down for a bit on our end.</h1>
+        <p>We’ll be back as soon as possible. Sorry for the inconvenience.</p>
+        <button type="button" onclick="location.reload()">Try again</button>
+      </div>
+      <div class="map" aria-hidden="true"></div>
+    </div>
   </main>
+  </div>
 </body>
 </html>`,
     {

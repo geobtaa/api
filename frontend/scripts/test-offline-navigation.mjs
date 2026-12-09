@@ -10,7 +10,7 @@ test(
   { timeout: 45000 },
   async (t) => {
     const scripts = new Map();
-    for (const name of ['sw.js', 'registerSW.js']) {
+    for (const name of ['sw.js', 'registerSW.js', 'offline-brand.js']) {
       scripts.set(
         '/' + name,
         await readFile(new URL('../public/' + name, import.meta.url))
@@ -73,9 +73,18 @@ test(
       const response = await page.goto(target, { timeout: 12000 });
       assert.equal(response.status(), 503);
       assert.equal(response.fromServiceWorker(), true);
-      assert.match(
+      assert.equal(
         await page.locator('h1').innerText(),
-        /couldn’t reach the Geoportal/
+        'We’re down for a bit on our end.'
+      );
+
+      const logo = page.getByRole('img', { name: 'Big Ten Academic Alliance' });
+      assert.ok(
+        await logo.evaluate((image) => image.complete && image.naturalWidth > 0)
+      );
+      assert.match(
+        await page.locator('main p').innerText(),
+        /Sorry for the inconvenience/
       );
 
       const retry = page.getByRole('button', { name: 'Try again' });
