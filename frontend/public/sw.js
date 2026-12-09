@@ -67,8 +67,8 @@ function unreachablePage() {
   <main>
     <div class="panel">
       <div class="message">
-        <h1>We’re down for a bit on our end.</h1>
-        <p>We’ll be back as soon as possible. Sorry for the inconvenience.</p>
+        <h1>We’ll be back soon.</h1>
+        <p>The Geoportal is temporarily unavailable. Sorry for the inconvenience.</p>
         <button type="button" onclick="location.reload()">Try again</button>
       </div>
       <div class="map" aria-hidden="true"></div>

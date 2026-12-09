@@ -75,7 +75,7 @@ test(
       assert.equal(response.fromServiceWorker(), true);
       assert.equal(
         await page.locator('h1').innerText(),
-        'We’re down for a bit on our end.'
+        'We’ll be back soon.'
       );
 
       const logo = page.getByRole('img', { name: 'Big Ten Academic Alliance' });
