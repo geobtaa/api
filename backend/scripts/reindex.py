@@ -236,9 +236,13 @@ async def main():
             if drop_first and await es.indices.exists(index=index_name):
                 logger.info(f"DROP_INDEX=1 -> deleting existing index '{index_name}'")
                 await es.indices.delete(index=index_name)
-            await init_elasticsearch()
+            await init_elasticsearch(for_source_reindex=True)
         except Exception as e:
-            logger.error(f"Index initialization error: {e}", exc_info=True)
+            logger.error(
+                "Cannot prepare index for source reindex. Use make reindex for a fresh index: %s",
+                e,
+                exc_info=True,
+            )
             raise
 
         # Phase 1: stream DB and index

@@ -14,6 +14,9 @@ KEYWORD_METADATA_SOURCES = (
     "b1g_dct_conformsTo_sm",
     "b1g_dct_provenance_sm",
     "b1g_dct_provenanceStatement_sm",
+    "dct_rights_sm",
+    "dct_license_sm",
+    "license_search_labels",
 )
 
 SEARCH_FIELD_WEIGHTS = {

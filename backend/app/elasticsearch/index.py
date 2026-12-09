@@ -17,6 +17,7 @@ from shapely import wkt as shapely_wkt
 from shapely.geometry import mapping as shapely_mapping
 
 from app.services.language_service import ensure_b1g_language, language_search_values
+from app.services.license_search import license_search_labels
 from app.services.temporal_normalization import coverage_year_ranges, normalize_or_derive_index_year
 from db.database import database
 from db.models import resources
@@ -308,6 +309,8 @@ async def process_resource(resource_dict, *, collection_titles=None):
             processed_dict[key] = value
 
     processed_dict["collection_titles"] = collection_titles
+    if labels := license_search_labels(processed_dict.get("dct_license_sm")):
+        processed_dict["license_search_labels"] = labels
     if language_terms := language_search_values(processed_dict):
         processed_dict[LANGUAGE_TERMS_FIELD] = language_terms
     ensure_b1g_language(processed_dict)

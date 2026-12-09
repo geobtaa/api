@@ -709,6 +709,12 @@ async def test_keyword_metadata_in_results_facets_and_maps(catalog, monkeypatch)
         ),
         ({"b1g_dct_provenance_sm": ["Gift of the survey office"]}, ["survey office"]),
         ({"b1g_dct_provenanceStatement_sm": ["Held by the county archives"]}, ["county archives"]),
+        ({"dct_rights_sm": ["Reproduction by written permission"]}, ["written permission"]),
+        (
+            {"dct_license_sm": ["http://www.opendefinition.org/licenses/cc-zero"]},
+            ["public domain", "CC0", "http://www.opendefinition.org/licenses/cc-zero"],
+        ),
+        ({"dct_license_sm": ["Survey reuse agreement"]}, ["reuse agreement"]),
         ({"b1g_dateAccessioned_s": "2008-06-03T23:45:00Z"}, ["2008-06-03"]),
     ]
     provider = "Keyword contract"
@@ -785,3 +791,71 @@ async def test_keyword_metadata_in_results_facets_and_maps(catalog, monkeypatch)
     for absent in ("1805", "1661", "2022", "2021-02-02"):
         _, response = await run_query(absent, include_filters=filters)
         assert response["hits"]["total"]["value"] == 0
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_existing_rights_mapping_supports_keyword_after_source_rewrite(catalog, monkeypatch):
+    from app.elasticsearch.client import ensure_index_fields
+
+    client, _ = catalog
+    index = f"test-rights-upgrade-{uuid4().hex}"
+    old = copy.deepcopy(INDEX_MAPPING)
+    properties = old["mappings"]["properties"]
+    for name in ("dct_rights_sm", "dct_license_sm"):
+        del properties[name]["copy_to"]
+    del properties["license_search_labels"]
+    await client.indices.create(index=index, **old)
+    try:
+        url = "https://creativecommons.org/licenses/by/4.0/"
+        document = {
+            "id": "rights",
+            "publication_state": "published",
+            "dct_rights_sm": ["written permission"],
+            "dct_license_sm": [url],
+        }
+        await client.index(index=index, id="rights", document=document)
+        await ensure_index_fields(client, index)
+        document["license_search_labels"] = ["Creative Commons Attribution"]
+        await client.index(index=index, id="rights", document=document, refresh=True)
+        await advance_search_revision(client, index, ready=True)
+        monkeypatch.setenv("ELASTICSEARCH_INDEX", index)
+        for version in ("legacy", "v2"):
+            monkeypatch.setenv("SEARCH_RELEVANCE_VERSION", version)
+            for term in ('"written permission"', '"Creative Commons Attribution"', url):
+                for query, advanced in [
+                    (term, None),
+                    (None, [{"op": "AND", "f": "all_fields", "q": term}]),
+                ]:
+                    _, result = await run_query(query, adv_q=advanced)
+                    assert [hit["_id"] for hit in result["hits"]["hits"]] == ["rights"], (
+                        version,
+                        term,
+                    )
+    finally:
+        await client.indices.delete(index=index)
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_descriptive_matches_outrank_rights_boilerplate(catalog):
+    client, index = catalog
+    provider = "Rights ranking fixtures"
+    common = {"schema_provider_s": provider, "publication_state": "published"}
+    records = {
+        "title": {"dct_title_s": "Coastal surveys"},
+        "subject": {"dct_subject_sm": ["Coastal surveys"]},
+        **{
+            f"boilerplate-{i}": {"dct_rights_sm": ["Use of coastal surveys requires permission."]}
+            for i in range(8)
+        },
+    }
+    for record_id, fields in records.items():
+        await client.index(
+            index=index, id=record_id, document={"id": record_id, **common, **fields}
+        )
+    await client.indices.refresh(index=index)
+    _, result = await run_query(
+        "coastal surveys", include_filters={"schema_provider_s": [provider]}
+    )
+    ids = [hit["_id"] for hit in result["hits"]["hits"]]
+    assert set(ids) == set(records)
+    assert set(ids[:2]) == {"title", "subject"}

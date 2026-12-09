@@ -366,6 +366,20 @@ below. The same fields are available to quoted Keyword queries and advanced
 | Languages | `dct_language_sm`, `b1g_language_sm`, including recognized names and their two- and three-letter codes |
 | Format, scale, spatial reference | `dct_format_s`, `b1g_geodcat_spatialResolutionAsText_sm`, `b1g_dct_conformsTo_sm` |
 | Provenance and provenance statements | `b1g_dct_provenance_sm`, `b1g_dct_provenanceStatement_sm` |
+| Reuse rights and licenses | `dct_rights_sm`, `dct_license_sm`, and search labels derived from recognized license URLs |
+
+Search Keyword or advanced **All Fields** for a reuse term such as `"public domain"`,
+a license name, or the recorded license URL. Recognized Creative Commons,
+Open Data Commons, and Open Definition URLs also match their license family names.
+Rights matches reflect the wording supplied by the provider. A search for
+`"public domain"` can also retrieve a statement denying public-domain status.
+For a field-specific query, use `search_field=dct_rights_sm` or
+`search_field=dct_license_sm` to search the recorded values. The Public/Restricted
+facet describes access. The catalog currently has no dedicated License facet.
+Reindex from source to make rights, licenses, and their search labels available
+in v2 Keyword for existing records. An in-place source reindex installs the
+search mappings before writing documents. If the existing schema is incompatible,
+use `make reindex` to rebuild into a fresh index.
 
 Literal All Fields searches also retain the existing record ID (`id`), BTAA
 code (`b1g_code_s`), and administrative tags (`b1g_adminTags_sm`).

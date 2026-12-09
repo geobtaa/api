@@ -950,6 +950,9 @@ def _build_bbox_overlap_filter(
 
 ALL_FIELDS_SEARCH_FIELDS = [
     "id^5",
+    "dct_rights_sm",
+    "dct_license_sm",
+    "license_search_labels",
     "dct_title_s^3",
     "dct_description_sm^2",
     "summary^2",
@@ -1017,7 +1020,7 @@ def _escape_slash_query(query: str) -> str:
 
 
 def _build_all_fields_query(query: str) -> dict:
-    escaped = _escape_query_string_brackets(query)
+    escaped = _escape_slash_query(query) if "/" in query else _escape_query_string_brackets(query)
     fields = ALL_FIELDS_SEARCH_FIELDS
     day_query = _accession_day_query(query)
     if relevance_version() == "v2":
@@ -1032,8 +1035,6 @@ def _build_all_fields_query(query: str) -> dict:
                     "dct_format_s.keyword": {"value": query.strip()[:-1], "case_insensitive": True}
                 }
             }
-        elif "/" in query:
-            escaped = _escape_slash_query(query)
     text_query = {
         "query_string": {
             "query": escaped,
