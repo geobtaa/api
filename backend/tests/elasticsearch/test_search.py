@@ -121,6 +121,32 @@ class TestElasticsearchSearch:
             {"term": {"dct_spatial_sm.keyword": "Indiana--Bloomington"}},
         ]
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("skip", "limit", "expected_size", "last_page"),
+        [
+            (9980, 20, 20, 500),
+            (9990, 30, 10, 334),
+        ],
+    )
+    async def test_end_of_result_window(self, monkeypatch, skip, limit, expected_size, last_page):
+        monkeypatch.setenv("SEARCH_RELEVANCE_VERSION", "legacy")
+        client = AsyncMock()
+        client.search.return_value.body = {
+            "hits": {"total": {"value": 14940}, "hits": [{"_source": {"id": "example"}}]},
+            "took": 1,
+            "aggregations": {},
+        }
+        with patch("app.elasticsearch.search.es", client):
+            result = await search_resources(skip=skip, limit=limit, hydrate_hits=False)
+        assert client.search.call_args.kwargs["from_"] == skip
+        assert client.search.call_args.kwargs["size"] == expected_size
+        pages = result["meta"]["pages"]
+        assert pages["total_count"] == 14940
+        assert pages["total_pages"] == pages["current_page"] == last_page
+        assert pages["next_page"] is None
+        assert pages["limit_value"] == limit
+
     def test_public_visibility_filter_clauses(self):
         """Default Elasticsearch queries should only include public resources."""
         clauses = public_visibility_filter_clauses()

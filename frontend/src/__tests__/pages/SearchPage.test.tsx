@@ -101,7 +101,8 @@ const createMockApiResponse = (
       total_pages: Math.ceil(total / 20),
       total_count: total,
     },
-    totalCount: total, // SearchPage uses this
+    totalCount: total,
+    totalPages: Math.ceil(total / 20),
     perPage: 20,
   },
   links: { self: '', next: '', prev: '', first: '', last: '' },
@@ -447,6 +448,21 @@ describe('SearchPage Logic', () => {
       expect(screen.getByTestId('map-result-view')).toBeInTheDocument();
     });
     expect(screen.queryByTestId('gallery-view')).not.toBeInTheDocument();
+  });
+
+  it('stops at the last accessible page while displaying the full match count', () => {
+    const results = createMockApiResponse(mockResults.slice(0, 20), 14940, 500);
+    results.meta.totalPages = 500;
+    renderWithRouter('/search?view=map&page=500', results);
+    const [pagination] = screen.getAllByRole('navigation', {
+      name: 'Map results pagination',
+    });
+    expect(
+      within(pagination).getByRole('button', { name: 'Next results page' })
+    ).toBeDisabled();
+    expect(
+      within(pagination).getByRole('button', { name: 'Previous results page' })
+    ).toBeEnabled();
   });
 
   it('shows compact pagination beside the results summary and the note on the map', async () => {

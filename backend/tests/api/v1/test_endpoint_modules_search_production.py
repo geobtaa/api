@@ -265,13 +265,10 @@ class TestSearchProductionDatabase:
             data = response.json()
             assert "data" in data
 
-    def test_search_endpoint_error_logging(self):
-        """Test search endpoint error logging."""
-        # Test with parameters that might cause errors
+    def test_search_endpoint_rejects_unreachable_page(self):
         response = client.get("/search?q=test&page=999999&per_page=1")
-        assert response.status_code in [200, 500]
-
-        # Should log errors appropriately without crashing
+        assert response.status_code == 422
+        assert "10,000" in response.json()["detail"]
 
     def test_search_endpoint_service_integration(self):
         """Test search endpoint integration with services."""
