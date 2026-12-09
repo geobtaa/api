@@ -42,6 +42,7 @@ CHILDREN = {
 }
 ADMIN_FIELDS = {
     "id",
+    "deleted_at",
     "publication_state",
     "set_id",
     "legacy_source_id",
@@ -165,13 +166,17 @@ async def apply_record(conn, record, actor_id, version):
     if mapping["origin"] == "pilot":
         return "pilot_review"
     status = await conn.scalar(
-        select(sets.c.status).where(sets.c.set_id == mapping["set_id"]).with_for_update()
+        select(sets.c.status)
+        .where(sets.c.set_id == mapping["set_id"], sets.c.deleted_at.is_(None))
+        .with_for_update()
     )
     row = (
         (await conn.execute(select(resources).where(resources.c.id == rid).with_for_update()))
         .mappings()
         .first()
     )
+    if status is None or (row and row.deleted_at is not None):
+        return "conflict"
     prior = (
         (
             await conn.execute(

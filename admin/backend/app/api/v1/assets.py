@@ -66,7 +66,7 @@ async def options(actor: Staff, database: Database, resource_id: str | None = No
         allowed = allowed.intersection(actor.set_ids)
     async with database.connect() as conn:
         result = await conn.execute(
-            text("""SELECT set_id,title FROM sets WHERE status='active'
+            text("""SELECT set_id,title FROM sets WHERE deleted_at IS NULL AND status='active'
             AND set_id=ANY(cast(:allowed AS text[])) ORDER BY title,set_id"""),
             {"allowed": sorted(allowed)},
         )

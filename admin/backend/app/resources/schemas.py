@@ -65,6 +65,7 @@ class CreatedResource(BaseModel):
 
 
 class ResourceResponse(BaseModel):
+    set_deleted: bool = False
     source_id: str | None = Field(description="Derived from the managing Set when assigned.")
     id: str
     set_id: SetID | None
@@ -75,6 +76,7 @@ class ResourceResponse(BaseModel):
 
 
 class ResourcePage(BaseModel):
+    can_delete: bool = False
     can_create: bool = False
     can_bulk_edit: bool = False
     can_validate: bool = False
@@ -86,6 +88,7 @@ class ResourcePage(BaseModel):
 
 
 class ResourceDetailResponse(ResourceResponse):
+    can_delete: bool = False
     projection_status: Literal["pending", "live"] | None = None
     can_associate: bool = False
     editable: bool = False

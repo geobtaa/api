@@ -1,3 +1,4 @@
+import { CatalogDeletion } from '../ui/CatalogDeletion';
 import { appUrl } from '../api';
 import { encodeId } from '../urlIds';
 import { CompactActivity } from '../ui/CompactActivity';
@@ -13,6 +14,12 @@ import { Link, useSearchParams } from 'react-router';
 import { Load, Pages } from '../sources/SourceBrowse';
 import { setBase, type SetRecord, type SetContract, type Page } from './api';
 export function SetList() {
+  const [params] = useSearchParams();
+  return <SetResults key={params.toString()} />;
+}
+function SetResults() {
+  const [selected, setSelected] = useState<string[]>([]);
+  const [revision, setRevision] = useState(0);
   const [params, setParams] = useSearchParams();
   const q = params.get('q') ?? '';
   const source = params.get('source_id') ?? '';
@@ -95,10 +102,26 @@ export function SetList() {
               </div>
             </form>
             <Load<Page<SetRecord>>
+              key={revision}
               url={`${setBase}?${new URLSearchParams({ q, ...(status ? { status } : {}), offset: String(offset), limit: '25', ...(source ? { source_id: source } : {}) })}`}
             >
               {(page) => (
                 <>
+                  {contract.can_delete && (
+                    <CatalogDeletion
+                      kind="sets"
+                      ids={selected}
+                      done={() => {
+                        setSelected([]);
+                        setRevision(revision + 1);
+                        if (offset) {
+                          const next = new URLSearchParams(params);
+                          next.delete('offset');
+                          setParams(next);
+                        }
+                      }}
+                    />
+                  )}
                   {page.items.length ? (
                     <div
                       className={ui.tableRegion}
@@ -109,6 +132,7 @@ export function SetList() {
                       <DataTable>
                         <thead>
                           <tr>
+                            {contract.can_delete && <th scope="col">Select</th>}
                             <th scope="col">Title / Set ID</th>
                             <th scope="col">Source</th>
                             <th scope="col">Legacy code</th>
@@ -119,6 +143,24 @@ export function SetList() {
                         <tbody>
                           {page.items.map((item) => (
                             <tr key={item.set_id}>
+                              {contract.can_delete && (
+                                <td>
+                                  <input
+                                    type="checkbox"
+                                    aria-label={`Select ${item.title}`}
+                                    checked={selected.includes(item.set_id)}
+                                    onChange={(e) =>
+                                      setSelected(
+                                        e.target.checked
+                                          ? [...selected, item.set_id]
+                                          : selected.filter(
+                                              (id) => id !== item.set_id
+                                            )
+                                      )
+                                    }
+                                  />
+                                </td>
+                              )}
                               <th scope="row">
                                 <Link
                                   to={`/sets/${encodeId(item.set_id)}?${params}`}
@@ -128,11 +170,15 @@ export function SetList() {
                                 <small className={ui.code}>{item.set_id}</small>
                               </th>
                               <td>
-                                <Link
-                                  to={`/sources/${encodeId(item.source_id)}`}
-                                >
-                                  {item.source_id}
-                                </Link>
+                                {item.source_deleted ? (
+                                  <span>{item.source_id} (deleted)</span>
+                                ) : (
+                                  <Link
+                                    to={`/sources/${encodeId(item.source_id)}`}
+                                  >
+                                    {item.source_id}
+                                  </Link>
+                                )}
                               </td>
                               <td>{item.legacy_code || '—'}</td>
                               <td>{item.status}</td>

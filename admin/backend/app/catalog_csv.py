@@ -81,7 +81,7 @@ class Catalog:
         ]
 
     def query(self, actor):
-        query = select(self.table)
+        query = select(self.table).where(self.table.c.deleted_at.is_(None))
         if self.name == "sets":
             query = query.where(set_service.visible(actor), sets.c.status != "retired")
         return query

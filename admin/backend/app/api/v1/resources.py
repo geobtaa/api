@@ -6,7 +6,7 @@ from pydantic import AfterValidator
 
 from app.api.contracts import CSV_RESPONSE
 from app.api.dependencies import Database, RequestKey, mutation_header
-from app.auth import Actor, require_permissions
+from app.auth import Actor, can_delete_catalog, require_permissions
 from app.csv_exchange import csv_line
 from app.resources import (
     associations,
@@ -104,6 +104,7 @@ async def index(
         database, actor, q.strip(), offset, limit, set_id, search.parse_filters(filters)
     )
 
+    result["can_delete"] = can_delete_catalog(actor, "resources")
     result["can_create"] = create.can_create(actor)
     result["can_bulk_edit"] = editor.can_bulk_edit(actor)
     result["can_select"] = actor.kind == "user"

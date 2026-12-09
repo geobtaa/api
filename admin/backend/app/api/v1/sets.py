@@ -3,7 +3,7 @@ from typing import Annotated, get_args
 from fastapi import APIRouter, Depends, Query, Request, Response
 
 from app.api.dependencies import Database, RequestKey, mutation_header
-from app.auth import Actor, require_permissions
+from app.auth import Actor, can_delete_catalog, require_permissions
 from app.sets import membership, service, state
 from app.sets.curation import ActivityType
 from app.sets.schemas import (
@@ -39,6 +39,7 @@ async def contract(actor: Reader):
     """Current staff capabilities and server-owned form constraints; writes reauthorize."""
     service.authorize(actor)
     return {
+        "can_delete": can_delete_catalog(actor, "sets"),
         "create": actor.set_ids is None
         and {service.CREATE, service.SOURCE_USE}.issubset(actor.permissions),
         "update": service.UPDATE in actor.permissions,

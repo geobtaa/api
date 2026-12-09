@@ -8,7 +8,7 @@ from sqlalchemy import func, insert, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.activity import activity
-from app.auth import Actor
+from app.auth import Actor, can_delete_catalog
 from app.domain import DomainError
 from app.identity.actors import actor_identity
 from app.resources import source_membership
@@ -198,9 +198,12 @@ async def commit(
 
 
 def resource_query():
-    return select(resources, sets.c.title.label("set_title"), sets.c.source_id).outerjoin(
-        sets, resources.c.set_id == sets.c.set_id
-    )
+    return select(
+        resources,
+        sets.c.title.label("set_title"),
+        sets.c.source_id,
+        sets.c.deleted_at.is_not(None).label("set_deleted"),
+    ).outerjoin(sets, resources.c.set_id == sets.c.set_id)
 
 
 async def serialize(connection, rows):
@@ -230,9 +233,11 @@ async def serialize(connection, rows):
         "legacy_source_id",
         "set_id",
         "set_title",
+        "set_deleted",
         "lock_version",
         "created_at",
         "updated_at",
+        "deleted_at",
         "created_by_actor_id",
         "publication_state",
         "import_id",
@@ -257,6 +262,7 @@ async def serialize(connection, rows):
                 "source_id": row["source_id"],
                 "set_id": row["set_id"],
                 "set_title": row["set_title"],
+                "set_deleted": row["set_deleted"],
                 "publication_state": row["publication_state"],
                 "lock_version": row["lock_version"],
                 "metadata": jsonable_encoder(metadata),
@@ -341,6 +347,7 @@ async def detail(engine, actor, identifier, connection=None):
         return {
             **item,
             "projection_status": projection,
+            "can_delete": can_delete_catalog(actor, "resources"),
             "can_associate": has_permission(actor, "resources:associate")
             and (actor.set_ids is None or bool(actor.set_ids))
             and set_status != "retired"

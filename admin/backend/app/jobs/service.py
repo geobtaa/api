@@ -152,6 +152,7 @@ async def submit(engine, actor, command, key, software_version):
                         select(resources.c.id, resources.c.lock_version)
                         .where(
                             resources.c.set_id == command.set_id,
+                            resources.c.deleted_at.is_(None),
                             resources.c.id.in_([r.resource_id for r in command.selection]),
                         )
                         .with_for_update(read=True)

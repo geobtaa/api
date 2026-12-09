@@ -214,7 +214,13 @@ async def import_pending_batches(connection):
 
 
 def pending(batch_id):
-    return (drafts.c.batch_id == batch_id) & drafts.c.assigned_import.is_(None)
+    deleted = (
+        select(resources.c.id)
+        .where(resources.c.id == drafts.c.catalog_id, resources.c.deleted_at.is_not(None))
+        .correlate(drafts)
+        .exists()
+    )
+    return (drafts.c.batch_id == batch_id) & drafts.c.assigned_import.is_(None) & ~deleted
 
 
 async def list_batches(engine, actor, offset, limit):

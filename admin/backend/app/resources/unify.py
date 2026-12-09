@@ -10,6 +10,7 @@ from uuid import uuid4
 import asyncpg
 from sqlalchemy.engine import make_url
 
+from migrations.catalog.catalog_deletions import UPGRADE as CATALOG_DELETIONS_DDL
 from migrations.catalog.managed_assets import ADD_STORAGE_PREFIX, ADD_VERIFICATION_ERROR
 from migrations.catalog.managed_assets import UPGRADE as ASSET_DDL
 from migrations.catalog.queue_priority import UPGRADE as QUEUE_PRIORITY_DDL
@@ -33,6 +34,7 @@ SHARED = (
     "resource_data_dictionary_entries",
 )
 ADDITIONS = [
+    "deleted_at",
     "created_at",
     "updated_at",
     "created_by_actor_id",
@@ -42,7 +44,7 @@ ADDITIONS = [
     "lifecycle_id",
 ]
 DEPLOYED_COLUMNS = "3a04d6c17051f3d1b5533cb7236274bca1d5019ba55d1004c87caf2cf396fb13"
-REVISION = "workflow_catalog_03"
+REVISION = "catalog_deletions_01"
 WORKFLOW_TOKEN_DDL = (ADD_EDIT_TOKEN,)
 ASSET_PREFIX_DDL = (ADD_STORAGE_PREFIX,)
 ASSET_VERIFY_DDL = (ADD_VERIFICATION_ERROR,)
@@ -204,6 +206,7 @@ async def migrate(conn, scope, ids, scope_hash, pilot_hash, *, expected_db, conf
                 "set_activities_01": ASSET_VERIFY_DDL,
                 "catalog_asset_activity_01": WORKFLOW_CATALOG_DDL,
                 "workflow_catalog_02": WORKFLOW_TOKEN_DDL,
+                "workflow_catalog_03": CATALOG_DELETIONS_DDL,
             }
             if revision == "asset_verify_01":
                 pending = [
@@ -211,9 +214,15 @@ async def migrate(conn, scope, ids, scope_hash, pilot_hash, *, expected_db, conf
                     *SET_ACTIVITIES_DDL,
                     *WORKFLOW_CATALOG_DDL,
                     *WORKFLOW_TOKEN_DDL,
+                    *CATALOG_DELETIONS_DDL,
                 ]
             elif revision == "catalog_asset_source_01":
-                pending = [*SET_ACTIVITIES_DDL, *WORKFLOW_CATALOG_DDL, *WORKFLOW_TOKEN_DDL]
+                pending = [
+                    *SET_ACTIVITIES_DDL,
+                    *WORKFLOW_CATALOG_DDL,
+                    *WORKFLOW_TOKEN_DDL,
+                    *CATALOG_DELETIONS_DDL,
+                ]
             elif revision in upgrades:
                 revisions = list(upgrades)
                 remaining = revisions[revisions.index(revision) :]
@@ -277,6 +286,7 @@ async def migrate(conn, scope, ids, scope_hash, pilot_hash, *, expected_db, conf
                                 *ASSET_VERIFY_DDL,
                                 *WORKFLOW_CATALOG_DDL,
                                 *WORKFLOW_TOKEN_DDL,
+                                *CATALOG_DELETIONS_DDL,
                             )
                         ).encode()
                     ),
@@ -340,6 +350,7 @@ async def migrate(conn, scope, ids, scope_hash, pilot_hash, *, expected_db, conf
             *ASSET_VERIFY_DDL,
             *WORKFLOW_CATALOG_DDL,
             *WORKFLOW_TOKEN_DDL,
+            *CATALOG_DELETIONS_DDL,
         ):
             await conn.execute(statement)
         if await inventory(conn, ids) != before:

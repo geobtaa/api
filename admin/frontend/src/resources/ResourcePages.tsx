@@ -1,3 +1,4 @@
+import { CatalogDeletion } from '../ui/CatalogDeletion';
 import { appUrl } from '../api';
 import { ResourceAssets } from '../assets-management/AssetsPage';
 import { showWorkManagement } from '../config/features';
@@ -15,7 +16,9 @@ import { Link, useParams, useSearchParams } from 'react-router';
 import { request, type SetRecord } from '../sets/api';
 
 export type Resource = {
+  set_deleted?: boolean;
   source_id: string | null;
+  can_delete?: boolean;
   can_associate?: boolean;
   id: string;
   set_id: string | null;
@@ -28,6 +31,7 @@ type Page = {
   can_create?: boolean;
   can_bulk_edit?: boolean;
   can_validate?: boolean;
+  can_delete?: boolean;
   can_select?: boolean;
   items: Resource[];
   total: number;
@@ -253,6 +257,18 @@ function ResourceResults({
             selected={selected}
           />
         )}
+        {page.can_delete && (
+          <CatalogDeletion
+            kind="resources"
+            ids={selected}
+            done={() => {
+              setSelected([]);
+              setPage(null);
+              if (offset) changePage(0);
+              else setRetry(retry + 1);
+            }}
+          />
+        )}
         {page.can_bulk_edit && (
           <Link className={ui.textAction} to="/resource-bulk-actions">
             My bulk actions
@@ -388,14 +404,18 @@ function ResourceResults({
                       >
                         {item.id}
                       </span>
-                      {item.set_id && (
-                        <Link
-                          className="min-w-0 truncate text-primary hover:underline"
-                          title={item.set_title ?? undefined}
-                          to={`/sets/${item.set_id}`}
-                        >
-                          {item.set_title}
-                        </Link>
+                      {item.set_deleted ? (
+                        <span>{item.set_title} (deleted)</span>
+                      ) : (
+                        item.set_id && (
+                          <Link
+                            className="min-w-0 truncate text-primary hover:underline"
+                            title={item.set_title ?? undefined}
+                            to={`/sets/${item.set_id}`}
+                          >
+                            {item.set_title}
+                          </Link>
+                        )
                       )}
                     </div>
                   </div>
@@ -503,13 +523,20 @@ function ResourceRecord({ id }: { id: string }) {
         </div>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-3 text-sm">
           <span className={ui.badge}>{item.publication_state}</span>
-          {item.set_id && (
-            <Link
-              className="text-active hover:underline"
-              to={`/sets/${item.set_id}`}
-            >
-              {item.set_title}
-            </Link>
+          {item.set_deleted ? (
+            <span>{item.set_title} (deleted)</span>
+          ) : (
+            item.set_id && (
+              <Link
+                className="text-active hover:underline"
+                to={`/sets/${item.set_id}`}
+              >
+                {item.set_title}
+              </Link>
+            )
+          )}
+          {item.can_delete && (
+            <CatalogDeletion kind="resources" ids={[item.id]} />
           )}
           {item.can_associate && (
             <Link className={ui.secondary} to={`${resourcePath(item.id)}/set`}>

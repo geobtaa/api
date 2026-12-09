@@ -12,7 +12,7 @@ from app.domain import DomainError
 from app.persistence import actors
 from app.resources.models import evidence, imports, resources
 from app.sets.models import sets
-from app.sets.service import visible
+from app.sets.service import set_scope
 
 FILTER_DESCRIPTION = (
     "JSON facet map. Each field accepts a value array (include any), or an object with "
@@ -174,9 +174,9 @@ def parse_filters(raw):
 
 
 def resource_visible(actor):
-    assigned = resources.c.set_id.is_not(None) & visible(actor)
+    assigned = resources.c.set_id.is_not(None) & set_scope(actor)
     if actor.kind != "user":
-        return assigned
+        return assigned & resources.c.deleted_at.is_(None)
     unassigned = resources.c.set_id.is_(None)
     if "resources:intake-manage" not in actor.permissions:
         unassigned &= resources.c.created_by_actor_id.in_(
@@ -184,7 +184,7 @@ def resource_visible(actor):
                 actors.c.kind == actor.kind, actors.c.subject_key == actor.actor_id
             )
         )
-    return assigned | unassigned
+    return (assigned | unassigned) & resources.c.deleted_at.is_(None)
 
 
 def predicate(actor, q="", set_id=None, filters=None, ids=None):

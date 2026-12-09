@@ -62,7 +62,9 @@ async def preview(engine, actor, set_id, target):
             count = await open_tasks(connection, set_id)
             job_count = await active_jobs(connection, set_id)
             resource_count = await connection.scalar(
-                select(func.count()).select_from(resources).where(resources.c.set_id == set_id)
+                select(func.count())
+                .select_from(resources)
+                .where(resources.c.set_id == set_id, resources.c.deleted_at.is_(None))
             )
     consequences = [
         "Existing Task history and completion reports are preserved.",

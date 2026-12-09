@@ -68,14 +68,15 @@ def authorize(actor, set_id):
 async def write_set(conn, actor, set_id):
     authorize(actor, set_id)
     status = await conn.scalar(
-        text("SELECT status FROM sets WHERE set_id=:sid FOR SHARE"), {"sid": set_id}
+        text("SELECT status FROM sets WHERE deleted_at IS NULL AND set_id=:sid FOR SHARE"),
+        {"sid": set_id},
     )
     if status != "active":
         raise DomainError(409, "read_only", "Choose an active Set")
 
 
 async def resource(conn, actor, rid, lock=False):
-    query = select(resources).where(resources.c.id == rid)
+    query = select(resources).where(resources.c.id == rid, resources.c.deleted_at.is_(None))
     if lock:
         query = query.with_for_update()
     row = (await conn.execute(query)).mappings().first()
@@ -100,7 +101,7 @@ async def get(conn, actor, aid, lock=False):
             await conn.execute(
                 text(
                     FILE_SELECT
-                    + " WHERE a.asset_id=:id AND NOT a.removed AND "
+                    + " WHERE a.asset_id=:id AND NOT a.removed AND r.deleted_at IS NULL AND "
                     + SCOPE
                     + (" FOR UPDATE OF a" if lock else "")
                 ),

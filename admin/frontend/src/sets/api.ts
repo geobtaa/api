@@ -3,6 +3,7 @@ import { request, type Page } from '../api';
 export { request, ApiError, type Page } from '../api';
 export const setBase = '/api/v1/admin/sets';
 export type SetRecord = {
+  source_deleted?: boolean;
   represented_by_id?: string | null;
   resource_count?: number;
   set_id: string;
@@ -25,6 +26,7 @@ export type SetRecord = {
   admin_notes: string;
 };
 export type SetContract = {
+  can_delete?: boolean;
   create: boolean;
   update: boolean;
   activity_read: boolean;

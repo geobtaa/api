@@ -17,7 +17,7 @@ from app.resources.search import parse_filters, predicate, resource_visible
 from app.resources.selection_models import selection_items, selections
 from app.sets.models import sets
 from app.sets.schemas import SetID
-from app.sets.service import visible
+from app.sets.service import set_scope
 
 
 class SelectionRequest(BaseModel):
@@ -60,7 +60,7 @@ async def readable(connection, actor, selection_id):
     if selection is None:
         raise DomainError(404, "not_found", "Selection not found")
     # Original scope is protected even after a Resource moves; current scope is also checked.
-    accessible_sets = select(sets.c.set_id).where(visible(actor))
+    accessible_sets = select(sets.c.set_id).where(set_scope(actor))
     outside_original_scope = selection_items.c.set_id.is_not(
         None
     ) & selection_items.c.set_id.not_in(accessible_sets)

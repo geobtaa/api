@@ -42,7 +42,7 @@ BRIDGE_VISIBLE = """
 
 async def page(conn, actor, q, rid, inbox, offset, limit):
     access = service.scope(actor)
-    where = ["(a.resource_id IS NULL OR r.id IS NOT NULL)"]
+    where = ["(a.resource_id IS NULL OR r.id IS NOT NULL)", "r.deleted_at IS NULL"]
     # A global reader with intake access can see both assigned and unassigned
     # Resources. In this case only parent existence is needed to exclude orphans.
     if not (access["global"] and access["intake"]):

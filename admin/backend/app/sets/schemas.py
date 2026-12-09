@@ -72,6 +72,7 @@ class SetUpdate(SetFields):
 
 
 class SetResponse(SetFields):
+    source_deleted: bool = False
     workflow_entry: WorkflowCatalogEntry | None = None
     represented_by_id: str | None = None
     resource_count: int = 0
@@ -125,6 +126,7 @@ class SetStatePreview(BaseModel):
 
 
 class SetEditorContract(BaseModel):
+    can_delete: bool = False
     create: bool
     update: bool
     activity_read: bool

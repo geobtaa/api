@@ -27,6 +27,7 @@ DESCRIPTIVE_B1G = {
     "b1g_localCollectionLabel_sm",
 }
 MANAGED = {
+    "deleted_at",
     "lifecycle_id",
     "legacy_source_id",
     "set_id",
