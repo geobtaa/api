@@ -183,6 +183,36 @@ def _resolve_filter_field(field: str) -> str:
     return field
 
 
+def _build_year_range_filter(values: dict) -> dict | None:
+    """Match a recorded index year or any overlapping coverage interval."""
+    bounds = {}
+    for key, operator in (("start", "gte"), ("end", "lte")):
+        if key in values:
+            try:
+                bounds[operator] = int(values[key])
+            except (TypeError, ValueError):
+                logger.debug("Ignoring invalid %s year filter value: %r", key, values[key])
+    if not bounds:
+        return None
+
+    # Both mapped fields use signed 32-bit years. Intersect the requested
+    # interval with that domain before sending it to the range-field parser.
+    lower = max(bounds.get("gte", -(2**31)), -(2**31))
+    upper = min(bounds.get("lte", 2**31 - 1), 2**31 - 1)
+    if lower > upper:
+        return {"match_none": {}}
+    interval = {"gte": lower, "lte": upper}
+    return {
+        "bool": {
+            "should": [
+                {"range": {"gbl_indexYear_im": interval}},
+                {"range": {"coverage_year_range": interval}},
+            ],
+            "minimum_should_match": 1,
+        }
+    }
+
+
 def _build_exact_filter_clauses(
     field: str,
     values,
@@ -920,6 +950,9 @@ def _build_bbox_overlap_filter(
 
 ALL_FIELDS_SEARCH_FIELDS = [
     "id^5",
+    "dct_rights_sm",
+    "dct_license_sm",
+    "license_search_labels",
     "dct_title_s^3",
     "dct_description_sm^2",
     "summary^2",
@@ -929,6 +962,8 @@ ALL_FIELDS_SEARCH_FIELDS = [
     "dct_publisher_sm",
     "schema_provider_s",
     "dct_spatial_sm",
+    "b1g_geodcat_spatialResolutionAsText_sm.text",
+    "b1g_dcat_spatialResolutionInMeters_s",
     "gbl_displaynote_sm",
     "b1g_code_s",
     "b1g_adminTags_sm",
@@ -987,7 +1022,7 @@ def _escape_slash_query(query: str) -> str:
 
 
 def _build_all_fields_query(query: str) -> dict:
-    escaped = _escape_query_string_brackets(query)
+    escaped = _escape_slash_query(query) if "/" in query else _escape_query_string_brackets(query)
     fields = ALL_FIELDS_SEARCH_FIELDS
     day_query = _accession_day_query(query)
     if relevance_version() == "v2":
@@ -1002,8 +1037,6 @@ def _build_all_fields_query(query: str) -> dict:
                     "dct_format_s.keyword": {"value": query.strip()[:-1], "case_insensitive": True}
                 }
             }
-        elif "/" in query:
-            escaped = _escape_slash_query(query)
     text_query = {
         "query_string": {
             "query": escaped,
@@ -1552,7 +1585,7 @@ class SearchQueryBuilder:
                         if geo_bbox_info:
                             bbox_filter_info = geo_bbox_info
                 elif field == "year_range" and isinstance(values, dict):
-                    year_range_filter = self._build_year_range_filter(values)
+                    year_range_filter = _build_year_range_filter(values)
                     if year_range_filter:
                         filter_clauses.append(year_range_filter)
                 elif field in ("geo_global", "geo_or_near_global") and isinstance(values, list):
@@ -1583,25 +1616,6 @@ class SearchQueryBuilder:
             must_not_clauses=must_not_clauses,
             bbox_filter_info=bbox_filter_info,
         )
-
-    def _build_year_range_filter(self, values: dict) -> dict | None:
-        year_range_filter = {"range": {"gbl_indexYear_im": {}}}
-        if "start" in values:
-            try:
-                year_range_filter["range"]["gbl_indexYear_im"]["gte"] = int(values["start"])
-            except (ValueError, TypeError):
-                # Keep invalid year bounds permissive; ignore only the bad bound.
-                logger.debug("Ignoring invalid start year filter value: %r", values["start"])
-        if "end" in values:
-            try:
-                year_range_filter["range"]["gbl_indexYear_im"]["lte"] = int(values["end"])
-            except (ValueError, TypeError):
-                # Keep invalid year bounds permissive; ignore only the bad bound.
-                logger.debug("Ignoring invalid end year filter value: %r", values["end"])
-
-        if year_range_filter["range"]["gbl_indexYear_im"]:
-            return year_range_filter
-        return None
 
     def _build_query_clauses(self, must_not_clauses: list) -> tuple[list, list, list]:
         must_clauses = []
@@ -2628,21 +2642,8 @@ async def map_h3_aggregation(
                 continue
             resolved = _resolve_filter_field(field)
             if field == "year_range" and isinstance(values, dict):
-                yr = {"range": {"gbl_indexYear_im": {}}}
-                if "start" in values:
-                    try:
-                        yr["range"]["gbl_indexYear_im"]["gte"] = int(values["start"])
-                    except (ValueError, TypeError):
-                        # Ignore an invalid lower bound while retaining a valid upper bound.
-                        pass
-                if "end" in values:
-                    try:
-                        yr["range"]["gbl_indexYear_im"]["lte"] = int(values["end"])
-                    except (ValueError, TypeError):
-                        # Ignore an invalid upper bound while retaining a valid lower bound.
-                        pass
-                if yr["range"]["gbl_indexYear_im"]:
-                    filter_clauses.append(yr)
+                if year_range_filter := _build_year_range_filter(values):
+                    filter_clauses.append(year_range_filter)
             elif isinstance(values, list):
                 filter_clauses.extend(
                     _build_exact_filter_clauses(field, values, normalized_filter_operator)
@@ -3139,20 +3140,7 @@ async def get_facet_values(
                     filter_clauses.append(geo_filter)
             # Handle year range queries (same logic as search_resources)
             elif field == "year_range" and isinstance(values, dict):
-                year_range_filter = {"range": {"gbl_indexYear_im": {}}}
-                if "start" in values:
-                    try:
-                        year_range_filter["range"]["gbl_indexYear_im"]["gte"] = int(values["start"])
-                    except (ValueError, TypeError):
-                        # Ignore an invalid lower bound while retaining a valid upper bound.
-                        pass
-                if "end" in values:
-                    try:
-                        year_range_filter["range"]["gbl_indexYear_im"]["lte"] = int(values["end"])
-                    except (ValueError, TypeError):
-                        # Ignore an invalid upper bound while retaining a valid lower bound.
-                        pass
-                if year_range_filter["range"]["gbl_indexYear_im"]:
+                if year_range_filter := _build_year_range_filter(values):
                     filter_clauses.append(year_range_filter)
             elif field in ("geo_global", "geo_or_near_global") and isinstance(values, list):
                 if values and str(values[0]).lower() == "true":

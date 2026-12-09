@@ -34,6 +34,7 @@ INDEX_MAPPING = {
                 "fields": {"keyword": {"type": "keyword", "ignore_above": 8191}},
             },
             "gbl_indexYear_im": {"type": "integer"},
+            "coverage_year_range": {"type": "integer_range"},
             "time_period": {"type": "keyword"},
             "dct_language_sm": {
                 "type": "text",
@@ -185,7 +186,10 @@ INDEX_MAPPING = {
             "b1g_creatorID_sm": {"type": "keyword"},
             "b1g_dct_conformsTo_sm": {"type": "keyword"},
             "b1g_dcat_spatialResolutionInMeters_sm": {"type": "keyword"},
-            "b1g_geodcat_spatialResolutionAsText_sm": {"type": "keyword"},
+            "b1g_geodcat_spatialResolutionAsText_sm": {
+                "type": "keyword",
+                "fields": {"text": {"type": "text"}},
+            },
             "b1g_dct_provenanceStatement_sm": {"type": "keyword"},
             "b1g_adminTags_sm": {"type": "keyword", "ignore_above": 256},
             "summary": {

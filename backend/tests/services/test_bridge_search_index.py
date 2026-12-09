@@ -30,7 +30,7 @@ class FakeIndices:
         self.refreshed = []
 
     async def get_mapping(self, *, index):
-        return {index: {"mappings": {}}}
+        return {index: {"mappings": {"properties": {"ogm_repo": {}, "coverage_year_range": {}}}}}
 
     async def refresh(self, *, index):
         self.refreshed.append(index)

@@ -364,8 +364,22 @@ below. The same fields are available to quoted Keyword queries and advanced
 | Collections | `b1g_localCollectionLabel_sm`, `collection_titles` |
 | Dates | `dct_temporal_sm`, `dct_issued_s`, `gbl_indexYear_im`, `gbl_dateRange_drsim` |
 | Languages | `dct_language_sm`, `b1g_language_sm`, including recognized names and their two- and three-letter codes |
-| Format, scale, spatial reference | `dct_format_s`, `b1g_geodcat_spatialResolutionAsText_sm`, `b1g_dct_conformsTo_sm` |
+| Format, scale, spatial reference | `dct_format_s`, `b1g_geodcat_spatialResolutionAsText_sm`, `b1g_dcat_spatialResolutionInMeters_s`, `b1g_dct_conformsTo_sm` |
 | Provenance and provenance statements | `b1g_dct_provenance_sm`, `b1g_dct_provenanceStatement_sm` |
+| Reuse rights and licenses | `dct_rights_sm`, `dct_license_sm`, and search labels derived from recognized license URLs |
+
+Search Keyword or advanced **All Fields** for a reuse term such as `"public domain"`,
+a license name, or the recorded license URL. Recognized Creative Commons,
+Open Data Commons, and Open Definition URLs also match their license family names.
+Rights matches reflect the wording supplied by the provider. A search for
+`"public domain"` can also retrieve a statement denying public-domain status.
+For a field-specific query, use `search_field=dct_rights_sm` or
+`search_field=dct_license_sm` to search the recorded values. The Public/Restricted
+facet describes access. The catalog currently has no dedicated License facet.
+Reindex from source to make rights, licenses, and their search labels available
+in v2 Keyword for existing records. An in-place source reindex installs the
+search mappings before writing documents. If the existing schema is incompatible,
+use `make reindex` to rebuild into a fresh index.
 
 Literal All Fields searches also retain the existing record ID (`id`), BTAA
 code (`b1g_code_s`), and administrative tags (`b1g_adminTags_sm`).
@@ -378,12 +392,31 @@ recorded or indexed. An open range such as `2021-08-31 to *` contributes the
 written date. A complete ISO day matches the year, month, and day in order
 within a single value. It also searches Date Accessioned
 (`b1g_dateAccessioned_s`, `b1g_dateAccessioned_dt`) from midnight UTC up to
-the start of the following day. Numeric year filters still use the original
-integer index years.
+the start of the following day.
+
+The Year filter (`include_filters[year_range][start]` and `[end]`) matches
+any recorded index year or any overlapping coverage interval. For example,
+filtering to 1950 finds a resource covering 1940–1960. Set both bounds to the
+same year for a single-year filter, or omit either bound for an open-ended
+filter. Results, facet counts, and map counts use the same inclusive boundaries.
+
+The indexer reads individual intervals from `gbl_dateRange_drsim`, including
+`[1940 TO 1960]`, `1940-1960`, and `[1940 TO *]`. Separate intervals keep
+their gaps. Bounds can also be Solr UTC timestamps, such as
+`[1940-01-01T00:00:00Z TO 1960-12-31T23:59:59Z]`. Unparseable values contribute no interval. Exact index-year facets,
+timeline bars, and year sorting still use `gbl_indexYear_im`. Reindex existing
+resources from source to populate their coverage intervals.
 
 Keyword accepts spatial-reference URLs without quotes. A standalone MIME
 wildcard such as `image/*` matches formats beginning with `image/`,
 regardless of case. Slash-delimited regular expressions retain their meaning.
+
+For new textual scales, use `b1g_geodcat_spatialResolutionAsText_sm`, the name
+in the [BTAA field guide](https://gin.btaa.org/metadata/b1g/#spatial-resolution-as-text).
+Both Keyword modes also search the earlier scalar spelling
+`b1g_dcat_spatialResolutionInMeters_s`. The separate multivalued field
+`b1g_dcat_spatialResolutionInMeters_sm` records resolution in meters.
+Reindex existing resources from source to populate the new scale search mappings.
 
 Rebuild the index from the catalog source to populate the new
 `catalog_keyword_metadata` text field and the exact language terms for
