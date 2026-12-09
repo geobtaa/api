@@ -83,16 +83,6 @@ INDEX_MAPPING = {
                     }
                 },
             },
-            "gbl_displaynote_sm": {
-                "type": "text",
-                "fields": {
-                    "keyword": {
-                        "type": "keyword",
-                        "normalizer": "lowercase",
-                        "ignore_above": 8191,
-                    }
-                },
-            },
             "dct_publisher_sm": {
                 "type": "text",
                 "fields": {

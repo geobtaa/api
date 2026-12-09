@@ -154,7 +154,8 @@ class TestMappings:
             "dct_title_s",
             "dct_alternative_sm",
             "dct_description_sm",
-            "gbl_displaynote_sm",
+            "gbl_displayNote_sm",
+            "dct_identifier_sm",
             "dct_publisher_sm",
             "dct_subject_sm",
             "dcat_theme_sm",
@@ -163,8 +164,7 @@ class TestMappings:
         ]
 
         for field in text_fields:
-            if field in properties:
-                assert properties[field]["type"] == "text"
+            assert properties[field]["type"] == "text"
 
         # Date-ish fields that often contain free-form or fuzzy text (e.g. "1656-1677?" or
         # "2021-08-31 to *") are indexed as keywords to prevent Elasticsearch from trying
