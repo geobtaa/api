@@ -19,6 +19,7 @@ async def setup_tree(client, actors, engine):
         actors[0],
         permissions=actors[0].permissions
         | {
+            "sources:create",
             "sources:delete",
             "sets:delete",
             "resources:read",
@@ -77,6 +78,20 @@ async def test_single_batch_and_cascade(api, database_engine, kind, cascade, exp
     assert deleted.status_code == 200, deleted.text
     assert (await client.post(BASE, json=spec, headers=key)).json() == deleted.json()
     assert tuple(deleted.json()["counts"].values()) == expected
+    if kind in {"sources", "sets"}:
+        csv = (
+            "source_id,title\nparent,Replacement"
+            if kind == "sources"
+            else "set_id,source_id,title\none,parent,Replacement"
+        )
+        response = await client.post(
+            f"/api/v1/admin/{kind}/csv/preview",
+            headers=headers(),
+            json={"mode": "create", "csv": csv},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["ready"] == 0
+        assert "unavailable" in str(response.json()["items"][0]["errors"])
     stamp = datetime.fromisoformat(deleted.json()["deleted_at"])
     assert stamp.tzinfo
     async with database_engine.connect() as conn:
