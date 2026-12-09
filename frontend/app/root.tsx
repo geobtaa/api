@@ -66,7 +66,7 @@ function RootDocument({
 
         <ScrollRestoration />
         <Scripts />
-        {/* Keep this path stable so existing browsers upgrade onto the minimal
+        {/* Keep this path stable so existing browsers upgrade to the current
             service worker and drop the old Workbox precache safely. */}
         {!import.meta.env.DEV && <script src="/registerSW.js" />}
       </body>
