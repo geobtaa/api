@@ -175,7 +175,12 @@ async def import_pending_batches(connection):
                 (
                     await connection.execute(
                         select(drafts)
-                        .where(pending(upload["id"]), drafts.c.row_number > after)
+                        # intake_02 runs before the catalog has deletion timestamps.
+                        .where(
+                            drafts.c.batch_id == upload["id"],
+                            drafts.c.assigned_import.is_(None),
+                            drafts.c.row_number > after,
+                        )
                         .order_by(drafts.c.row_number)
                         .limit(500)
                     )
