@@ -14,10 +14,8 @@ from app.sets import service as set_service
 from app.sets.models import commands, sets
 from app.sources.models import sources
 from app.work.cadence import advance
-from app.work.models import events, maintenance, periods, tasks
+from app.work.models import OPEN, events, maintenance, periods, tasks
 from app.work.schemas import MaintenanceResponse, PeriodResponse, TaskResponse
-
-OPEN = ("open", "in_progress", "blocked")
 
 
 def authorize(actor, *permissions):

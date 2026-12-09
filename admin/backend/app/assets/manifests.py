@@ -50,7 +50,7 @@ async def preview(conn, actor, rows):
                 row["errors"].append("File key appears more than once")
             seen.add(key)
             asset = await service.get(conn, actor, key)
-            await service.write_set(conn, actor, asset["current_set"])
+            await service.write_set(conn, actor, asset["current_set"], allow_deleted_inbox=True)
             if asset["resource_id"] or asset["integrity"] != "verified":
                 row["errors"].append("Choose a verified inbox file")
             row["inbox_set"] = asset["current_set"]

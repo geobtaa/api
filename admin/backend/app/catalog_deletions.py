@@ -16,6 +16,7 @@ from app.resources.service import digest
 from app.sets.models import commands, sets
 from app.sets.service import command_receipt, set_scope
 from app.sources.models import sources
+from app.work.models import OPEN, tasks
 
 Kind = Literal["sources", "sets", "resources"]
 TABLES = {"sources": sources, "sets": sets, "resources": resources}
@@ -24,6 +25,7 @@ TABLES = {"sources": sources, "sets": sets, "resources": resources}
 class Selection(BaseModel):
     model_config = ConfigDict(extra="forbid")
     kind: Kind
+    cascade: bool = False
     ids: list[Annotated[str, Field(min_length=1, max_length=512)]] = Field(
         min_length=1, max_length=100
     )
@@ -43,6 +45,7 @@ class Counts(BaseModel):
 class Preview(BaseModel):
     counts: Counts
     can_cascade: bool
+    sets_with_open_tasks: list[str]
     preview_hash: str
 
 
@@ -62,6 +65,7 @@ async def plan(conn, actor, selection, *, lock=False):
     kind = selection.kind
     ids = sorted(set(selection.ids))
     affected = {}
+    counts = {}
     for name, table in TABLES.items():
         identifier = next(iter(table.primary_key.columns))
         if name == kind:
@@ -77,11 +81,13 @@ async def plan(conn, actor, selection, *, lock=False):
             )
         else:
             continue
-        query = (
-            select(identifier, table.c.lock_version)
-            .where(predicate, table.c.deleted_at.is_(None))
-            .order_by(identifier)
-        )
+        live = table.c.deleted_at.is_(None)
+        if name != kind and not selection.cascade:
+            counts[name] = await conn.scalar(
+                select(func.count()).select_from(table).where(predicate, live)
+            )
+            continue
+        query = select(identifier, table.c.lock_version).where(predicate, live).order_by(identifier)
         if name == kind == "resources":
             query = query.outerjoin(sets, resources.c.set_id == sets.c.set_id).where(
                 resource_visible(actor)
@@ -96,12 +102,26 @@ async def plan(conn, actor, selection, *, lock=False):
                 404, "not_found", "A selected record was deleted or is outside your access"
             )
         affected[name] = [(key, version) for key, version in rows]
-    counts = Counts(**{name: len(rows) for name, rows in affected.items()})
+        counts[name] = len(rows)
+    blocked = []
+    if affected.get("sets"):
+        blocked = list(
+            await conn.scalars(
+                select(tasks.c.set_id)
+                .where(
+                    selected(tasks.c.set_id, (sid for sid, _ in affected["sets"])),
+                    tasks.c.status.in_(OPEN),
+                )
+                .distinct()
+                .order_by(tasks.c.set_id)
+            )
+        )
     return Preview(
-        counts=counts,
+        counts=Counts(**counts),
         can_cascade=kind != "resources"
-        and all(can_delete_catalog(actor, name) for name, rows in affected.items() if rows),
-        preview_hash=digest(affected),
+        and all(can_delete_catalog(actor, name) for name, count in counts.items() if count),
+        sets_with_open_tasks=blocked,
+        preview_hash=digest([kind, selection.cascade, affected, counts]),
     ), affected
 
 
@@ -137,6 +157,13 @@ async def commit(engine, actor, command, key):
                 "permission_denied",
                 "Delete permission is required for every affected record type",
             )
+        if impact.sets_with_open_tasks:
+            raise DomainError(
+                409,
+                "open_tasks",
+                "Resolve open Tasks before deleting these Sets: "
+                + ", ".join(impact.sets_with_open_tasks),
+            )
         if impact.preview_hash != command.preview_hash:
             raise DomainError(
                 409,
@@ -146,7 +173,7 @@ async def commit(engine, actor, command, key):
         when = await conn.scalar(select(func.clock_timestamp()))
         counts = {}
         for name, rows in affected.items():
-            if not rows or (name != command.kind and not command.cascade):
+            if not rows:
                 continue
             table = TABLES[name]
             identifier = next(iter(table.primary_key.columns))

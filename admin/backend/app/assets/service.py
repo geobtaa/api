@@ -65,13 +65,14 @@ def authorize(actor, set_id):
         raise DomainError(403, "permission_denied", "Asset writes are unavailable for this Set")
 
 
-async def write_set(conn, actor, set_id):
+async def write_set(conn, actor, set_id, *, allow_deleted_inbox=False):
     authorize(actor, set_id)
-    status = await conn.scalar(
-        text("SELECT status FROM sets WHERE deleted_at IS NULL AND set_id=:sid FOR SHARE"),
-        {"sid": set_id},
+    writable = await conn.scalar(
+        text("""SELECT CASE WHEN deleted_at IS NULL THEN status='active' ELSE :allow_deleted END
+                FROM sets WHERE set_id=:sid FOR SHARE"""),
+        {"sid": set_id, "allow_deleted": allow_deleted_inbox},
     )
-    if status != "active":
+    if not writable:
         raise DomainError(409, "read_only", "Choose an active Set")
 
 
@@ -203,7 +204,13 @@ async def record_change(conn, actor, actor_id, r, aid, version, *, update_size):
 
 async def edit(conn, actor, aid: UUID, cmd: Edit, version):
     old = await get(conn, actor, aid, True)
-    await write_set(conn, actor, old["current_set"])
+    await write_set(
+        conn,
+        actor,
+        old["current_set"],
+        allow_deleted_inbox=old["resource_id"] is None
+        and (cmd.remove or cmd.resource_id is not None),
+    )
     if old["revision"] != cmd.revision:
         raise DomainError(409, "stale_version", "Reload the asset before editing")
     reference_type = TYPE_NAMES.get(cmd.reference_type, cmd.reference_type)

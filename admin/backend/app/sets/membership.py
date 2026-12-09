@@ -242,7 +242,7 @@ async def associate(engine, actor, resource_id, command, key, software_version):
             raise DomainError(
                 409, "read_only", "Only an unassigned draft can receive its first Set"
             )
-        if any(root["status"] == "retired" for root in roots):
+        if any(root["status"] == "retired" and root["deleted_at"] is None for root in roots):
             raise DomainError(409, "retired", "Restore retired Sets before reassignment")
         conflicting = await connection.scalar(
             select(func.count())

@@ -8,6 +8,7 @@ type Kind = 'sources' | 'sets' | 'resources';
 type Preview = {
   counts: Record<Kind, number>;
   can_cascade: boolean;
+  sets_with_open_tasks: string[];
   preview_hash: string;
 };
 const names = { sources: 'Source', sets: 'Set', resources: 'Resource' };
@@ -81,7 +82,7 @@ function DeleteDialog({
     request<Preview>(endpoint + '/preview', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ kind, ids }),
+      body: JSON.stringify({ kind, ids, cascade }),
     })
       .then((result) => {
         if (active) setPreview(result);
@@ -92,9 +93,19 @@ function DeleteDialog({
     return () => {
       active = false;
     };
-  }, [kind, ids, retry]);
+  }, [kind, ids, retry, cascade]);
+  function changeMode(next: boolean) {
+    setPreview(null);
+    setError('');
+    key.current = '';
+    setCascade(next);
+  }
+  const canConfirm =
+    preview !== null &&
+    preview.sets_with_open_tasks.length === 0 &&
+    (!cascade || preview.can_cascade);
   async function confirm() {
-    if (!preview || inFlight.current) return;
+    if (!preview || !canConfirm || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setError('');
@@ -119,10 +130,9 @@ function DeleteDialog({
       setError((e as Error).message);
       if (
         e instanceof ApiError &&
-        ['stale_preview', 'not_found'].includes(e.code)
+        ['stale_preview', 'not_found', 'open_tasks'].includes(e.code)
       ) {
         setPreview(null);
-        setCascade(false);
         key.current = '';
       }
     } finally {
@@ -163,10 +173,7 @@ function DeleteDialog({
                   type="radio"
                   name="delete-mode"
                   checked={!cascade}
-                  onChange={() => {
-                    setCascade(false);
-                    key.current = '';
-                  }}
+                  onChange={() => changeMode(false)}
                 />{' '}
                 Delete selected {kind} only
               </label>
@@ -176,10 +183,7 @@ function DeleteDialog({
                   name="delete-mode"
                   disabled={!preview.can_cascade}
                   checked={cascade}
-                  onChange={() => {
-                    setCascade(true);
-                    key.current = '';
-                  }}
+                  onChange={() => changeMode(true)}
                 />{' '}
                 Delete selected {kind} and their related records
               </label>
@@ -190,6 +194,12 @@ function DeleteDialog({
                 </p>
               )}
             </fieldset>
+          )}
+          {preview.sets_with_open_tasks.length > 0 && (
+            <p role="alert">
+              Resolve open Tasks before deleting these Sets:{' '}
+              {preview.sets_with_open_tasks.join(', ')}.
+            </p>
           )}
           <p>
             Deleted records will be hidden from the catalog. Their metadata will
@@ -222,7 +232,7 @@ function DeleteDialog({
         <ActionButton
           type="button"
           className={ui.primary}
-          disabled={!preview || busy}
+          disabled={!canConfirm || busy}
           onClick={confirm}
         >
           {busy ? 'Deleting…' : 'Confirm deletion'}

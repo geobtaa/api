@@ -350,7 +350,7 @@ async def detail(engine, actor, identifier, connection=None):
             "can_delete": can_delete_catalog(actor, "resources"),
             "can_associate": has_permission(actor, "resources:associate")
             and (actor.set_ids is None or bool(actor.set_ids))
-            and set_status != "retired"
+            and (row["set_deleted"] or set_status != "retired")
             and (row["set_id"] is not None or row["publication_state"] == "draft"),
             "editable": actor.kind == "user"
             and "resources:update" in actor.permissions

@@ -253,48 +253,59 @@ it('offers upload from a Resource link using only its ID', async () => {
   expect(screen.queryByRole('combobox', { name: 'Private inbox' })).toBeNull();
 });
 
-it('offers attach and confirmed deletion for a managed inbox file', async () => {
-  const asset = {
-    asset_id: 'key',
-    set_id: 'pilot',
-    filename: 'lake.zip',
-    title: 'Lake',
-    revision: 1,
-    derivatives: {},
-    checksums: {},
-  };
-  const fetch = vi.fn(
-    async (url: string) =>
-      new Response(
-        JSON.stringify(
-          url.endsWith('/options')
-            ? {
-                sets: [{ set_id: 'pilot', title: 'Pilot' }],
-                types: ['download'],
-              }
-            : { items: [asset], total: 1, offset: 0, limit: 25 }
+it.each([false, true])(
+  'offers attach and confirmed deletion for a managed inbox file (Set deleted: %s)',
+  async (deleted) => {
+    const asset = {
+      asset_id: 'key',
+      resource_id: null,
+      set_id: 'pilot',
+      filename: 'lake.zip',
+      title: 'Lake',
+      revision: 1,
+      derivatives: {},
+      checksums: {},
+    };
+    const fetch = vi.fn(
+      async (url: string) =>
+        new Response(
+          JSON.stringify(
+            url.endsWith('/options')
+              ? {
+                  sets: [
+                    { set_id: deleted ? 'other' : 'pilot', title: 'Pilot' },
+                  ],
+                  deleted_inbox_set_ids: deleted ? ['pilot'] : [],
+                  types: ['download'],
+                }
+              : { items: [asset], total: 1, offset: 0, limit: 25 }
+          )
         )
-      )
-  );
-  vi.stubGlobal('fetch', fetch);
-  render(
-    <MemoryRouter>
-      <AssetsPage />
-    </MemoryRouter>
-  );
-  fireEvent.click(await screen.findByText('Add asset'));
-  expect(screen.getByRole('button', { name: 'Choose files' })).toBeVisible();
-  expect(screen.queryByText('Private inbox')).toBeNull();
-  fireEvent.click(
-    await screen.findByRole('button', { name: 'Manage lake.zip' })
-  );
-  expect(screen.getByLabelText(/Attach to Resource ID/)).toBeVisible();
-  expect(screen.queryByRole('button', { name: 'Confirm deletion' })).toBeNull();
-  fireEvent.click(screen.getByLabelText('Delete asset'));
-  expect(
-    screen.getByRole('button', { name: 'Confirm deletion' })
-  ).toBeVisible();
-});
+    );
+    vi.stubGlobal('fetch', fetch);
+    render(
+      <MemoryRouter>
+        <AssetsPage />
+      </MemoryRouter>
+    );
+    fireEvent.click(await screen.findByText('Add asset'));
+    expect(screen.getByRole('button', { name: 'Choose files' })).toBeVisible();
+    expect(screen.queryByText('Private inbox')).toBeNull();
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Manage lake.zip' })
+    );
+    expect(screen.getByLabelText(/Attach to Resource ID/)).toBeVisible();
+    if (deleted)
+      expect(screen.getByLabelText(/Attach to Resource ID/)).toBeRequired();
+    expect(
+      screen.queryByRole('button', { name: 'Confirm deletion' })
+    ).toBeNull();
+    fireEvent.click(screen.getByLabelText('Delete asset'));
+    expect(
+      screen.getByRole('button', { name: 'Confirm deletion' })
+    ).toBeVisible();
+  }
+);
 
 it('collects chosen and dropped files for review before upload', async () => {
   const fetch = vi.fn(

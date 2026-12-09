@@ -12,11 +12,12 @@ afterEach(() => vi.unstubAllGlobals());
 const preview = {
   counts: { sources: 1, sets: 2, resources: 7 },
   can_cascade: true,
+  sets_with_open_tasks: [] as string[],
   preview_hash: 'version',
 };
 const ok = (value: unknown) => ({ ok: true, json: async () => value });
-function setup() {
-  const fetch = vi.fn().mockResolvedValue(ok(preview));
+function setup(initial = preview) {
+  const fetch = vi.fn().mockResolvedValue(ok(initial));
   vi.stubGlobal('fetch', fetch);
   const done = vi.fn();
   render(
@@ -41,9 +42,15 @@ it.each([false, true])(
       fireEvent.click(
         screen.getByRole('radio', { name: /and their related records/ })
       );
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Confirm deletion' })
+      ).toBeEnabled()
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Confirm deletion' }));
     await waitFor(() => expect(done).toHaveBeenCalledOnce());
-    const [url, options] = fetch.mock.calls[1];
+    const [url, options] = fetch.mock.calls.at(-1)!;
+    expect(JSON.parse(fetch.mock.calls.at(-2)![1].body).cascade).toBe(cascade);
     expect(url).toBe('/api/v1/admin/catalog-deletions');
     expect(JSON.parse(options.body)).toEqual({
       kind: 'sources',
@@ -84,4 +91,25 @@ it('requires a fresh preview when the children change', async () => {
     await screen.findByText('Related records: 2 Sets, 8 Resources')
   ).toBeVisible();
   expect(done).not.toHaveBeenCalled();
+});
+
+it('shows which Sets have open Tasks and disables confirmation for the affected mode', async () => {
+  const { fetch } = setup();
+  await screen.findByRole('radio', { name: /only/ });
+  fetch.mockResolvedValueOnce(
+    ok({ ...preview, sets_with_open_tasks: ['County maps'] })
+  );
+  fireEvent.click(
+    screen.getByRole('radio', { name: /and their related records/ })
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent('County maps');
+  expect(
+    screen.getByRole('button', { name: 'Confirm deletion' })
+  ).toBeDisabled();
+  fireEvent.click(screen.getByRole('radio', { name: /only/ }));
+  await waitFor(() =>
+    expect(
+      screen.getByRole('button', { name: 'Confirm deletion' })
+    ).toBeEnabled()
+  );
 });
