@@ -11,6 +11,7 @@ KEYWORD_METADATA_SOURCES = (
     "gbl_dateRange_drsim",
     "dct_format_s",
     "b1g_geodcat_spatialResolutionAsText_sm",
+    "b1g_dcat_spatialResolutionInMeters_s",
     "b1g_dct_conformsTo_sm",
     "b1g_dct_provenance_sm",
     "b1g_dct_provenanceStatement_sm",

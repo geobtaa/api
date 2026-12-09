@@ -962,6 +962,8 @@ ALL_FIELDS_SEARCH_FIELDS = [
     "dct_publisher_sm",
     "schema_provider_s",
     "dct_spatial_sm",
+    "b1g_geodcat_spatialResolutionAsText_sm.text",
+    "b1g_dcat_spatialResolutionInMeters_s",
     "gbl_displaynote_sm",
     "b1g_code_s",
     "b1g_adminTags_sm",

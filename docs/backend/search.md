@@ -364,7 +364,7 @@ below. The same fields are available to quoted Keyword queries and advanced
 | Collections | `b1g_localCollectionLabel_sm`, `collection_titles` |
 | Dates | `dct_temporal_sm`, `dct_issued_s`, `gbl_indexYear_im`, `gbl_dateRange_drsim` |
 | Languages | `dct_language_sm`, `b1g_language_sm`, including recognized names and their two- and three-letter codes |
-| Format, scale, spatial reference | `dct_format_s`, `b1g_geodcat_spatialResolutionAsText_sm`, `b1g_dct_conformsTo_sm` |
+| Format, scale, spatial reference | `dct_format_s`, `b1g_geodcat_spatialResolutionAsText_sm`, `b1g_dcat_spatialResolutionInMeters_s`, `b1g_dct_conformsTo_sm` |
 | Provenance and provenance statements | `b1g_dct_provenance_sm`, `b1g_dct_provenanceStatement_sm` |
 | Reuse rights and licenses | `dct_rights_sm`, `dct_license_sm`, and search labels derived from recognized license URLs |
 
@@ -410,6 +410,13 @@ resources from source to populate their coverage intervals.
 Keyword accepts spatial-reference URLs without quotes. A standalone MIME
 wildcard such as `image/*` matches formats beginning with `image/`,
 regardless of case. Slash-delimited regular expressions retain their meaning.
+
+For new textual scales, use `b1g_geodcat_spatialResolutionAsText_sm`, the name
+in the [BTAA field guide](https://gin.btaa.org/metadata/b1g/#spatial-resolution-as-text).
+Both Keyword modes also search the earlier scalar spelling
+`b1g_dcat_spatialResolutionInMeters_s`. The separate multivalued field
+`b1g_dcat_spatialResolutionInMeters_sm` records resolution in meters.
+Reindex existing resources from source to populate the new scale search mappings.
 
 Rebuild the index from the catalog source to populate the new
 `catalog_keyword_metadata` text field and the exact language terms for
