@@ -47,6 +47,11 @@ API uses HTTPS but the backend receives HTTP requests. The request path is
 preserved, so an `/api/v1/` suffix in `APPLICATION_URL` is not duplicated.
 Allowed query parameters, including repeated filters, remain in each link.
 
+Numbered search pages cover the first 10,000 matches. `meta.totalCount` still
+reports all matches, and `meta.totalPages` counts the pages you can retrieve.
+The final page can be shorter than `per_page`. A page starting beyond the
+window returns HTTP 422. Narrow the query or add filters to reach other matches.
+
 When `APPLICATION_URL` is unset or empty, links use the request URL's origin.
 Local development can use an HTTP value such as `http://localhost:8000`.
 

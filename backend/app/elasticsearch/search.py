@@ -65,6 +65,8 @@ SEARCH_AGGREGATION_CACHE_VERSION = os.getenv("SEARCH_AGGREGATION_CACHE_VERSION",
 SEARCH_TIMING_LOG_THRESHOLD_MS = float(os.getenv("SEARCH_TIMING_LOG_THRESHOLD_MS", "750"))
 SEARCH_FACET_CACHE_NAMESPACE = "search.facets"
 FACET_VALUES_CACHE_NAMESPACE = "search.facet_values"
+# Numbered catalog pages use the Elasticsearch default index.max_result_window.
+SEARCH_RESULT_WINDOW = 10_000
 PUBLICATION_STATE_FIELD = "publication_state"
 SUPPRESSED_FIELD = "gbl_suppressed_b"
 IncludeFilterOperator = Literal["and", "or"]
@@ -2229,6 +2231,12 @@ async def search_resources(
 ):
     """Search resources in Elasticsearch with optional filters, sorting, and spelling
     suggestions."""
+    if skip >= SEARCH_RESULT_WINDOW:
+        raise HTTPException(
+            422,
+            detail=f"Numbered pages cover the first {SEARCH_RESULT_WINDOW:,} results. "
+            "Narrow your search or request an earlier page.",
+        )
     params = SearchParams.from_inputs(
         query=query,
         fq=fq,
@@ -2253,8 +2261,10 @@ async def search_resources(
         await prepare_matching(params)
         facet_service = FacetService()
         facet_selection = await facet_service.prepare(params, search_criteria)
+        # Keep the requested page size for metadata, including a partial last page.
+        execution_params = replace(params, limit=min(params.limit, SEARCH_RESULT_WINDOW - skip))
         query_plan = SearchQueryBuilder(
-            params,
+            execution_params,
             search_criteria,
             facet_selection,
         ).build()
@@ -2263,7 +2273,7 @@ async def search_resources(
             logger.debug("ES Query: %s", json.dumps(query_plan.search_query, indent=2))
 
         execution = await SearchExecutor(
-            params,
+            execution_params,
             query_plan,
             facet_selection,
         ).execute()
@@ -2396,6 +2406,20 @@ async def process_search_response(
                             }
                         )
 
+        page = skip // limit + 1
+        accessible_hits = min(total_hits, SEARCH_RESULT_WINDOW)
+        total_pages = (accessible_hits + limit - 1) // limit
+        pages = {
+            "current_page": page,
+            "next_page": page + 1 if page < total_pages else None,
+            "prev_page": page - 1 if page > 1 else None,
+            "total_pages": total_pages,
+            "limit_value": limit,
+            "offset_value": skip,
+            "total_count": total_hits,
+            "first_page?": page == 1,
+            "last_page?": page >= total_pages,
+        }
         if not document_ids:
             logger.debug("No documents found")
             aggs = response.get("aggregations", {})
@@ -2406,17 +2430,7 @@ async def process_search_response(
                     "postgresql": "0ms",
                 },
                 "meta": {
-                    "pages": {
-                        "current_page": (skip // limit) + 1,
-                        "next_page": None,
-                        "prev_page": (skip // limit) if skip > 0 else None,
-                        "total_pages": 0,
-                        "limit_value": limit,
-                        "offset_value": skip,
-                        "total_count": total_hits,
-                        "first_page?": True,
-                        "last_page?": True,
-                    },
+                    "pages": pages,
                     "suggestions": suggestions,
                     "mapStats": {"globalCount": _global_count_from_aggs(aggs)},
                 },
@@ -2564,21 +2578,7 @@ async def process_search_response(
                 "postgresql": f"{round(pg_query_time)}ms",
             },
             "meta": {
-                "pages": {
-                    "current_page": (skip // limit) + 1,
-                    "next_page": ((skip // limit) + 2) if (skip + limit) < total_hits else None,
-                    "prev_page": (skip // limit) if skip > 0 else None,
-                    "total_pages": (
-                        (total_hits // limit) + (1 if total_hits % limit > 0 else 0)
-                        if limit > 0
-                        else 0
-                    ),
-                    "limit_value": limit,
-                    "offset_value": skip,
-                    "total_count": total_hits,
-                    "first_page?": (skip == 0),
-                    "last_page?": (skip + limit) >= total_hits,
-                },
+                "pages": pages,
                 "suggestions": suggestions,
                 "mapStats": {"globalCount": _global_count_from_aggs(aggs)},
             },
