@@ -392,10 +392,12 @@ code (`b1g_code_s`), and administrative tags (`b1g_adminTags_sm`).
 
 Dates are searchable as text. For example, `1987` matches an issued date of
 `1987-04-16`. Either endpoint in `[1801 TO 1809]` or `circa 1656–1677?`
-can match. A year between the endpoints matches only if it is separately
-recorded or indexed. An open range such as `2021-08-31 to *` contributes the
-written date. A complete ISO day matches the year, month, and day in order
-within a single value. It also searches Date Accessioned
+can match. A bare four-digit year in Keyword or advanced **All Fields** also
+matches indexed coverage intervals that include that year. For example, `1950`
+finds a map covering 1940–1960. Records with an explicit date or index year of
+1950 rank above records found solely through coverage. Quoted years, such as
+`"1950"`, keep their text-search behavior. A complete ISO day matches the year,
+month, and day in order within a single value. It also searches Date Accessioned
 (`b1g_dateAccessioned_s`, `b1g_dateAccessioned_dt`) from midnight UTC up to
 the start of the following day.
 
