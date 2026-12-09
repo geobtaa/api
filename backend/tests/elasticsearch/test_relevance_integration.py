@@ -668,8 +668,8 @@ async def test_incomplete_strict_results_never_trigger_partial_retrieval(catalog
     assert not relevance._matching_cache
 
 
-@pytest.mark.asyncio(loop_scope="function")
-async def test_year_filter_overlaps_in_results_facets_and_maps(catalog, monkeypatch):
+@pytest_asyncio.fixture(loop_scope="function")
+async def year_records(catalog, monkeypatch):
     from app.elasticsearch import index as indexer
 
     client, index = catalog
@@ -682,6 +682,8 @@ async def test_year_filter_overlaps_in_results_facets_and_maps(catalog, monkeypa
             "gbl_dateRange_drsim": ["1900-1910", "[1940-01-01T00:00:00Z TO 1960-12-31T23:59:59Z]"]
         },
         "indexed-year": {"gbl_indexYear_im": [1950]},
+        "issued": {"dct_issued_s": "1950-04-16"},
+        "title": {"dct_title_s": "Atlas of 1950"},
         "both": {"gbl_indexYear_im": [1930, 1950], "gbl_dateRange_drsim": ["1945-1955"]},
         "ongoing": {"gbl_dateRange_drsim": ["2000-02-29 to *"]},
         "early": {"gbl_dateRange_drsim": ["[* TO 1880]"]},
@@ -703,7 +705,11 @@ async def test_year_filter_overlaps_in_results_facets_and_maps(catalog, monkeypa
         )
         await client.index(index=index, id=record_id, document=doc)
     await client.indices.refresh(index=index)
+    return {"schema_provider_s": [provider]}
 
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_year_filter_overlaps_in_results_facets_and_maps(year_records):
     for bounds, expected in [
         ({"start": "1950", "end": "1950"}, {"intervals", "indexed-year", "both", "unbounded"}),
         ({"start": "1960", "end": "1965"}, {"intervals", "unbounded"}),
@@ -714,13 +720,46 @@ async def test_year_filter_overlaps_in_results_facets_and_maps(catalog, monkeypa
         ({"start": "invalid", "end": "1880"}, {"early", "unbounded"}),
         ({"start": "1960", "end": "1940"}, set()),
     ]:
-        filters = {"schema_provider_s": [provider], "year_range": bounds}
+        filters = {**year_records, "year_range": bounds}
         _, result = await run_query(None, include_filters=filters)
         assert {hit["_id"] for hit in result["hits"]["hits"]} == expected, bounds
         facets = await search.get_facet_values("gbl_resourceClass_sm", include_filters=filters)
         assert sum(bucket["doc_count"] for bucket in facets) == len(expected), bounds
         grid = await search.map_h3_aggregation(include_filters=filters)
         assert sum(count for _, count in grid["hexes"]) == len(expected), bounds
+
+
+@pytest.mark.asyncio(loop_scope="function")
+@pytest.mark.parametrize("version", ["legacy", "v2"])
+async def test_bare_keyword_year_in_results_facets_and_maps(year_records, monkeypatch, version):
+    monkeypatch.setenv("SEARCH_RELEVANCE_VERSION", version)
+    explicit = {"indexed-year", "issued", "both"}
+    overlap_only = {"intervals", "unbounded"}
+    for term, expected in [
+        ("1950", explicit | overlap_only | {"title"}),
+        ("1960", overlap_only),
+        ("1961", {"unbounded"}),
+        ("1920", {"unbounded"}),  # Between two intervals on the same record.
+    ]:
+        for query, advanced in [
+            (term, None),
+            (None, [{"op": "AND", "f": "all_fields", "q": term}]),
+        ]:
+            opts = {"include_filters": year_records, "adv_q": advanced}
+            _, result = await run_query(query, **opts)
+            hits = result["hits"]["hits"]
+            assert {hit["_id"] for hit in hits} == expected
+            if term == "1950":
+                scores = {hit["_id"]: hit["_score"] for hit in hits}
+                assert min(scores[k] for k in explicit) > max(scores[k] for k in overlap_only)
+            facets = await search.get_facet_values("gbl_resourceClass_sm", query=query, **opts)
+            assert [(b["key"], b["doc_count"]) for b in facets] == [("Maps", len(expected))]
+            grid = await search.map_h3_aggregation(q=query, **opts)
+            assert sum(count for _, count in grid["hexes"]) == len(expected)
+
+    for query in ('"1950"', "1950*", "atlas 1950", "1950-04-16"):
+        _, result = await run_query(query, include_filters=year_records)
+        assert overlap_only.isdisjoint(hit["_id"] for hit in result["hits"]["hits"])
 
 
 @pytest.mark.asyncio(loop_scope="function")
@@ -845,7 +884,7 @@ async def test_keyword_metadata_in_results_facets_and_maps(catalog, monkeypatch)
             _, result = await run_query(text, include_filters=filters, adv_q=advanced)
             assert [hit["_id"] for hit in result["hits"]["hits"]] == [mime_id]
 
-    for absent in ("1805", "1661", "2022", "2021-02-02"):
+    for absent in ('"1805"', "1661", "2022", "2021-02-02"):
         _, response = await run_query(absent, include_filters=filters)
         assert response["hits"]["total"]["value"] == 0
 

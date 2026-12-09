@@ -32,6 +32,8 @@ from .relevance import (
     relevance_version,
     resolve_groups,
     text_query,
+    with_keyword_year_overlap,
+    year_overlap_query,
 )
 from .relevance_fields import LANGUAGE_TERMS_FIELD, SEARCH_FIELD_WEIGHTS
 
@@ -203,16 +205,7 @@ def _build_year_range_filter(values: dict) -> dict | None:
     upper = min(bounds.get("lte", 2**31 - 1), 2**31 - 1)
     if lower > upper:
         return {"match_none": {}}
-    interval = {"gte": lower, "lte": upper}
-    return {
-        "bool": {
-            "should": [
-                {"range": {"gbl_indexYear_im": interval}},
-                {"range": {"coverage_year_range": interval}},
-            ],
-            "minimum_should_match": 1,
-        }
-    }
+    return year_overlap_query(lower, upper)
 
 
 def _build_exact_filter_clauses(
@@ -1051,7 +1044,7 @@ def _build_all_fields_query(query: str) -> dict:
     }
     if day_query:
         return {"bool": {"should": [text_query, day_query], "minimum_should_match": 1}}
-    return text_query
+    return with_keyword_year_overlap(query, text_query)
 
 
 def _build_advanced_query(adv_q: list) -> dict:
