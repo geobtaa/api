@@ -22,9 +22,9 @@ An **API key** is like a password that identifies who is making a request to our
 
 ## What are Service Tiers?
 
-A **service tier** determines how many requests per minute a user can make to the API. Different types of users have different needs, so we've created six tiers:
+A **service tier** determines how many requests per minute a user can make to the API. Different types of users have different needs, so the API offers seven tiers.
 
-### The Six Service Tiers
+### The Seven Service Tiers
 
 1. **BTAA Primary** (`btaa_primary`)
    - **Who**: The main BTAA Geoportal frontend application
@@ -46,13 +46,17 @@ A **service tier** determines how many requests per minute a user can make to th
    - **Limit**: 500 requests per minute
    - **Why**: These applications are important but may not need the same level of access as primary applications
 
-5. **General Registered** (`general_registered`)
+5. **BTAA Browser Origin** (`btaa_browser_origin`)
+   - For public browser applications with a registered HTTPS origin
+   - Each visitor IP gets 120 requests per minute for that registration
+
+6. **General Registered** (`general_registered`)
    - **Who**: External users who have registered and requested an API key
    - **Limit**: 100 requests per minute
    - **Why**: This provides good access for legitimate external users while preventing abuse
 
-6. **Anonymous** (`anonymous`)
-   - **Who**: Anyone using the API without an API key
+7. **Anonymous** (`anonymous`)
+   - **Who**: Anyone using the API without an API key or a matching origin registration
    - **Limit**: 10 requests per minute
    - **Why**: This allows casual browsing and testing, but encourages registration for serious use
 
@@ -93,31 +97,34 @@ https://api.example.com/api/v1/search?q=roads&api_key=your-api-key-here
 
 ### Browser applications with a registered origin
 
-A static site can use the BTAA Member Affiliated quota without putting a key in
-its JavaScript. An administrator registers the application's HTTPS origin,
-display name and owner email through `POST /api/v1/admin/api-key-origins`. The
-response contains the key ID. Administrators can use that ID to look up or
-deactivate the registration through the existing API key management endpoints.
+The **BTAA Browser Origin** tier gives each visitor IP **120 requests per
+minute** for a registered site. Visitors behind one public IP share that
+allowance across all projects on the origin. Visitors on other IPs have their
+own allowance.
 
-For cross-origin GET and HEAD requests to the public v1 API, the browser supplies
-the `Origin` header automatically. Each visitor IP gets the member-affiliated limit
-(default 500 requests per minute) for that registration. Visitors behind the
-same public IP share that allowance. An explicit API key takes precedence. Requests without a matching
-active registration follow the usual anonymous limits. IP allowlists apply only
-to explicit keys. Usage reports identify registered traffic by origin, including
-requests that receive a 429.
+An administrator registers the site's exact HTTPS origin (for example,
+`https://maps.example.edu`), display name and owner email through
+`POST /api/v1/admin/api-key-origins`. An origin includes the scheme, hostname
+and optional port. The response contains the key ID for managing or revoking
+the registration. The key stays on the server.
 
-The API caches registration matches and misses per worker for
-`API_KEY_TIER_CACHE_TTL_SECONDS` (default 60 seconds). Creating, updating or
-revoking a key clears the handling worker's cache. Other workers pick up changes
-within one TTL. Routes exempt from throttling skip registration lookup. CORS
+For cross-origin GET and HEAD requests to the public v1 API, the browser sends
+the `Origin` header automatically. An explicit API key takes precedence, and IP
+allowlists apply only to explicit keys. Requests without a key or matching
+registration use the anonymous limit. Clients can supply their own `Origin`
+header, so registrations meter public data. Protected endpoints require their
+own credentials.
+
+Each worker caches registration matches and misses separately from API key
+lookups. The origin cache holds up to 1,024 entries by default
+(`API_KEY_ORIGIN_CACHE_MAX_ENTRIES`) and evicts the oldest entry first. Both
+caches use `API_KEY_TIER_CACHE_TTL_SECONDS` (default 60 seconds). Creating,
+updating or revoking a key clears the handling worker's caches. Other workers
+pick up the change within one TTL.
+
+Usage reports label registered traffic by origin, including requests that
+receive a 429. Routes exempt from throttling skip registration lookup. CORS
 preflights consume no quota and produce no API usage record.
-
-Register the scheme, hostname and optional port, for example
-`https://maps.example.edu`. Requests from the same IP share the allowance across all projects on that origin.
-Browser origins omit paths and URL fragments. Clients outside a browser can supply
-their own Origin header, so the registration is only suitable for metering public
-data. Protected endpoints continue to require their own credentials.
 
 ### What Happens Without an API Key?
 
@@ -209,7 +216,7 @@ The admin endpoints are only accessible to authorized administrators and should 
 
 ### Q: Do I need an API key to use the API?
 
-**A**: No, but you'll be limited to 10 requests per minute. For serious use, we recommend registering for an API key.
+**A**: Anonymous visitors get 10 requests per minute per IP. Visitors to a registered browser application get 120 requests per minute per IP for that origin.
 
 ### Q: Can I share my API key with others?
 
@@ -256,7 +263,7 @@ Each user or application should have their own API key.
 - **API keys** identify who is using the API and enable fair access controls
 - **Service tiers** determine how many requests per minute you can make
 - **Rate limits** prevent any single user from overwhelming the system
-- **Six tiers** serve different user types, from unlimited (BTAA applications) to 10 requests/minute (anonymous users)
+- **Seven tiers** serve different user types, from unlimited (BTAA applications) to 10 requests/minute (anonymous users)
 - **Usage logging** helps us improve the service and understand how it's being used
 - **Admin tools** allow authorized staff to manage keys and tiers
 

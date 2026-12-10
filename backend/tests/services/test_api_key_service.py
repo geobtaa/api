@@ -194,6 +194,32 @@ class TestAPIKeyService:
         assert await api_key_service.get_origin_tier(origin) is None
         assert factory.call_count == 3
 
+    @pytest.mark.asyncio
+    async def test_origin_misses_cannot_evict_cached_api_key(self, api_key_service, monkeypatch):
+        monkeypatch.setattr(api_key_service_module, "API_KEY_TIER_CACHE_TTL_SECONDS", 60)
+        monkeypatch.setattr(api_key_service_module, "API_KEY_TIER_CACHE_MAX_ENTRIES", 1)
+        monkeypatch.setattr(api_key_service_module, "API_KEY_ORIGIN_CACHE_MAX_ENTRIES", 2)
+        key = "cached-test-key"
+        tier = {"tier_id": 3, "tier_name": "btaa_member_primary"}
+        api_key_service._set_cached_tier(api_key_service._cache_lookup_key(key), tier)
+
+        result = MagicMock()
+        result.mappings.return_value.one_or_none.return_value = None
+        session = AsyncMock()
+        session.execute.return_value = result
+        factory = MagicMock()
+        factory.return_value.__aenter__.return_value = session
+        monkeypatch.setattr(api_key_service_module, "async_session", factory)
+
+        for host in ("first", "second", "third", "second", "third"):
+            assert await api_key_service.get_origin_tier(f"https://{host}.example.edu") is None
+        assert session.execute.await_count == 3
+        assert await api_key_service.get_origin_tier("https://first.example.edu") is None
+        assert session.execute.await_count == 4
+
+        assert await api_key_service.validate_api_key(key) == tier
+        assert session.execute.await_count == 4
+
     def test_last_used_update_is_throttled(self, api_key_service, monkeypatch):
         """Repeated keyed requests should not force last_used_at writes every time."""
         now = 3000.0

@@ -23,13 +23,16 @@ API_KEY_LAST_USED_UPDATE_INTERVAL_SECONDS = float(
     os.getenv("API_KEY_LAST_USED_UPDATE_INTERVAL_SECONDS", "60")
 )
 API_KEY_TIER_CACHE_MAX_ENTRIES = int(os.getenv("API_KEY_TIER_CACHE_MAX_ENTRIES", "2048"))
+API_KEY_ORIGIN_CACHE_MAX_ENTRIES = int(os.getenv("API_KEY_ORIGIN_CACHE_MAX_ENTRIES", "1024"))
 
-_tier_cache: dict[str, tuple[float, Dict[str, Any]]] = {}
+_TierCache = dict[str, tuple[float, Dict[str, Any]]]
+_tier_cache: _TierCache = {}
+_origin_cache: _TierCache = {}
 _anonymous_tier_cache: tuple[float, Dict[str, Any]] | None = None
 _last_used_updates: dict[int, float] = {}
 
 
-ORIGIN_TIER = "btaa_member_affiliated"
+ORIGIN_TIER = "btaa_browser_origin"
 _DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 _HTTPS_ORIGIN = re.compile(
     rf"https://(?P<host>{_DNS_LABEL}(?:\.{_DNS_LABEL})*)(?::(?P<port>[0-9]{{1,5}}))?",
@@ -42,7 +45,7 @@ class OriginAlreadyRegistered(ValueError):
 
 
 class OriginTierConfigurationError(RuntimeError):
-    """Browser registration requires a finite, positive member-affiliated quota."""
+    """Browser registration requires a finite, positive quota on the BTAA Browser Origin tier."""
 
 
 def normalize_https_origin(value: str) -> str | None:
@@ -72,6 +75,28 @@ def _logging_key_hashes(key: str, salt: str):
     )
 
 
+def _read_cached_tier(cache: _TierCache, key: str) -> Optional[Dict[str, Any]]:
+    if API_KEY_TIER_CACHE_TTL_SECONDS <= 0:
+        return None
+    entry = cache.get(key)
+    if entry is None:
+        return None
+    expires_at, tier = entry
+    if expires_at <= time.monotonic():
+        cache.pop(key, None)
+        return None
+    return dict(tier)
+
+
+def _store_cached_tier(cache: _TierCache, key: str, tier: Dict[str, Any], max_entries: int) -> None:
+    if API_KEY_TIER_CACHE_TTL_SECONDS <= 0 or max_entries <= 0:
+        return
+    cache.pop(key, None)
+    while len(cache) >= max_entries:
+        cache.pop(next(iter(cache)))
+    cache[key] = (time.monotonic() + API_KEY_TIER_CACHE_TTL_SECONDS, dict(tier))
+
+
 class APIKeyService:
     """Service to handle API key operations (keys + tiers)."""
 
@@ -83,6 +108,7 @@ class APIKeyService:
         """
         global _anonymous_tier_cache
         _tier_cache.clear()
+        _origin_cache.clear()
         _last_used_updates.clear()
         _anonymous_tier_cache = None
 
@@ -150,35 +176,18 @@ class APIKeyService:
 
     @staticmethod
     def _get_cached_tier(cache_key: str, request_ip: Optional[str]) -> Optional[Dict[str, Any]]:
-        if API_KEY_TIER_CACHE_TTL_SECONDS <= 0:
+        tier = _read_cached_tier(_tier_cache, cache_key)
+        if tier is None or not APIKeyService._request_ip_allowed(
+            tier.get("allowed_ips"), request_ip
+        ):
             return None
-        cached = _tier_cache.get(cache_key)
-        if cached is None:
-            return None
-
-        expires_at, tier_info = cached
-        if expires_at <= time.monotonic():
-            _tier_cache.pop(cache_key, None)
-            return None
-        if not APIKeyService._request_ip_allowed(tier_info.get("allowed_ips"), request_ip):
-            return None
-        return dict(tier_info)
+        return tier
 
     @staticmethod
     def _set_cached_tier(cache_key: str, tier_info: Dict[str, Any]) -> None:
-        if API_KEY_TIER_CACHE_TTL_SECONDS <= 0:
-            return
-
-        now = time.monotonic()
-        # Expired entries are ignored on read. Evict in insertion order without
-        # scanning the entire cache on every previously unseen origin.
-        _tier_cache.pop(cache_key, None)
-        max_entries = max(API_KEY_TIER_CACHE_MAX_ENTRIES, 1)
-        while len(_tier_cache) >= max_entries:
-            oldest_key = next(iter(_tier_cache))
-            _tier_cache.pop(oldest_key, None)
-
-        _tier_cache[cache_key] = (now + API_KEY_TIER_CACHE_TTL_SECONDS, dict(tier_info))
+        _store_cached_tier(
+            _tier_cache, cache_key, tier_info, max(API_KEY_TIER_CACHE_MAX_ENTRIES, 1)
+        )
 
     @staticmethod
     def _get_cached_anonymous_tier() -> Optional[Dict[str, Any]]:
@@ -355,12 +364,11 @@ class APIKeyService:
                 return None
 
     async def get_origin_tier(self, origin: str) -> Optional[Dict[str, Any]]:
-        """Resolve a browser quota from active, finite member-affiliated registrations."""
+        """Resolve an active registration on the BTAA Browser Origin tier."""
         origin = normalize_https_origin(origin)
         if origin is None:
             return None
-        cache_key = f"origin:{origin}"
-        cached = self._get_cached_tier(cache_key, None)
+        cached = _read_cached_tier(_origin_cache, origin)
         if cached is not None:
             # An empty entry records a completed lookup with no matching registration.
             return cached or None
@@ -387,7 +395,7 @@ class APIKeyService:
             try:
                 row = (await session.execute(stmt)).mappings().one_or_none()
                 if row is None:
-                    self._set_cached_tier(cache_key, {})
+                    _store_cached_tier(_origin_cache, origin, {}, API_KEY_ORIGIN_CACHE_MAX_ENTRIES)
                     return None
 
                 key_id = row["api_key_id"]
@@ -403,7 +411,7 @@ class APIKeyService:
                 logger.exception("Could not resolve browser quota")
                 return None
         tier_info = dict(row)
-        self._set_cached_tier(cache_key, tier_info)
+        _store_cached_tier(_origin_cache, origin, tier_info, API_KEY_ORIGIN_CACHE_MAX_ENTRIES)
         return tier_info
 
     async def create_api_key(
@@ -429,7 +437,7 @@ class APIKeyService:
         if origin is not None:
             origin = normalize_https_origin(origin)
             if not origin or not owner_email or tier_name != ORIGIN_TIER:
-                raise ValueError("Expected an HTTPS origin, owner and member-affiliated tier")
+                raise ValueError(f"Expected an HTTPS origin, owner and the '{ORIGIN_TIER}' tier")
         async with async_session() as session:
             try:
                 # Resolve tier ID by name

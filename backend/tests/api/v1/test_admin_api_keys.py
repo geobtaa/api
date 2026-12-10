@@ -198,8 +198,8 @@ class TestAdminAPIKeysLifecycle:
         from app.api.v1.endpoint_modules import admin
         from app.services import api_key_service
 
-        monkeypatch.setattr(admin, "ORIGIN_TIER", "absent_member_tier")
-        monkeypatch.setattr(api_key_service, "ORIGIN_TIER", "absent_member_tier")
+        monkeypatch.setattr(admin, "ORIGIN_TIER", "absent_browser_tier")
+        monkeypatch.setattr(api_key_service, "ORIGIN_TIER", "absent_browser_tier")
         response = admin_client.post(
             "/api/v1/admin/api-key-origins",
             json={
@@ -223,14 +223,14 @@ class TestAdminAPIKeysLifecycle:
         assert created.json() == {
             "origin": origin,
             "key_id": key_id,
-            "tier_name": "btaa_member_affiliated",
+            "tier_name": "btaa_browser_origin",
         }
         assert admin_client.post(route, json=payload, auth=self.auth).status_code == 409
         listed = admin_client.get("/api/v1/admin/api-keys", auth=self.auth).json()["keys"]
         record = next(row for row in listed if row["id"] == key_id)
         assert (record["origin"], record["owner_email"]) == (origin, payload["owner_email"])
 
-        limiter = AsyncMock(return_value=(True, 499, 1800000000))
+        limiter = AsyncMock(return_value=(True, 119, 1800000000))
         monkeypatch.setattr(RateLimitService, "check_rate_limit", limiter)
         monkeypatch.setenv("RATE_LIMIT_ENABLED", "true")
         headers = {"Origin": origin, "X-Force-RateLimit": "1"}
@@ -245,13 +245,13 @@ class TestAdminAPIKeysLifecycle:
         usage.assert_not_awaited()
         for ip in ["192.0.2.1", "192.0.2.2"]:
             response = admin_client.get(url, headers={**headers, "X-Forwarded-For": ip})
-            assert response.headers["X-RateLimit-Limit"] == "500"
+            assert response.headers["X-RateLimit-Limit"] == "120"
             assert usage.await_args.kwargs["registered_origin"] == origin
             assert usage.await_args.kwargs["api_key_id"] == key_id
         bucket_a, bucket_b = [call.args[1] for call in limiter.await_args_list]
         assert bucket_a.endswith(":192.0.2.1")
         assert bucket_b == bucket_a.removesuffix("192.0.2.1") + "192.0.2.2"
-        assert limiter.await_args.args[0] == "btaa_member_affiliated"
+        assert limiter.await_args.args[0] == "btaa_browser_origin"
         assert limiter.await_args.args[1].startswith(record["key_hash"][:16])
 
         listed = admin_client.get("/api/v1/admin/api-keys", auth=self.auth).json()["keys"]
@@ -274,7 +274,7 @@ class TestAdminAPIKeysLifecycle:
         limited = admin_client.get(url, headers={**headers, "X-Forwarded-For": "192.0.2.1"})
         assert limited.status_code == 429
         assert usage.await_args.kwargs["registered_origin"] == origin
-        assert limited.headers["X-RateLimit-Limit"] == "500"
+        assert limited.headers["X-RateLimit-Limit"] == "120"
         assert limited.headers["X-RateLimit-Reset"] == str(reset)
         assert 0 < int(limited.headers["Retry-After"]) <= 35
         assert limited.json()["retry_after"] == int(limited.headers["Retry-After"])
@@ -282,7 +282,7 @@ class TestAdminAPIKeysLifecycle:
         assert "X-RateLimit-Remaining" in limited.headers["access-control-expose-headers"]
         other = admin_client.get(url, headers={**headers, "X-Forwarded-For": "192.0.2.2"})
         assert other.status_code == 200
-        assert other.headers["X-RateLimit-Limit"] == "500"
+        assert other.headers["X-RateLimit-Limit"] == "120"
         limiter.side_effect = None
         limiter.return_value = (True, 9, 1800000000)
         for extra in [{"Origin": origin + ".example.com"}, {"X-API-Key": "invalid"}]:
