@@ -4,6 +4,7 @@ Tests for the API key service.
 
 import hashlib
 import uuid
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -159,6 +160,39 @@ class TestAPIKeyService:
         cached_tier["requests_per_minute"] = 999
 
         assert api_key_service._get_cached_anonymous_tier()["requests_per_minute"] == 10
+
+    @pytest.mark.asyncio
+    async def test_origin_cache_expires_misses_and_invalidates_matches(
+        self, api_key_service, monkeypatch
+    ):
+        origin = "https://maps.example.edu"
+        now = 1000
+        monkeypatch.setattr(api_key_service_module, "API_KEY_TIER_CACHE_TTL_SECONDS", 60)
+        monkeypatch.setattr(api_key_service_module.time, "monotonic", lambda: now)
+        session = AsyncMock()
+        result = MagicMock()
+        result.mappings.return_value.one_or_none.return_value = None
+        session.execute.return_value = result
+        factory = MagicMock()
+        factory.return_value.__aenter__.return_value = session
+        monkeypatch.setattr(api_key_service_module, "async_session", factory)
+
+        assert await api_key_service.get_origin_tier(origin) is None
+        assert await api_key_service.get_origin_tier("https://MAPS.example.edu:443") is None
+        assert session.execute.await_count == 1
+
+        now += 61
+        tier = {"api_key_id": 42, "registered_origin": origin}
+        result.mappings.return_value.one_or_none.return_value = tier
+        assert await api_key_service.get_origin_tier(origin) == tier
+        assert await api_key_service.get_origin_tier(origin) == tier
+        assert factory.call_count == 2
+        session.commit.assert_awaited_once()
+
+        api_key_service.clear_cache()
+        result.mappings.return_value.one_or_none.return_value = None
+        assert await api_key_service.get_origin_tier(origin) is None
+        assert factory.call_count == 3
 
     def test_last_used_update_is_throttled(self, api_key_service, monkeypatch):
         """Repeated keyed requests should not force last_used_at writes every time."""

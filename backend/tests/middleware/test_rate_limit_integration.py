@@ -3,6 +3,7 @@ End-to-end tests for rate limiting middleware behavior.
 """
 
 from typing import Optional
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import FastAPI
@@ -10,6 +11,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.testclient import TestClient
 
 from app.middleware.rate_limit_middleware import RateLimitMiddleware
+from app.services.api_key_service import APIKeyService
 
 
 def _create_app() -> FastAPI:
@@ -199,6 +201,25 @@ class TestRateLimitMiddlewareIntegration:
         assert first.status_code == 200
         assert second.status_code == 200
         assert "X-RateLimit-Limit" not in first.headers
+
+    @pytest.mark.parametrize("asset", ["thumbnails", "static-map-assets"])
+    def test_immutable_asset_skips_origin_lookup(self, monkeypatch, asset):
+        lookup = AsyncMock()
+        monkeypatch.setattr(APIKeyService, "get_origin_tier", lookup)
+        monkeypatch.setattr(
+            APIKeyService,
+            "get_anonymous_tier",
+            AsyncMock(
+                return_value={
+                    "tier_id": 1,
+                    "tier_name": "anonymous",
+                    "requests_per_minute": 10,
+                }
+            ),
+        )
+        client = TestClient(_create_app())
+        client.get(f"/api/v1/{asset}/{'a' * 64}", headers={"Origin": "https://maps.example.edu"})
+        lookup.assert_not_awaited()
 
     def test_viewer_modules_do_not_consume_data_quota(self, rate_limited_client):
         for name in ("ogm-viewer.js", "p-BcGs8Z_L.js", "LercDecode.es.js"):

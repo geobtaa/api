@@ -3,6 +3,7 @@ Integration tests for admin API key and tier endpoints.
 """
 
 import os
+import time
 from typing import Dict
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -11,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.services.api_usage_log_service import APIUsageLogService
 from app.services.rate_limit_service import RateLimitService
 from db.migrations.initialize_api_tiers import initialize_api_tiers
 
@@ -192,6 +194,24 @@ class TestAdminAPIKeysLifecycle:
         key = next(k for k in list_resp.json()["keys"] if k["id"] == key_id)
         assert key["allowed_ips"] == ["192.168.1.100"]
 
+    def test_browser_registration_requires_configured_tier(self, admin_client, monkeypatch):
+        from app.api.v1.endpoint_modules import admin
+        from app.services import api_key_service
+
+        monkeypatch.setattr(admin, "ORIGIN_TIER", "absent_member_tier")
+        monkeypatch.setattr(api_key_service, "ORIGIN_TIER", "absent_member_tier")
+        response = admin_client.post(
+            "/api/v1/admin/api-key-origins",
+            json={
+                "origin": "https://maps.example.edu",
+                "name": "Maps",
+                "owner_email": "maps@example.edu",
+            },
+            auth=self.auth,
+        )
+        assert response.status_code == 409
+        assert "positive requests_per_minute" in error_detail(response)
+
     def test_registered_origin_quota(self, admin_client, monkeypatch):
         origin = f"https://app-{uuid4().hex}.example.edu"
         payload = {"origin": origin, "owner_email": "owner@example.edu", "name": "Member maps"}
@@ -215,18 +235,55 @@ class TestAdminAPIKeysLifecycle:
         monkeypatch.setenv("RATE_LIMIT_ENABLED", "true")
         headers = {"Origin": origin, "X-Force-RateLimit": "1"}
         url = "/api/v1/"
+        usage = AsyncMock()
+        monkeypatch.setattr(APIUsageLogService, "log_request", usage)
+        preflight = admin_client.options(
+            url, headers={**headers, "Access-Control-Request-Method": "GET"}
+        )
+        assert preflight.status_code == 200
+        limiter.assert_not_awaited()
+        usage.assert_not_awaited()
         for ip in ["192.0.2.1", "192.0.2.2"]:
             response = admin_client.get(url, headers={**headers, "X-Forwarded-For": ip})
             assert response.headers["X-RateLimit-Limit"] == "500"
-        assert limiter.await_args_list[0] == limiter.await_args_list[1]
+            assert usage.await_args.kwargs["registered_origin"] == origin
+            assert usage.await_args.kwargs["api_key_id"] == key_id
+        bucket_a, bucket_b = [call.args[1] for call in limiter.await_args_list]
+        assert bucket_a.endswith(":192.0.2.1")
+        assert bucket_b == bucket_a.removesuffix("192.0.2.1") + "192.0.2.2"
         assert limiter.await_args.args[0] == "btaa_member_affiliated"
         assert limiter.await_args.args[1].startswith(record["key_hash"][:16])
 
-        limiter.return_value = (False, 0, 1800000000)
-        limited = admin_client.get(url, headers=headers)
+        listed = admin_client.get("/api/v1/admin/api-keys", auth=self.auth).json()["keys"]
+        assert next(row for row in listed if row["id"] == key_id)["last_used_at"]
+        assert (
+            admin_client.patch(
+                f"/api/v1/admin/api-keys/{key_id}",
+                json={"allowed_ips": ["192.0.2.99"]},
+                auth=self.auth,
+            ).status_code
+            == 200
+        )
+
+        reset = int(time.time()) + 35
+
+        def check_bucket(tier, identifier, limit):
+            return (False, 0, reset) if identifier == bucket_a else (True, limit - 1, reset)
+
+        limiter.side_effect = check_bucket
+        limited = admin_client.get(url, headers={**headers, "X-Forwarded-For": "192.0.2.1"})
         assert limited.status_code == 429
+        assert usage.await_args.kwargs["registered_origin"] == origin
+        assert limited.headers["X-RateLimit-Limit"] == "500"
+        assert limited.headers["X-RateLimit-Reset"] == str(reset)
+        assert 0 < int(limited.headers["Retry-After"]) <= 35
+        assert limited.json()["retry_after"] == int(limited.headers["Retry-After"])
         assert "access-control-allow-origin" in limited.headers
         assert "X-RateLimit-Remaining" in limited.headers["access-control-expose-headers"]
+        other = admin_client.get(url, headers={**headers, "X-Forwarded-For": "192.0.2.2"})
+        assert other.status_code == 200
+        assert other.headers["X-RateLimit-Limit"] == "500"
+        limiter.side_effect = None
         limiter.return_value = (True, 9, 1800000000)
         for extra in [{"Origin": origin + ".example.com"}, {"X-API-Key": "invalid"}]:
             assert (

@@ -41,6 +41,10 @@ class OriginAlreadyRegistered(ValueError):
     """A client already owns the registration for this origin."""
 
 
+class OriginTierConfigurationError(RuntimeError):
+    """Browser registration requires a finite, positive member-affiliated quota."""
+
+
 def normalize_https_origin(value: str) -> str | None:
     """Accept a single HTTPS browser origin, including an optional non-default port."""
     if len(value) > 270:
@@ -166,10 +170,9 @@ class APIKeyService:
             return
 
         now = time.monotonic()
-        for key, (expires_at, _) in list(_tier_cache.items()):
-            if expires_at <= now:
-                _tier_cache.pop(key, None)
-
+        # Expired entries are ignored on read. Evict in insertion order without
+        # scanning the entire cache on every previously unseen origin.
+        _tier_cache.pop(cache_key, None)
         max_entries = max(API_KEY_TIER_CACHE_MAX_ENTRIES, 1)
         while len(_tier_cache) >= max_entries:
             oldest_key = next(iter(_tier_cache))
@@ -179,12 +182,13 @@ class APIKeyService:
 
     @staticmethod
     def _get_cached_anonymous_tier() -> Optional[Dict[str, Any]]:
+        global _anonymous_tier_cache
         if API_KEY_TIER_CACHE_TTL_SECONDS <= 0 or _anonymous_tier_cache is None:
             return None
 
         expires_at, tier_info = _anonymous_tier_cache
         if expires_at <= time.monotonic():
-            APIKeyService.clear_cache()
+            _anonymous_tier_cache = None
             return None
         return dict(tier_info)
 
@@ -350,18 +354,22 @@ class APIKeyService:
                 logger.error(f"Error getting tier for key: {e}", exc_info=True)
                 return None
 
-    async def get_origin_tier(
-        self, origin: str, request_ip: str | None
-    ) -> Optional[Dict[str, Any]]:
+    async def get_origin_tier(self, origin: str) -> Optional[Dict[str, Any]]:
         """Resolve a browser quota from active, finite member-affiliated registrations."""
         origin = normalize_https_origin(origin)
         if origin is None:
             return None
+        cache_key = f"origin:{origin}"
+        cached = self._get_cached_tier(cache_key, None)
+        if cached is not None:
+            # An empty entry records a completed lookup with no matching registration.
+            return cached or None
+
         stmt = (
             select(
                 api_keys.c.id.label("api_key_id"),
                 api_keys.c.key_hash,
-                api_keys.c.allowed_ips,
+                api_key_origins.c.origin.label("registered_origin"),
                 api_keys.c.tier_id,
                 api_service_tiers.c.tier_name,
                 api_service_tiers.c.requests_per_minute,
@@ -378,12 +386,25 @@ class APIKeyService:
         async with async_session() as session:
             try:
                 row = (await session.execute(stmt)).mappings().one_or_none()
+                if row is None:
+                    self._set_cached_tier(cache_key, {})
+                    return None
+
+                key_id = row["api_key_id"]
+                if self._last_used_update_due(key_id):
+                    await session.execute(
+                        api_keys.update()
+                        .where(api_keys.c.id == key_id)
+                        .values(last_used_at=datetime.utcnow())
+                    )
+                    await session.commit()
+                    self._remember_last_used_update(key_id)
             except Exception:
                 logger.exception("Could not resolve browser quota")
                 return None
-        if row is None or (row["allowed_ips"] and request_ip not in row["allowed_ips"]):
-            return None
-        return dict(row)
+        tier_info = dict(row)
+        self._set_cached_tier(cache_key, tier_info)
+        return tier_info
 
     async def create_api_key(
         self,
@@ -421,6 +442,11 @@ class APIKeyService:
                 tier = result.first()
 
                 if tier is None:
+                    if origin is not None:
+                        raise OriginTierConfigurationError(
+                            f"Configure the '{ORIGIN_TIER}' tier with a positive "
+                            "requests_per_minute limit"
+                        )
                     logger.error(f"Tier '{tier_name}' not found")
                     return None
 
@@ -473,11 +499,11 @@ class APIKeyService:
                     "tier_name": tier_name,
                 }
 
-            except OriginAlreadyRegistered:
+            except (OriginAlreadyRegistered, OriginTierConfigurationError):
                 await session.rollback()
                 raise
             except Exception:
-                logger.error("Error creating API key")
+                logger.exception("Error creating API key")
                 await session.rollback()
                 return None
 

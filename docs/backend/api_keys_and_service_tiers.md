@@ -100,12 +100,21 @@ response contains the key ID. Administrators can use that ID to look up or
 deactivate the registration through the existing API key management endpoints.
 
 For cross-origin GET and HEAD requests to the public v1 API, the browser supplies
-the `Origin` header automatically. Visitors share one quota for the registered
-application. An explicit API key takes precedence. Requests without a matching
-active registration follow the usual anonymous limits.
+the `Origin` header automatically. Each visitor IP gets the member-affiliated limit
+(default 500 requests per minute) for that registration. Visitors behind the
+same public IP share that allowance. An explicit API key takes precedence. Requests without a matching
+active registration follow the usual anonymous limits. IP allowlists apply only
+to explicit keys. Usage reports identify registered traffic by origin, including
+requests that receive a 429.
+
+The API caches registration matches and misses per worker for
+`API_KEY_TIER_CACHE_TTL_SECONDS` (default 60 seconds). Creating, updating or
+revoking a key clears the handling worker's cache. Other workers pick up changes
+within one TTL. Routes exempt from throttling skip registration lookup. CORS
+preflights consume no quota and produce no API usage record.
 
 Register the scheme, hostname and optional port, for example
-`https://maps.example.edu`. All projects on that origin share the allocation.
+`https://maps.example.edu`. Requests from the same IP share the allowance across all projects on that origin.
 Browser origins omit paths and URL fragments. Clients outside a browser can supply
 their own Origin header, so the registration is only suitable for metering public
 data. Protected endpoints continue to require their own credentials.

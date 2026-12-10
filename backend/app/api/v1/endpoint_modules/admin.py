@@ -23,7 +23,12 @@ from app.services.admin_service import (
     ResourceProcessingError,
     ResourceProcessingService,
 )
-from app.services.api_key_service import ORIGIN_TIER, APIKeyService, OriginAlreadyRegistered
+from app.services.api_key_service import (
+    ORIGIN_TIER,
+    APIKeyService,
+    OriginAlreadyRegistered,
+    OriginTierConfigurationError,
+)
 from app.services.bridge_sync.batched import normalize_batch_size, normalize_resource_scope
 from app.services.bridge_sync.repository import BridgeSyncRepository
 from app.services.cache_service import CacheService
@@ -360,7 +365,7 @@ async def create_api_key(
 
 @router.post("/api-key-origins", status_code=201)
 async def register_api_key_origin(request: RegisterAPIKeyOriginRequest):
-    """Register a public application's shared quota. The key stays on the server."""
+    """Register a public application for per-IP browser quotas. The key stays on the server."""
     try:
         result = await api_key_service.create_api_key(
             tier_name=ORIGIN_TIER,
@@ -368,6 +373,8 @@ async def register_api_key_origin(request: RegisterAPIKeyOriginRequest):
             origin=request.origin,
             owner_email=request.owner_email,
         )
+    except OriginTierConfigurationError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except OriginAlreadyRegistered as exc:
         raise HTTPException(status_code=409, detail="Origin already registered") from exc
     except ValueError as exc:

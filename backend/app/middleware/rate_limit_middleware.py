@@ -111,7 +111,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             api_key is None
             and request.method in {"GET", "HEAD"}
             and request.url.path.startswith("/api/v1/")
-            and not request.url.path.startswith("/api/v1/admin")
+            and skip_rate_limit_reason is None
         ):
             origins = request.headers.getlist("origin")
             if len(origins) == 1:
@@ -126,7 +126,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         tier_name = tier_info["tier_name"]
         requests_per_minute = tier_info["requests_per_minute"]
 
-        # Registered visitors share the key's quota. Anonymous visitors share an IP quota.
         identifier = self._get_identifier(request, tier_info)
 
         # Check rate limit (skip check for unlimited tiers)
@@ -146,12 +145,14 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                         request=request,
                         tier_id=tier_id,
                         api_key_id=api_key_id,
+                        registered_origin=tier_info.get("registered_origin"),
                         response_time_ms=0,  # Request was blocked before processing
                         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                     )
                 except Exception as e:
                     logger.error(f"Error logging rate-limited request: {e}")
 
+                retry_after = max(0, reset_time - int(time.time()))
                 response = JSONResponse(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                     content={
@@ -159,14 +160,14 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                         "message": (
                             f"Rate limit of {requests_per_minute} requests per minute exceeded"
                         ),
-                        "retry_after": reset_time,
+                        "retry_after": retry_after,
                     },
                 )
                 # Add rate limit headers
                 response.headers["X-RateLimit-Limit"] = str(requests_per_minute)
                 response.headers["X-RateLimit-Remaining"] = "0"
                 response.headers["X-RateLimit-Reset"] = str(reset_time)
-                response.headers["Retry-After"] = str(reset_time)
+                response.headers["Retry-After"] = str(retry_after)
                 return response
 
         # Track request start time for response time calculation
@@ -209,6 +210,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                     request=request,
                     tier_id=tier_id,
                     api_key_id=api_key_id,
+                    registered_origin=tier_info.get("registered_origin"),
                     response_time_ms=response_time_ms,
                     status_code=response.status_code,
                     verified_key_hashes=tier_info.get("logging_key_hashes")
@@ -276,7 +278,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             )
 
         elif origin:
-            tier_info = await self.api_key_service.get_origin_tier(origin, request_ip)
+            tier_info = await self.api_key_service.get_origin_tier(origin)
             if tier_info:
                 return tier_info
 
@@ -285,6 +287,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
     def _get_identifier(self, request: Request, tier_info: dict) -> str:
         """Get identifier for rate limiting (key hash or IP address)."""
+        if tier_info.get("registered_origin"):
+            return f"{tier_info['key_hash']}:{self._extract_ip_address(request) or 'unknown'}"
         if "key_hash" in tier_info:
             return tier_info["key_hash"]
 
