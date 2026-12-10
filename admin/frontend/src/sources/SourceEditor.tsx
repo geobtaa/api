@@ -82,6 +82,7 @@ export function SourcePage({
                           <CatalogDeletion
                             kind="sources"
                             ids={[item.source_id]}
+                            title={item.title}
                           />
                         )}
                         {item.landing_page && (

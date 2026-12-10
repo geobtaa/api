@@ -62,7 +62,9 @@ on those receipts because they were absent from the recorded response.
 On a Source, Set, or Resource detail page, choose **Delete**. To delete a batch,
 select records on the browse page and choose **Delete selected**. For Sources
 and Sets, GEOMG counts the affected Sets and Resources before confirmation.
-The default deletes only the selected records. Their children keep their IDs,
+The confirmation names the record on detail pages. When related records exist
+and staff have permission, an unchecked **Also delete** option shows their
+counts. Leave it unchecked to delete only the selection. Related records keep their IDs,
 metadata, and ownership links and remain accessible. The cascade option also
 deletes the owned descendants, including Resources below a previously deleted
 Set. A Set representative owned by another Set is outside the cascade.
