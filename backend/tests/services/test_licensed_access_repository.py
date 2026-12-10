@@ -10,6 +10,9 @@ def test_institution_name_for_legacy_numeric_code():
     assert institution_name_for_code("11") == "The Ohio State University"
     assert institution_name_for_code("14") == "Rutgers University-New Brunswick"
     assert institution_name_for_code("15") == "Northwestern"
+    assert institution_name_for_code("16") == "University of Washington"
+    assert institution_name_for_code("17") == "University of Oregon"
+    assert institution_name_for_code("18") == "University of Southern California"
 
 
 def test_institution_name_for_short_code():
