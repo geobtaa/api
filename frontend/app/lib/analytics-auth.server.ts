@@ -10,7 +10,7 @@ export const analyticsHeaders = {
 export async function requireAnalyticsSession(request: Request) {
   let response: Response;
   try {
-    response = await serverFetch('/analytics/auth/session', {
+    response = await serverFetch('/auth/session', {
       headers: { Cookie: request.headers.get('cookie') ?? '' },
       cache: 'no-store',
     });
@@ -29,23 +29,32 @@ export async function requireAnalyticsSession(request: Request) {
       }
     );
   }
+  if (response.status === 403)
+    throw new Response(
+      'Analytics access is not authorized. Contact the project team.',
+      {
+        status: 403,
+        headers: analyticsHeaders,
+      }
+    );
   if (!response.ok)
     throw new Response('Analytics sign-in is temporarily unavailable', {
       status: 503,
       headers: analyticsHeaders,
     });
-  return response.json() as Promise<{ authenticated: boolean }>;
+  const session = (await response.json()) as {
+    authenticated: boolean;
+    permissions: string[];
+  };
+  if (!session.permissions?.includes('analytics:view'))
+    throw new Response(
+      'Analytics access is not authorized. Contact the project team.',
+      {
+        status: 403,
+        headers: analyticsHeaders,
+      }
+    );
+  return session;
 }
 
-export function safeNext(value: string | null) {
-  if (!value || !/^\/analytics(?:\/|\?|$)/.test(value)) return '/analytics';
-  const url = new URL(value, 'https://local.invalid');
-  if (
-    value.includes('\\') ||
-    url.origin !== 'https://local.invalid' ||
-    !/^\/analytics(?:\/|$)/.test(url.pathname) ||
-    url.pathname === '/analytics/login'
-  )
-    return '/analytics';
-  return url.pathname + url.search;
-}
+export { safeNext } from '../../src/utils/authReturnPath';

@@ -88,7 +88,8 @@ export default function Root() {
             turnstilePreview={turnstilePreview}
           >
             {isGoogleTagManagerEnabled &&
-              !location.pathname.startsWith('/analytics') && (
+              !location.pathname.startsWith('/analytics') &&
+              !location.pathname.startsWith('/auth/') && (
                 <GoogleTagManager
                   containerId={GOOGLE_TAG_MANAGER_ID}
                   locationKey={location.key}

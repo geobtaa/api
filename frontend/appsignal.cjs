@@ -1,4 +1,10 @@
 const { Appsignal } = require('@appsignal/nodejs');
+const { HttpInstrumentation } = require('@opentelemetry/instrumentation-http');
+const morgan = require('morgan');
+// The stock server logger otherwise records OAuth codes and invitation query strings.
+morgan.token('url', (req) => (req.originalUrl || req.url || '').split('?')[0]);
+const privateAuthPath = (url = '') =>
+  /^\/(?:auth(?:\/|$)|api\/v1\/auth(?:\/|$))/.test(url);
 const { RemixInstrumentation } = require('opentelemetry-instrumentation-remix');
 
 function envFirst(...names) {
@@ -64,5 +70,24 @@ new Appsignal({
     'APPSIGNAL_IGNORE_ERRORS'
   ),
   opentelemetryPort: envInt('APPSIGNAL_FRONTEND_OPENTELEMETRY_PORT', '8100'),
-  additionalInstrumentations: [new RemixInstrumentation()],
+  filterParameters: [
+    'code',
+    'state',
+    'token',
+    'client_secret',
+    'password',
+    'access_token',
+    'id_token',
+    'refresh_token',
+  ],
+  sendSessionData: false,
+  requestHeaders: [],
+  disableDefaultInstrumentations: ['@opentelemetry/instrumentation-http'],
+  additionalInstrumentations: [
+    new HttpInstrumentation({
+      ignoreIncomingRequestHook: (req) => privateAuthPath(req.url),
+      ignoreOutgoingRequestHook: (req) => privateAuthPath(req.path),
+    }),
+    new RemixInstrumentation(),
+  ],
 });

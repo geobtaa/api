@@ -9,16 +9,9 @@ import { AnalyticsHeader } from '../../src/components/analytics/AnalyticsHeader'
 import { primaryCtaClass } from '../../src/styles/cta';
 import '../../src/styles/analytics.css';
 import '../../src/styles/analytics-login.css';
-import {
-  Form,
-  data,
-  redirect,
-  useActionData,
-  useNavigation,
-  type ActionFunctionArgs,
-} from 'react-router';
-import { serverFetch } from '../lib/server-api';
+import { Form, data, useSearchParams } from 'react-router';
 import { analyticsHeaders } from '../lib/analytics-auth.server';
+import { safeNext } from '../../src/utils/authReturnPath';
 
 export const headers = () => analyticsHeaders;
 export const meta = () => [
@@ -28,72 +21,18 @@ export const meta = () => [
 export function loader() {
   return data(null, { headers: analyticsHeaders });
 }
-export async function action({ request }: ActionFunctionArgs) {
-  if (
-    request.headers.get('origin') !==
-    new URL(
-      process.env.ANALYTICS_BASE_URL ||
-        process.env.APPLICATION_URL ||
-        request.url
-    ).origin
-  )
-    throw new Response('Invalid request origin', {
-      status: 403,
-      headers: analyticsHeaders,
-    });
-  const form = await request.formData();
-  const intent = form.get('intent');
-  if (intent !== 'password' && intent !== 'logout')
-    throw new Response('Invalid action', {
-      status: 400,
-      headers: analyticsHeaders,
-    });
-  let response: Response;
-  try {
-    response = await serverFetch(`/analytics/auth/${intent}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Origin: request.headers.get('origin')!,
-        Cookie: request.headers.get('cookie') ?? '',
-      },
-      body: JSON.stringify(
-        intent === 'password' ? { password: form.get('password') } : {}
-      ),
-    });
-  } catch {
-    return data(
-      { error: 'Sign-in is temporarily unavailable. Please try again.' },
-      { status: 503, headers: analyticsHeaders }
-    );
-  }
-  if (!response.ok) {
-    const error =
-      response.status === 401
-        ? 'That password isn’t correct. Please try again.'
-        : response.status === 429
-          ? 'Too many sign-in attempts. Please try again in 15 minutes.'
-          : response.status === 422
-            ? 'Enter the analytics password.'
-            : 'Sign-in is temporarily unavailable. Please try again.';
-    // Never return the submitted password or backend error details to the page.
-    return data(
-      { error },
-      { status: response.status, headers: analyticsHeaders }
-    );
-  }
-  const headers = new Headers(analyticsHeaders);
-  const cookie = response.headers.get('set-cookie');
-  if (cookie) headers.set('Set-Cookie', cookie);
-  return redirect(
-    intent === 'logout' ? '/analytics/login' : '/analytics?welcome=1',
-    { headers }
-  );
-}
 
 export default function AnalyticsLogin() {
-  const result = useActionData<typeof action>();
-  const busy = useNavigation().state !== 'idle';
+  const [params] = useSearchParams();
+  const errors: Record<string, string> = {
+    access:
+      'Access requires an invitation and sign-in through the specified institution. Reopen your invitation or contact the project team.',
+    busy: 'Too many sign-in attempts. Please try again shortly.',
+    unavailable: 'Sign-in is temporarily unavailable. Please try again.',
+    signin:
+      'Sign-in was cancelled, expired, or could not be verified. Please try again.',
+  };
+  const error = errors[params.get('error') ?? ''];
   return (
     <div className="analytics-page analytics-login flex min-h-screen flex-col bg-gray-50">
       <AnalyticsHeader />
@@ -119,15 +58,16 @@ export default function AnalyticsLogin() {
               id="analytics-login-heading"
               className="text-xl font-semibold text-gray-900"
             >
-              Enter the analytics password
+              Sign in with your institution
             </h2>
             <p
-              id="analytics-password-help"
+              id="analytics-signin-help"
               className="mb-6 mt-2 text-sm leading-6 text-gray-600"
             >
-              Use the password shared with you by the project team.
+              Use your campus account through CILogon. New members need an
+              invitation from the project team.
             </p>
-            {result?.error && (
+            {error && (
               <div
                 role="alert"
                 className="mb-6 flex items-start gap-3 rounded-md border border-red-200 bg-red-50 p-4 text-sm leading-6 text-red-700"
@@ -136,33 +76,30 @@ export default function AnalyticsLogin() {
                   aria-hidden="true"
                   className="mt-1 h-4 w-4 shrink-0"
                 />
-                <p>{result.error}</p>
+                <p>{error}</p>
               </div>
             )}
-            <Form method="post" aria-busy={busy}>
-              <input type="hidden" name="intent" value="password" />
-              <label
-                htmlFor="analytics-password"
-                className="block text-sm font-medium text-gray-900"
-              >
-                Password
-              </label>
+            {params.get('invited') === '1' && (
+              <p role="status" className="mb-4">
+                Your invitation is ready. Sign in through the institution
+                specified in your invitation.
+              </p>
+            )}
+            {params.get('logged_out') === '1' && (
+              <p role="status" className="mb-4">
+                You are signed out of the Geoportal. Your campus account may
+                still be signed in.
+              </p>
+            )}
+            <Form method="post" action="/auth/cilogon/start" reloadDocument>
               <input
-                id="analytics-password"
-                name="password"
-                type="password"
-                required
-                autoComplete="current-password"
-                maxLength={1024}
-                aria-describedby="analytics-password-help"
-                className="mb-5 mt-2 w-full rounded-md border border-gray-300 bg-white px-3 py-3 text-base text-gray-900 focus:border-brand-active focus:outline-none focus:ring-2 focus:ring-brand-active"
+                type="hidden"
+                name="next"
+                value={safeNext(params.get('next'))}
               />
-              <button
-                disabled={busy}
-                className={`${primaryCtaClass} min-h-11 justify-center disabled:cursor-wait disabled:opacity-60`}
-              >
+              <button className={`${primaryCtaClass} min-h-11 justify-center`}>
                 <LockKeyhole aria-hidden="true" className="h-4 w-4" />
-                {busy ? 'Signing in…' : 'Sign in'}
+                Sign in with your institution
               </button>
             </Form>
             <p className="mt-5 text-sm leading-6 text-gray-500">
@@ -182,11 +119,11 @@ export default function AnalyticsLogin() {
             </h2>
             <p className="mt-3 text-sm leading-6 text-gray-600">
               Analytics are available to members and collaborators of the
-              Geospatial Information Network. Please keep the shared password
-              within your review group.
+              Geospatial Information Network who have been invited by the
+              project team. Invitations are personal and must not be forwarded.
             </p>
             <p className="mt-4 text-sm leading-6 text-gray-600">
-              Need the password or help signing in?{' '}
+              Need an invitation or help signing in?{' '}
               <a
                 href="/feedback"
                 className="font-medium text-brand-active underline underline-offset-4 hover:text-brand focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-active"

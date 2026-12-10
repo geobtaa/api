@@ -1950,3 +1950,10 @@ analytics-evidence: ## Generate screened evidence for existing analytics snapsho
 
 analytics-evidence-check: ## Reproduce and verify evidence packets without changing published files
 	python backend/scripts/export_analytics_evidence.py frontend/private-analytics-reports --check $(if $(ARCHIVES),--archives $(ARCHIVES),)
+
+.PHONY: auth-manage test-auth
+auth-manage: ## Manage local application identities and invitations (AUTH_ARGS)
+	cd backend && python scripts/manage_application_auth.py $(AUTH_ARGS)
+
+test-auth: ## Test application authentication without external identity or email services
+	cd backend && BTAA_SKIP_TEST_DB=1 REDIS_PORT=1 python -m pytest --tb=short tests/services/test_analytics_auth.py tests/services/test_cilogon.py tests/scripts/test_manage_application_auth.py tests/services/test_auth_postgres.py

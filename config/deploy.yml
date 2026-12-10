@@ -89,6 +89,10 @@ registry:
 # ───────────────── ENV passed into *every* container ────────────────
 env:
   clear:
+    AUTH_NAMESPACE: "<%= ENV.fetch('AUTH_NAMESPACE', '') %>"
+    CILOGON_CLIENT_ID: "<%= ENV.fetch('CILOGON_CLIENT_ID', '') %>"
+    AUTH_EMAIL_FROM: "<%= ENV.fetch('AUTH_EMAIL_FROM', '') %>"
+    AUTH_EMAIL_DELIVERY: "<%= ENV.fetch('AUTH_EMAIL_DELIVERY', 'smtp') %>"
     ELASTICSEARCH_URL:     http://btaa-geospatial-api-elasticsearch:9200
     REDIS_HOST:            btaa-geospatial-api-redis
     REDIS_PORT:            "6379"
@@ -176,8 +180,8 @@ env:
     - OPENAI_MODEL
     - ADMIN_USERNAME
     - ADMIN_PASSWORD
-<% if ENV.fetch('ANALYTICS_PASSWORD', '').strip != '' %>
-    - ANALYTICS_PASSWORD
+<% if ENV.fetch('CILOGON_CLIENT_SECRET', '').strip != '' %>
+    - CILOGON_CLIENT_SECRET
 <% end %>
     - BTAA_GEOSPATIAL_API_KEY
     - TURNSTILE_SECRET_KEY

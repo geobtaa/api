@@ -76,6 +76,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             logger.debug("Rate limiting bypassed for tests (DISABLE_RATE_LIMIT_FOR_TESTS=true)")
             return await call_next(request)
 
+        # Auth endpoints have their own budget; never put OAuth bodies/queries in usage logs.
+        if request.url.path.startswith("/api/v1/auth/"):
+            return await call_next(request)
+
         # Extract API key from header or query parameter
         api_key = self._extract_api_key(request)
 

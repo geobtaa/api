@@ -1,174 +1,359 @@
-from unittest.mock import Mock
+"""Access boundary tests using a real SQL repository and in-memory Redis adapter."""
+
+import time
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import redis
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select, update
+from sqlalchemy.pool import StaticPool
 
-from app.api.v1.endpoint_modules.analytics_auth import router
 from app.api.v1.endpoint_modules.analytics_reports import router as reports_router
-from app.services import analytics_auth as auth
+from app.api.v1.endpoint_modules.application_auth import router
+from app.services import application_auth as auth
+from app.services import auth_membership as membership
+from app.services import cilogon
+from app.services.feedback_service import FeedbackDeliveryUnavailable
+from db.auth_models import audit, invitations, metadata, users
 
 
 class MemoryStore:
     def __init__(self):
         self.values = {}
-        self.ttls = {}
+        self.expiries = {}
 
     def set(self, key, value, ex):
         self.values[key] = value
-        self.ttls[key] = ex
+        self.expiries[key] = time.time() + ex
 
     def get(self, key):
+        if self.expiries.get(key, 0) <= time.time():
+            self.delete(key)
         return self.values.get(key)
 
     def getdel(self, key):
-        return self.values.pop(key, None)
+        value = self.get(key)
+        self.delete(key)
+        return value
 
     def delete(self, key):
         self.values.pop(key, None)
 
     def eval(self, script, numkeys, key, ttl):
-        self.values[key] = self.values.get(key, 0) + 1
-        self.ttls[key] = ttl
-        return self.values[key]
-
-
-PASSWORD = "a-long-test-only-password-123"
+        n = int(self.get(key) or 0) + 1
+        self.set(key, str(n), ttl)
+        return n
 
 
 @pytest.fixture
 def setup(monkeypatch):
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    metadata.create_all(engine)
     store = MemoryStore()
+    monkeypatch.setattr(auth, "engine", lambda: engine)
     monkeypatch.setattr(auth, "store", lambda: store)
-    monkeypatch.setenv("ANALYTICS_PASSWORD", PASSWORD)
-    monkeypatch.setenv("ANALYTICS_BASE_URL", "https://testserver")
+    monkeypatch.setenv("AUTH_NAMESPACE", "test")
+    monkeypatch.setenv("AUTH_BASE_URL", "https://testserver")
+    monkeypatch.setenv("AUTH_EMAIL_FROM", "test@example.org")
+    monkeypatch.setenv("CILOGON_CLIENT_ID", "test-client")
+    monkeypatch.setenv("CILOGON_CLIENT_SECRET", "test-secret")
+    messages = []
+    monkeypatch.setattr(
+        membership, "deliver_email", lambda msg, mode: messages.append(msg) or {"sent": True}
+    )
+    monkeypatch.setattr(
+        cilogon,
+        "authorization_url",
+        lambda flow, state: "https://cilogon.org/authorize?state=" + state,
+    )
+    monkeypatch.setattr(
+        cilogon,
+        "exchange",
+        lambda code, flow: {
+            "iss": cilogon.ISSUER,
+            "sub": "person-1",
+            "idp": "urn:campus:example",
+        },
+    )
     app = FastAPI()
     app.include_router(router)
     app.include_router(reports_router)
-    return TestClient(
+
+    @app.get("/reports", dependencies=[Depends(auth.require_permission("analytics:view"))])
+    def reports():
+        return {"private": True}
+
+    @app.get("/admin", dependencies=[Depends(auth.require_permission("resources:write"))])
+    def admin():
+        return {}
+
+    client = TestClient(
         app, base_url="https://testserver", headers={"Origin": "https://testserver"}
-    ), store
+    )
+    yield client, engine, store, messages
+    engine.dispose()
 
 
-def login(client, password=PASSWORD):
-    return client.post("/analytics/auth/password", json={"password": password})
+def invite(setup):
+    client, _, _, messages = setup
+    result = membership.send_invitation("member@example.edu", "urn:campus:example", "maintainer")
+    url = messages[-1].get_content().split("Open ")[1].split("\n")[0]
+    token = parse_qs(urlsplit(url).query)["token"][0]
+    assert client.post("/auth/invite", json={"token": token}).status_code == 200
+    return result, token
 
 
-def test_password_session_rotation_expiry_and_logout(setup):
-    client, store = setup
-    assert client.get("/analytics/auth/session").status_code == 401
-    response = login(client)
-    assert response.status_code == 200
-    assert response.headers["cache-control"] == "private, no-store"
-    cookie = response.headers["set-cookie"]
-    assert all(part in cookie for part in ["HttpOnly", "Secure", "SameSite=lax", "Max-Age=86400"])
+def start(client, next="/analytics"):
+    response = client.post("/auth/cilogon/start", json={"next": next})
+    assert response.status_code == 200, response.text
+    return parse_qs(urlsplit(response.json()["redirect"]).query)["state"][0]
+
+
+def login(setup):
+    invite(setup)
+    client = setup[0]
+    state = start(client)
+    response = client.post("/auth/cilogon/callback", json={"state": state, "code": "valid"})
+    assert response.status_code == 200, response.text
+    return response
+
+
+def test_enrollment_session_permissions_logout(setup):
+    client, engine, store, _ = setup
+    assert client.get("/reports").status_code == 401
+    response = login(setup)
+    cookies = response.headers.get_list("set-cookie")
+    assert len(cookies) == 4
+    assert all("HttpOnly" in c and "Secure" in c and "SameSite=lax" in c for c in cookies)
     token = client.cookies.get(auth.COOKIE)
-    key = "analytics:session:" + auth.digest(token)
-    assert token not in store.values and PASSWORD not in str(store.values)
-    assert store.ttls[key] == 86400
-    assert client.get("/analytics/auth/session").json() == {"authenticated": True}
-    assert login(client).status_code == 200
-    assert key not in store.values
-    assert client.cookies.get(auth.COOKIE) != token
-    current = "analytics:session:" + auth.digest(client.cookies.get(auth.COOKIE))
-    store.delete(current)
-    assert client.get("/analytics/auth/session").status_code == 401
-    login(client)
-    response = client.post("/analytics/auth/logout")
-    assert "Max-Age=0" in response.headers["set-cookie"]
-    assert client.get("/analytics/auth/session").status_code == 401
-    assert not any(key.startswith("analytics:session:") for key in store.values)
+    assert token not in str(store.values)
+    session = client.get("/auth/session").json()
+    assert session["permissions"] == ["analytics:view"]
+    assert client.get("/reports").status_code == 200
+    assert client.get("/admin").status_code == 403
+    # Provider omits name and email; neither is required for identity binding.
+    with engine.connect() as conn:
+        row = conn.execute(select(users)).mappings().one()
+        assert row["email"] is None
+        assert conn.execute(select(audit)).first()
+    assert client.post("/auth/logout").status_code == 200
+    assert client.get("/reports").status_code == 401
 
 
-@pytest.mark.parametrize("password", ["wrong", PASSWORD.upper(), PASSWORD + " ", "🔒" * 20])
-def test_wrong_password_denies_access(setup, password):
-    client, store = setup
-    response = login(client, password)
-    assert response.status_code == 401
-    assert "set-cookie" not in response.headers
-    assert not any(key.startswith("analytics:session:") for key in store.values)
-
-
-def test_unicode_password_matches_exactly(setup, monkeypatch):
-    client, _ = setup
-    secret = "library-review-password-🔒-é"
-    monkeypatch.setenv("ANALYTICS_PASSWORD", secret)
-    assert login(client, secret).status_code == 200
-    assert login(client, secret + " ").status_code == 401
-    assert login(client, secret.replace("é", "e")).status_code == 401
-
-
-def test_password_rotation_revokes_existing_sessions(setup, monkeypatch):
-    client, _ = setup
-    login(client)
-    monkeypatch.setenv("ANALYTICS_PASSWORD", "another-long-test-password-456")
-    assert client.get("/analytics/auth/session").status_code == 401
-    assert login(client).status_code == 401
-    assert login(client, "another-long-test-password-456").status_code == 200
-
-
-@pytest.mark.parametrize("secret", ["", "short"])
-def test_unconfigured_password_fails_closed(setup, monkeypatch, secret):
-    client, _ = setup
-    login(client)
-    monkeypatch.setenv("ANALYTICS_PASSWORD", secret)
-    assert login(client).status_code == 503
-    assert client.get("/analytics/auth/session").status_code == 503
-
-
-def test_rate_limit_cannot_be_bypassed_using_forwarded_headers(setup):
-    client, _ = setup
-    for i in range(30):
-        response = client.post(
-            "/analytics/auth/password",
-            json={"password": "wrong"},
-            headers={"X-Forwarded-For": f"192.0.2.{i}"},
-        )
-        assert response.status_code == 401
-    response = login(client)
-    assert response.status_code == 429
-    assert response.headers["retry-after"] == "900"
-
-
-def test_redis_failure_denies_access(setup, monkeypatch):
-    client, store = setup
-    login(client)
-    monkeypatch.setattr(auth, "store", Mock(side_effect=redis.RedisError))
-    assert login(client).status_code == 503
-    assert client.get("/analytics/auth/session").status_code == 503
-    assert client.post("/analytics/auth/logout").status_code == 503
-
-
-@pytest.mark.parametrize("path", ["password", "logout"])
-def test_cross_origin_posts_are_rejected(setup, path):
-    client, _ = setup
+def test_revocation_and_reenable_do_not_revive_sessions(setup):
+    client = setup[0]
+    login(setup)
+    user_id = client.get("/auth/session").json()["user"]["id"]
+    membership.manage_user(user_id, "revoke", "maintainer")
+    assert client.get("/reports").status_code in (401, 403)
+    membership.manage_user(user_id, "grant", "maintainer")
+    assert client.get("/reports").status_code == 401
+    state = start(client)
     assert (
-        client.post(
-            "/analytics/auth/" + path,
-            json={"password": PASSWORD},
-            headers={"Origin": "https://evil.example"},
-        ).status_code
+        client.post("/auth/cilogon/callback", json={"state": state, "code": "valid"}).status_code
+        == 200
+    )
+    membership.manage_user(user_id, "disable", "maintainer")
+    assert client.get("/reports").status_code == 403
+    membership.manage_user(user_id, "enable", "maintainer")
+    assert client.get("/reports").status_code == 401
+
+
+def test_scanner_does_not_consume_invitation_and_replay_fails(setup):
+    client, engine, _, _ = setup
+    _, token = invite(setup)
+    assert client.post("/auth/invite", json={"token": token}).status_code == 200
+    with engine.connect() as conn:
+        assert conn.execute(select(invitations.c.redeemed_by)).scalar() is None
+    state = start(client, "/analytics-reports/manifest.json")
+    response = client.post("/auth/cilogon/callback", json={"state": state, "code": "valid"})
+    assert response.json()["next"] == "/analytics-reports/manifest.json"
+    assert (
+        client.post("/auth/cilogon/callback", json={"state": state, "code": "valid"}).status_code
+        == 400
+    )
+    assert client.post("/auth/invite", json={"token": token}).status_code == 403
+
+
+@pytest.mark.parametrize("claim_idp", ["urn:wrong", None])
+def test_wrong_or_missing_campus_never_consumes_invitation(setup, monkeypatch, claim_idp):
+    client, engine, _, _ = setup
+    invite(setup)
+    monkeypatch.setattr(
+        cilogon,
+        "exchange",
+        lambda code, flow: {
+            "iss": cilogon.ISSUER,
+            "sub": "person",
+            "idp": claim_idp,
+        },
+    )
+    state = start(client)
+    assert (
+        client.post("/auth/cilogon/callback", json={"state": state, "code": "valid"}).status_code
+        == 403
+    )
+    with engine.connect() as conn:
+        assert conn.execute(select(users)).first() is None
+        assert conn.execute(select(invitations.c.redeemed_by)).scalar() is None
+
+
+def test_callback_bound_to_browser(setup):
+    client, _, store, _ = setup
+    state = start(client)
+    cookie = client.cookies.get(auth.FLOW_COOKIE)
+    client.cookies.clear()
+    assert (
+        client.post("/auth/cilogon/callback", json={"state": state, "code": "valid"}).status_code
+        == 400
+    )
+    assert store.get(auth.key("flow", state))
+    client.cookies.set(auth.FLOW_COOKIE, cookie)
+    assert (
+        client.post("/auth/cilogon/callback", json={"state": state, "error": "denied"}).status_code
+        == 400
+    )
+    assert not store.get(auth.key("flow", state))
+
+
+def test_uninvited_and_disabled_users_cannot_enroll(setup):
+    client = setup[0]
+    state = start(client)
+    assert (
+        client.post("/auth/cilogon/callback", json={"state": state, "code": "valid"}).status_code
+        == 403
+    )
+    login(setup)
+    user_id = client.get("/auth/session").json()["user"]["id"]
+    membership.manage_user(user_id, "disable", "maintainer")
+    invite(setup)
+    state = start(client)
+    assert (
+        client.post("/auth/cilogon/callback", json={"state": state, "code": "valid"}).status_code
         == 403
     )
 
 
-@pytest.mark.parametrize("payload", [{}, {"password": ""}, {"password": "x" * 1025}])
-def test_invalid_password_input(setup, payload):
-    client, _ = setup
-    assert client.post("/analytics/auth/password", json=payload).status_code == 422
+def test_invitation_resend_expiry_and_mail_failure(setup, monkeypatch):
+    client, engine, _, _ = setup
+    result, token = invite(setup)
+    membership.send_invitation(
+        "member@example.edu", "urn:campus:example", "maintainer", result["id"]
+    )
+    assert client.post("/auth/invite", json={"token": token}).status_code == 403
+    with engine.begin() as conn:
+        conn.execute(update(invitations).values(expires_at=0))
+    assert client.post("/auth/cilogon/start", json={}).status_code == 403
+
+    def fail(*args):
+        raise FeedbackDeliveryUnavailable("unavailable")
+
+    monkeypatch.setattr(membership, "deliver_email", fail)
+    with pytest.raises(FeedbackDeliveryUnavailable):
+        membership.send_invitation("member@example.edu", "urn:campus:example", "maintainer")
+    with engine.connect() as conn:
+        failed = (
+            conn.execute(select(invitations).where(invitations.c.delivery == "failed"))
+            .mappings()
+            .one()
+        )
+        assert failed["revoked"]
 
 
-def test_legacy_auth_routes_and_sessions_are_disabled(setup):
-    client, store = setup
-    for route in ["request", "verify", "google/start", "google/callback"]:
-        assert client.post("/analytics/auth/" + route, json={}).status_code == 404
-    token = "a" * 43
-    store.set("analytics:session:" + auth.digest(token), "reader@example.org", ex=86400)
-    client.cookies.set(auth.COOKIE, token)
-    assert client.get("/analytics/auth/session").status_code == 401
+def test_session_isolation_expiry_and_legacy_rejection(setup, monkeypatch):
+    client, _, store, _ = setup
+    login(setup)
+    token = client.cookies.get(auth.COOKIE)
+    monkeypatch.setenv("AUTH_NAMESPACE", "other")
+    assert client.get("/reports").status_code == 401
+    monkeypatch.setenv("AUTH_NAMESPACE", "test")
+    monkeypatch.setenv("CILOGON_CLIENT_ID", "other-client")
+    assert client.get("/reports").status_code == 401
+    monkeypatch.setenv("CILOGON_CLIENT_ID", "test-client")
+    store.expiries[auth.key("session", token)] = 0
+    assert client.get("/reports").status_code == 401
+    client.cookies.clear()
+    client.cookies.set("btaa_analytics_session", "a" * 43)
+    assert client.get("/reports").status_code == 401
+    assert client.post("/analytics/auth/password", json={"password": "old"}).status_code == 404
 
 
-def test_downloads_require_authentication(setup):
-    client, _ = setup
-    assert client.get("/analytics/reports/manifest").status_code == 401
+def test_infrastructure_outage_and_cross_origin_fail_closed(setup, monkeypatch):
+    client = setup[0]
+    login(setup)
+    for endpoint in ["invite", "cilogon/start", "cilogon/callback", "logout"]:
+        assert (
+            client.post(
+                "/auth/" + endpoint, json={}, headers={"Origin": "https://evil.test"}
+            ).status_code
+            == 403
+        )
+
+    def fail():
+        raise redis.RedisError("private connection details")
+
+    monkeypatch.setattr(auth, "store", fail)
+    for response in [
+        client.get("/reports"),
+        client.post("/auth/logout"),
+        client.post("/auth/cilogon/start", json={}),
+    ]:
+        assert response.status_code == 503
+        assert "private connection" not in response.text
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "//evil.test",
+        "https://evil.test",
+        "/analytics/../private",
+        "/analytics/%2e%2e/private",
+        "/analytics/\\evil",
+        "/analytics/login",
+    ],
+)
+def test_safe_redirects(value):
+    assert auth.safe_next(value) == "/analytics"
+
+
+def test_real_runtime_report_boundaries(setup):
+    client = setup[0]
+    for path in [
+        "/analytics/reports/manifest",
+        "/analytics/reports/all/" + "a" * 64,
+        "/analytics/reports/all/" + "a" * 64 + "/evidence",
+    ]:
+        assert client.get(path).status_code == 401
+
+
+def test_outstanding_flow_invalidated_by_resend(setup):
+    client = setup[0]
+    result, _ = invite(setup)
+    state = start(client)
+    membership.send_invitation(
+        "member@example.edu", "urn:campus:example", "maintainer", result["id"]
+    )
+    assert (
+        client.post("/auth/cilogon/callback", json={"state": state, "code": "valid"}).status_code
+        == 403
+    )
+
+
+def test_database_failure_is_503(setup, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+
+    client = setup[0]
+    login(setup)
+
+    def fail():
+        raise OperationalError("connection", {}, Exception("private details"))
+
+    monkeypatch.setattr(auth, "engine", fail)
+    response = client.get("/reports")
+    assert response.status_code == 503
+    assert "private details" not in response.text

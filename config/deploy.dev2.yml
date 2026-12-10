@@ -38,6 +38,7 @@ builder:
 
 env:
   clear:
+    AUTH_NAMESPACE: dev2
     APPLICATION_URL: https://geodev.btaa.org
     APP_ENV: development
     APP_REVISION: "<%= ENV.fetch('APP_REVISION') { ENV.fetch('KAMAL_VERSION') { `git rev-parse --verify HEAD`.strip } } %>"

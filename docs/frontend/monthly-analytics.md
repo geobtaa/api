@@ -736,20 +736,12 @@ logo assets, theme colors, shared primary CTA styles, and responsive page gutter
 Report navigation appears only on the authenticated dashboard; login confirmation
 and error states retain the same institutional layout.
 
-All analytics pages require a session established with a shared password. Set
-`ANALYTICS_PASSWORD` in the API's local environment to a randomly generated value
-of at least 20 characters. Empty or shorter settings disable sign-in. Never
-commit the password. `ANALYTICS_BASE_URL` must match the browser origin; the local
-default is `http://localhost:3000`. Non-local origins require HTTPS.
-
-The password is sent by same-origin POST, compared on the server in constant time,
-and never returned in the page or stored in Redis. Thirty sign-in attempts are
-allowed per 15-minute window across the application; this shared budget cannot be
-bypassed with forged forwarding headers. Redis stores hashes of opaque session
-tokens. Sessions last 24 hours; signing out invalidates the session immediately.
-Changing the password and restarting the API invalidates all existing sessions.
-A missing password or unavailable Redis denies access. Shared sessions do not
-identify individual people. Email-link and Google sign-in routes are removed.
+All analytics pages require a CILogon-authenticated application session and the
+`analytics:view` permission. Invitations bind a campus identity to an authorized
+application user; membership in a university alone does not grant access.
+Sessions last 24 hours and permissions are checked on every protected request.
+See [Application authentication](../backend/application_auth.md) for the identity
+model, local configuration, invitation CLI, and tests.
 
 Snapshot modules are imported only by `app/lib/analytics-data.server.ts`. The
 authenticated route loader supplies their serializable values through
@@ -767,8 +759,8 @@ event ingestion and admin authentication remain separate.
 
 Report and login responses use `private, no-store`, including redirects to sign
 in. The session cookie is HttpOnly, host-only, SameSite=Lax, and Secure outside
-local development. Passwords are submitted only by POST. Google Tag Manager is not loaded
-on analytics pages. Password distribution and deployment procedures belong in
+local development. Google Tag Manager is not loaded on analytics or authentication
+pages. Invitation distribution and deployed integration procedures belong in
 restricted operations documentation.
 
 Run the authentication checks with the focused backend tests in

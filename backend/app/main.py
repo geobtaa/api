@@ -32,6 +32,8 @@ from fastapi.responses import (
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from app.services.auth_privacy import install_auth_log_filter
+
 try:
     from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 except ImportError:
@@ -166,6 +168,9 @@ async def lifespan(app: FastAPI):
         logger.error(f"Error disposing SQLAlchemy engines: {str(e)}")
 
 
+# Raw callback/invitation query values must never appear in server access logs.
+install_auth_log_filter()
+
 # Create FastAPI application
 app = FastAPI(
     title="BTAA Geospatial API",
@@ -177,7 +182,7 @@ app = FastAPI(
 )
 
 if FastAPIInstrumentor is not None and APPSIGNAL_ENABLED:
-    FastAPIInstrumentor().instrument_app(app)
+    FastAPIInstrumentor().instrument_app(app, excluded_urls="/api/v1/auth/.*")
 
 
 # Optional: compress responses (negotiated via Accept-Encoding)
@@ -312,7 +317,9 @@ app.add_middleware(RequestIDMiddleware)
 @app.middleware("http")
 async def private_analytics_responses(request: Request, call_next):
     response = await call_next(request)
-    if request.url.path.startswith(("/api/v1/analytics/auth/", "/api/v1/analytics/reports/")):
+    if request.url.path.startswith(
+        ("/api/v1/auth/", "/api/v1/analytics/auth/", "/api/v1/analytics/reports/")
+    ):
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Robots-Tag"] = "noindex, nofollow"

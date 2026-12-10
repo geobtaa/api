@@ -43,8 +43,7 @@ export function AnalyticsHeader({
             Back to Geoportal <span aria-hidden="true">↗</span>
           </Link>
           {activeReport && (
-            <Form method="post" action="/analytics/login">
-              <input type="hidden" name="intent" value="logout" />
+            <Form method="post" action="/auth/logout" reloadDocument>
               <button type="submit" className="analytics-sign-out">
                 Sign out of analytics <LogOut size={16} aria-hidden="true" />
               </button>

@@ -320,3 +320,11 @@ operations documentation.
 Without `ARCHIVES`, generation is limited to report integrity and arithmetic and
 cannot replace archive-backed evidence. See the
 [report evidence contract](frontend/analytics-runtime-reporting.md#report-evidence-packets).
+
+## Application identity management
+
+`make auth-manage AUTH_ARGS='...'` manages local users and invitations through
+`scripts/manage_application_auth.py`. `make test-auth` runs focused authentication
+checks with isolated test storage and mocked identity/email providers.
+See [Application authentication](backend/application_auth.md) for synthetic
+examples and access semantics. Deployed procedures are restricted operations material.

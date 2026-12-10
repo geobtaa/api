@@ -128,9 +128,12 @@ def send_feedback_email(submission: FeedbackSubmission) -> dict:
 
 def email_preview_enabled() -> bool:
     return (
-        os.getenv("FEEDBACK_DELIVERY") == "preview"
+        (
+            os.getenv("FEEDBACK_DELIVERY") == "preview"
+            or os.getenv("AUTH_EMAIL_DELIVERY") == "preview"
+        )
         and os.getenv("APP_ENV") == "development"
-        and urlsplit(os.getenv("ANALYTICS_BASE_URL", "")).hostname
+        and urlsplit(os.getenv("AUTH_BASE_URL") or os.getenv("ANALYTICS_BASE_URL", "")).hostname
         in {"localhost", "127.0.0.1", "::1"}
     )
 
