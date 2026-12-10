@@ -19,6 +19,7 @@ from app.api.v1.assets import delivery as asset_delivery
 from app.api.v1.assets import router as asset_router
 from app.api.v1.bulk_actions import router as bulk_router
 from app.api.v1.catalog_csv import routes as catalog_csv_routes
+from app.api.v1.catalog_deletions import router as deletion_router
 from app.api.v1.endpoints import router as v1_router
 from app.api.v1.identity import router as identity_router
 from app.api.v1.identity import session_router
@@ -197,6 +198,7 @@ def create_app(
         application.include_router(alpha_bridge_router, prefix="/api/v1")
         if app_settings.bridge_token_sha256 and app_settings.bridge_token_expires_at:
             application.include_router(cutover_router, prefix="/api/v1")
+    application.include_router(deletion_router, prefix="/api/v1")
     application.include_router(resource_router, prefix="/api/v1")
     application.include_router(workflow_router, prefix="/api/v1")
     application.include_router(workflow_catalog_router, prefix="/api/v1")

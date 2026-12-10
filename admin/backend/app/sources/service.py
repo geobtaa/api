@@ -39,7 +39,7 @@ def serialize(row):
 
 async def get_source(connection, actor, source_id, *, lock=False):
     authorize(actor)
-    query = select(sources).where(sources.c.source_id == source_id)
+    query = select(sources).where(sources.c.source_id == source_id, sources.c.deleted_at.is_(None))
     if lock:
         query = query.with_for_update()
     row = (await connection.execute(query)).mappings().first()
@@ -50,7 +50,7 @@ async def get_source(connection, actor, source_id, *, lock=False):
 
 async def list_sources(engine, actor, q, offset, limit):
     authorize(actor)
-    predicate = or_(
+    predicate = sources.c.deleted_at.is_(None) & or_(
         sources.c.title.icontains(q, autoescape=True),
         sources.c.source_id.icontains(q, autoescape=True),
         sources.c.code.icontains(q, autoescape=True),

@@ -81,7 +81,7 @@ class Catalog:
         ]
 
     def query(self, actor):
-        query = select(self.table)
+        query = select(self.table).where(self.table.c.deleted_at.is_(None))
         if self.name == "sets":
             query = query.where(set_service.visible(actor), sets.c.status != "retired")
         return query
@@ -179,11 +179,13 @@ async def plan(connection, spec, actor, command, *, lock=False):
     existing = {}
     reserved_ids = set()
     for ids in chunks(sorted(counts)):
-        if spec == SETS and command.mode == "create":
+        if command.mode == "create":
+            column = spec.table.c[spec.id_field]
+            reserved = spec.table.c.deleted_at.is_not(None)
+            if spec == SETS:
+                reserved |= sets.c.status == "retired"
             reserved_ids.update(
-                await connection.scalars(
-                    select(sets.c.set_id).where(sets.c.set_id.in_(ids), sets.c.status == "retired")
-                )
+                await connection.scalars(select(column).where(column.in_(ids), reserved))
             )
         query = spec.query(actor).where(spec.table.c[spec.id_field].in_(ids))
         if lock:
@@ -201,7 +203,7 @@ async def plan(connection, spec, actor, command, *, lock=False):
             if counts[identifier] > 1 or not identifier.strip():
                 raise ValueError(f"Supply a unique {spec.id_field} for every row")
             if identifier in reserved_ids:
-                raise ValueError("Set ID unavailable for creation")
+                raise ValueError(f"{spec.id_field} unavailable for creation")
             fields = values_for(spec, command.mode, raw, row)
             if command.mode == "create":
                 fields[spec.id_field] = identifier

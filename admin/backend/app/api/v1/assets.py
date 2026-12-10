@@ -66,11 +66,13 @@ async def options(actor: Staff, database: Database, resource_id: str | None = No
         allowed = allowed.intersection(actor.set_ids)
     async with database.connect() as conn:
         result = await conn.execute(
-            text("""SELECT set_id,title FROM sets WHERE status='active'
+            text("""SELECT set_id,title,deleted_at FROM sets
+            WHERE (deleted_at IS NOT NULL OR status='active')
             AND set_id=ANY(cast(:allowed AS text[])) ORDER BY title,set_id"""),
             {"allowed": sorted(allowed)},
         )
-        sets = result.mappings().all()
+        rows = result.mappings().all()
+        sets = [row for row in rows if row.deleted_at is None]
         can_attach = False
         if sets and resource_id is not None:
             try:
@@ -85,6 +87,7 @@ async def options(actor: Staff, database: Database, resource_id: str | None = No
             "max_upload_bytes": storage.limit(),
             "download_results": "jobs:artifacts:read" in actor.permissions,
             "sets": sets,
+            "deleted_inbox_set_ids": [row.set_id for row in rows if row.deleted_at is not None],
             "types": list(service.TYPES),
             "manifest": bool(sets)
             and os.getenv("ASSET_MANIFEST_ENABLED", "").lower() == "true"

@@ -1,4 +1,5 @@
 import { showWorkManagement } from '../config/features';
+import { CatalogDeletion } from '../ui/CatalogDeletion';
 import { encodeId, decodeId } from '../urlIds';
 import { SetActivityLog } from './Activities';
 import { SetActions } from './SetActions';
@@ -70,6 +71,9 @@ export function SetPage({
                       <h1 className="m-0 min-w-0 flex-1 basis-80">
                         {item.title}
                       </h1>
+                      {contract.can_delete && (
+                        <CatalogDeletion kind="sets" ids={[item.set_id]} />
+                      )}
                       <SetActions
                         item={item}
                         contract={contract}
@@ -132,9 +136,13 @@ export function SetPage({
                     </p>
                     <p className="text-sm text-text-secondary">
                       Source:{' '}
-                      <Link to={`/sources/${encodeId(item.source_id)}`}>
-                        {item.source_id}
-                      </Link>
+                      {item.source_deleted ? (
+                        <span>{item.source_id} (deleted)</span>
+                      ) : (
+                        <Link to={`/sources/${encodeId(item.source_id)}`}>
+                          {item.source_id}
+                        </Link>
+                      )}
                     </p>
                     <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
                       <div className="min-w-0">
@@ -461,9 +469,13 @@ function SetForm({
             {item ? (
               <p className="m-0 md:col-span-2">
                 Source:{' '}
-                <Link to={`/sources/${encodeId(item.source_id)}`}>
-                  {item.source_id}
-                </Link>
+                {item.source_deleted ? (
+                  <span>{item.source_id} (deleted)</span>
+                ) : (
+                  <Link to={`/sources/${encodeId(item.source_id)}`}>
+                    {item.source_id}
+                  </Link>
+                )}
               </p>
             ) : (
               <div id="set-source_id" tabIndex={-1} className="md:col-span-2">

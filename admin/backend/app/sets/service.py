@@ -16,6 +16,7 @@ from app.identity.actors import actor_identity
 from app.resources.models import resources
 from app.sets.models import commands, sets
 from app.sets.schemas import SetCreate, SetResponse, SetUpdate
+from app.sources.models import sources
 from app.sources.service import get_source
 from app.workflows.catalog import catalog, require_catalog
 
@@ -44,6 +45,10 @@ def serialize(row):
 
 
 def visible(actor: Actor):
+    return sets.c.deleted_at.is_(None) & set_scope(actor)
+
+
+def set_scope(actor: Actor):
     return sets.c.set_id.in_(actor.set_ids) if actor.set_ids is not None else true()
 
 
@@ -51,15 +56,20 @@ def set_query():
     count = (
         select(func.count())
         .select_from(resources)
-        .where(resources.c.set_id == sets.c.set_id)
+        .where(resources.c.set_id == sets.c.set_id, resources.c.deleted_at.is_(None))
         .correlate(sets)
         .scalar_subquery()
     )
-    return select(
-        sets,
-        count.label("resource_count"),
-        func.to_jsonb(catalog.table_valued()).op("-")("edit_token").label("workflow_entry"),
-    ).outerjoin(catalog, catalog.c.workflow_id == sets.c.workflow_catalog_id)
+    return (
+        select(
+            sets,
+            count.label("resource_count"),
+            sources.c.deleted_at.is_not(None).label("source_deleted"),
+            func.to_jsonb(catalog.table_valued()).op("-")("edit_token").label("workflow_entry"),
+        )
+        .select_from(sets.join(sources, sets.c.source_id == sources.c.source_id))
+        .outerjoin(catalog, catalog.c.workflow_id == sets.c.workflow_catalog_id)
+    )
 
 
 async def get_set(connection, actor, set_id, *, lock=False):
@@ -196,7 +206,7 @@ async def mutate(
     async with engine.begin() if connection is None else nullcontext(connection) as connection:
         previous = None if set_id is None else await get_set(connection, actor, set_id, lock=True)
         if previous is None:
-            await get_source(connection, actor, command.source_id)
+            await get_source(connection, actor, command.source_id, lock=True)
         actor_id = await actor_identity(connection, actor)
         criteria, replay = await command_receipt(
             connection, actor_id, operation, key, payload, SetResponse

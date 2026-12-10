@@ -1,3 +1,4 @@
+import { CatalogDeletion } from '../ui/CatalogDeletion';
 import { encodeId, decodeId } from '../urlIds';
 import { DetailTabs } from '../ui/DetailTabs';
 import { ui } from '../ui/styles';
@@ -77,6 +78,12 @@ export function SourcePage({
                         </p>
                       </div>
                       <div className="flex flex-wrap gap-3">
+                        {contract.can_delete && (
+                          <CatalogDeletion
+                            kind="sources"
+                            ids={[item.source_id]}
+                          />
+                        )}
                         {item.landing_page && (
                           <a
                             className={ui.secondary}

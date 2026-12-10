@@ -97,3 +97,16 @@ def require_permissions(*required_permissions: str) -> Callable[[Request], Await
         return actor
 
     return authorize
+
+
+def can_delete_catalog(actor: Actor, kind: str) -> bool:
+    return (
+        actor.kind == "user"
+        and f"{kind}:read" in actor.permissions
+        and (
+            f"{kind}:delete" in actor.permissions
+            or (actor.set_ids is None and "identity:manage" in actor.permissions)
+        )
+        and (kind != "sources" or actor.set_ids is None)
+        and (kind != "sets" or "sources:read" in actor.permissions)
+    )

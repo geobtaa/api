@@ -93,7 +93,9 @@ async def step(engine, job_id, token, resolve_actor):
         # Set first, matching administrative commands and Resource services.
         set_id = await connection.scalar(select(jobs.c.set_id).where(jobs.c.job_id == job_id))
         set_state = await connection.scalar(
-            select(sets.c.status).where(sets.c.set_id == set_id).with_for_update(read=True)
+            select(sets.c.status)
+            .where(sets.c.set_id == set_id, sets.c.deleted_at.is_(None))
+            .with_for_update(read=True)
         )
         job = (
             (
@@ -119,7 +121,7 @@ async def step(engine, job_id, token, resolve_actor):
             .one()
         )
         actor = await resolve_actor(connection, subject)
-        denied = set_state == "retired"
+        denied = set_state in (None, "retired")
         try:
             authorize(
                 actor,
@@ -165,6 +167,7 @@ async def step(engine, job_id, token, resolve_actor):
                         select(resources)
                         .where(
                             resources.c.id == item["resource_id"],
+                            resources.c.deleted_at.is_(None),
                             resources.c.set_id == set_id,
                         )
                         .with_for_update(read=True)

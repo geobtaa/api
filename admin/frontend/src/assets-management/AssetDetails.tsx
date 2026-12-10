@@ -21,9 +21,12 @@ export function AssetDetails({
     if (inspecting) dialog.current?.showModal();
   }, [inspecting]);
   const file = originalFileUrl(asset);
+  const deletedInbox =
+    asset.resource_id === null &&
+    options.deleted_inbox_set_ids?.includes(asset.set_id);
   const canEdit =
     asset.asset_id !== null &&
-    options.sets.some((s) => s.set_id === asset.set_id);
+    (deletedInbox || options.sets.some((s) => s.set_id === asset.set_id));
   async function save(data: FormData) {
     setBusy(true);
     setMessage('');
@@ -123,11 +126,14 @@ export function AssetDetails({
                   Attach to Resource ID
                   <input
                     name="resource_id"
+                    required={deletedInbox && !remove}
                     className={ui.input}
                     defaultValue={asset.resource_id ?? ''}
                   />
                   <small>
-                    Leave empty to keep this file in the private inbox.
+                    {deletedInbox
+                      ? 'This Set was deleted. Attach the file to a Resource in an active Set or delete the file.'
+                      : 'Leave empty to keep this file in the private inbox.'}
                   </small>
                 </label>
                 <label className={ui.field}>

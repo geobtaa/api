@@ -9,7 +9,7 @@ from app.resources.models import resources
 from app.sets.models import commands, sets
 from app.sets.schemas import SetResponse, SetStatePreview
 from app.sets.service import SetError, authorize, command_receipt, get_set, write_activity
-from app.work.models import tasks
+from app.work.models import OPEN, tasks
 
 TRANSITIONS = {
     ("active", "inactive"): ("sets:update", "Deactivate Set", "set.deactivated"),
@@ -40,7 +40,7 @@ async def open_tasks(connection, set_id):
     return await connection.scalar(
         select(func.count())
         .select_from(tasks)
-        .where(tasks.c.set_id == set_id, tasks.c.status.in_(("open", "in_progress", "blocked")))
+        .where(tasks.c.set_id == set_id, tasks.c.status.in_(OPEN))
     )
 
 
@@ -62,7 +62,9 @@ async def preview(engine, actor, set_id, target):
             count = await open_tasks(connection, set_id)
             job_count = await active_jobs(connection, set_id)
             resource_count = await connection.scalar(
-                select(func.count()).select_from(resources).where(resources.c.set_id == set_id)
+                select(func.count())
+                .select_from(resources)
+                .where(resources.c.set_id == set_id, resources.c.deleted_at.is_(None))
             )
     consequences = [
         "Existing Task history and completion reports are preserved.",

@@ -17,7 +17,7 @@ from app.resources.models import resources
 from app.resources.search import resource_visible
 from app.sets.models import commands, sets
 from app.sets.schemas import SetID
-from app.sets.service import get_set, visible
+from app.sets.service import get_set, set_scope, visible
 
 
 class Reasoned(BaseModel):
@@ -121,7 +121,7 @@ async def representative(engine, actor, set_id, command, key, software_version):
             resource = await connection.scalar(
                 select(resources.c.id)
                 .join(sets, sets.c.set_id == resources.c.set_id)
-                .where(resources.c.id == command.resource_id, visible(actor))
+                .where(resources.c.id == command.resource_id, resource_visible(actor))
                 .with_for_update(read=True, of=resources)
             )
             if resource is None:
@@ -192,7 +192,7 @@ async def associate(engine, actor, resource_id, command, key, software_version):
             (
                 await connection.execute(
                     select(sets)
-                    .where(sets.c.set_id.in_(required_ids), visible(actor))
+                    .where(sets.c.set_id.in_(required_ids), set_scope(actor))
                     .order_by(sets.c.set_id)
                     .with_for_update()
                 )
@@ -200,7 +200,9 @@ async def associate(engine, actor, resource_id, command, key, software_version):
             .mappings()
             .all()
         )
-        if len(roots) != len(required_ids):
+        if len(roots) != len(required_ids) or any(
+            root["deleted_at"] and root["set_id"] == command.target_set_id for root in roots
+        ):
             raise DomainError(404, "not_found", "Set not found")
         row = (
             (
@@ -240,7 +242,7 @@ async def associate(engine, actor, resource_id, command, key, software_version):
             raise DomainError(
                 409, "read_only", "Only an unassigned draft can receive its first Set"
             )
-        if any(root["status"] == "retired" for root in roots):
+        if any(root["status"] == "retired" and root["deleted_at"] is None for root in roots):
             raise DomainError(409, "retired", "Restore retired Sets before reassignment")
         conflicting = await connection.scalar(
             select(func.count())

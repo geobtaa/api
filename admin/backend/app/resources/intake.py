@@ -175,7 +175,12 @@ async def import_pending_batches(connection):
                 (
                     await connection.execute(
                         select(drafts)
-                        .where(pending(upload["id"]), drafts.c.row_number > after)
+                        # intake_02 runs before the catalog has deletion timestamps.
+                        .where(
+                            drafts.c.batch_id == upload["id"],
+                            drafts.c.assigned_import.is_(None),
+                            drafts.c.row_number > after,
+                        )
                         .order_by(drafts.c.row_number)
                         .limit(500)
                     )
@@ -214,7 +219,13 @@ async def import_pending_batches(connection):
 
 
 def pending(batch_id):
-    return (drafts.c.batch_id == batch_id) & drafts.c.assigned_import.is_(None)
+    deleted = (
+        select(resources.c.id)
+        .where(resources.c.id == drafts.c.catalog_id, resources.c.deleted_at.is_not(None))
+        .correlate(drafts)
+        .exists()
+    )
+    return (drafts.c.batch_id == batch_id) & drafts.c.assigned_import.is_(None) & ~deleted
 
 
 async def list_batches(engine, actor, offset, limit):

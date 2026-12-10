@@ -1,3 +1,4 @@
+import { CatalogDeletion } from '../ui/CatalogDeletion';
 import { appUrl } from '../api';
 import { resourcePath, encodeId } from '../urlIds';
 import { CompactActivity } from '../ui/CompactActivity';
@@ -108,6 +109,12 @@ export function Pages({
   );
 }
 export function SourceList() {
+  const [params] = useSearchParams();
+  return <SourceResults key={params.toString()} />;
+}
+function SourceResults() {
+  const [selected, setSelected] = useState<string[]>([]);
+  const [revision, setRevision] = useState(0);
   const [params, setParams] = useSearchParams();
   const q = params.get('q') ?? '';
   const offset = Math.max(0, Number(params.get('offset')) || 0);
@@ -165,10 +172,26 @@ export function SourceList() {
               </div>
             </form>
             <Load<Page<Source>>
+              key={revision}
               url={`${sourceBase}?${new URLSearchParams({ q, offset: String(offset), limit: '25' })}`}
             >
               {(page) => (
                 <>
+                  {contract.can_delete && (
+                    <CatalogDeletion
+                      kind="sources"
+                      ids={selected}
+                      done={() => {
+                        setSelected([]);
+                        setRevision(revision + 1);
+                        if (offset) {
+                          const next = new URLSearchParams(params);
+                          next.delete('offset');
+                          setParams(next);
+                        }
+                      }}
+                    />
+                  )}
                   {page.items.length ? (
                     <div
                       className={ui.tableRegion}
@@ -179,6 +202,7 @@ export function SourceList() {
                       <DataTable>
                         <thead>
                           <tr>
+                            {contract.can_delete && <th scope="col">Select</th>}
                             <th scope="col">Title / Source ID</th>
                             <th scope="col">Legacy code</th>
                             <th scope="col">Updated</th>
@@ -187,6 +211,24 @@ export function SourceList() {
                         <tbody>
                           {page.items.map((item) => (
                             <tr key={item.source_id}>
+                              {contract.can_delete && (
+                                <td>
+                                  <input
+                                    type="checkbox"
+                                    aria-label={`Select ${item.title}`}
+                                    checked={selected.includes(item.source_id)}
+                                    onChange={(e) =>
+                                      setSelected(
+                                        e.target.checked
+                                          ? [...selected, item.source_id]
+                                          : selected.filter(
+                                              (id) => id !== item.source_id
+                                            )
+                                      )
+                                    }
+                                  />
+                                </td>
+                              )}
                               <th scope="row">
                                 <Link
                                   to={`/sources/${encodeId(item.source_id)}?${params}`}

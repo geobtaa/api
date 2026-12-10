@@ -29,6 +29,7 @@ export type Options = {
   max_upload_bytes: number;
   writes_enabled: boolean;
   can_attach: boolean;
+  deleted_inbox_set_ids: string[];
   sets: { set_id: string; title: string }[];
   types: string[];
   manifest: boolean;

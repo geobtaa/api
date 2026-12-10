@@ -60,6 +60,7 @@ class Options(BaseModel):
     writes_enabled: bool
     can_attach: bool
     sets: list[SetChoice]
+    deleted_inbox_set_ids: list[str]
     types: list[str]
     download_results: bool
     manifest: bool

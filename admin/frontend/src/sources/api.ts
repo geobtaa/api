@@ -19,6 +19,7 @@ export type Source = {
   updated_at: string;
 };
 export type SourceContract = {
+  can_delete?: boolean;
   create: boolean;
   update: boolean;
   activity_read: boolean;

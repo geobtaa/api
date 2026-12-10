@@ -23,6 +23,30 @@ PostgreSQL text array and uses JSON arrays in catalog CSV cells, so values can
 contain commas. Inventory CSV imports preserve existing IDs. Staff can search by
 title, ID, current code, or legacy code.
 
+## Catalog deletion
+
+On a Source, Set, or Resource detail page, choose **Delete**. To delete a batch,
+select records on the browse page and choose **Delete selected**. For Sources
+and Sets, GEOMG counts the affected Sets and Resources before confirmation.
+The default deletes only the selected records. Their children keep their IDs,
+metadata, and ownership links and remain accessible. The cascade option also
+deletes the owned descendants, including Resources below a previously deleted
+Set. A Set representative owned by another Set is outside the cascade.
+Resolve open Tasks before deleting their Set. The confirmation lists the Sets
+that need attention. A Source-only deletion keeps those Sets and Tasks accessible.
+Resources can be reassigned from a deleted Set, including a retired Set. Staff
+with asset write access can still attach or remove files in its private inbox.
+
+GEOMG records one timezone-aware `deleted_at` timestamp for the operation.
+Deleted IDs stay reserved. Published Resources are unpublished and queued for
+removal from public search and detail pages. A parent-only confirmation checks the selected records and
+the displayed counts. A cascade also checks each descendant’s version.
+
+Staff need the read and delete grants for each record type they delete
+(`sources:delete`, `sets:delete`, `resources:delete`), or global administrator
+access with the corresponding read grants. Source deletion requires global
+Set scope. Set and Resource selections respect the user's scope.
+
 ## Workflow catalog
 
 Open **Workflows** to create a workflow or edit its label, description, and

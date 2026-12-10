@@ -19,6 +19,8 @@ from sqlalchemy.dialects.postgresql import JSONB
 
 from app.persistence import metadata
 
+OPEN = ("open", "in_progress", "blocked")
+
 maintenance = Table(
     "set_maintenance",
     metadata,
