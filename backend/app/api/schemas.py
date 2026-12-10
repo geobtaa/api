@@ -304,7 +304,47 @@ class ResourceSimilarItemsResponse(PublicAPIModel):
     similar_items: list[SimilarItem] = Field(default_factory=list)
 
 
+class ExtentDivision(PublicAPIModel):
+    id: str
+    name: str
+    subtype: str
+    region: str | None = None
+    synthetic: bool = False
+
+
+class ExtentMeasurement(PublicAPIModel):
+    division_id: str
+    subtype: str
+    coverage: float
+    extent_fit: float
+    intersection_m2: float
+    land_share: float | None = None
+
+
+class ResourceExtent(PublicAPIModel):
+    category: Literal[
+        "local",
+        "county_wide",
+        "regional",
+        "statewide",
+        "multi_state",
+        "national",
+        "international",
+        "global",
+        "unknown",
+    ]
+    reason: str
+    divisions: list[ExtentDivision] = Field(default_factory=list)
+    states: list[ExtentDivision] = Field(default_factory=list)
+    metrics: list[ExtentMeasurement] = Field(default_factory=list)
+    source: Literal["overture"]
+    release: str
+    classifier_version: str
+    fingerprint: str
+
+
 class ResourceSpatialFacetsResponse(PublicAPIModel):
+    extent: ResourceExtent | None = None
     id: str
     spatial_facets: dict[str, Any] = Field(default_factory=dict)
 

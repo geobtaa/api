@@ -13,6 +13,7 @@ from app.elasticsearch.collection_context import (
     direct_member_ids,
 )
 from app.elasticsearch.index import process_resource
+from app.services.extent.service import extent_release, prepare_index
 from db.database import database
 from db.models import resources
 
@@ -77,6 +78,7 @@ async def _index_changed_resource_batch(
     rows_by_id = {str(row["id"]): dict(row) for row in rows}
 
     context = await collection_titles_for_rows(rows_by_id.values())
+    _, release = await prepare_index(es, index_name)
     indexed = 0
     errors = 0
     missing = 0
@@ -97,7 +99,8 @@ async def _index_changed_resource_batch(
             continue
 
         try:
-            document = await process_resource(row, collection_titles=context[resource_id])
+            with extent_release(release):
+                document = await process_resource(row, collection_titles=context[resource_id])
             if not document:
                 errors += 1
                 continue

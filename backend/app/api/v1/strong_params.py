@@ -33,6 +33,8 @@ SEARCH_ALLOWED_PARAMS = [
     "fq[gbl_georeferenced_b][]",
     "fq[b1g_georeferenced_allmaps_b][]",
     # Spatial facets
+    "fq[geo_extent][]",
+    "fq[geo_extent_state][]",
     "fq[geo_country][]",
     "fq[geo_region][]",
     "fq[geo_county][]",
@@ -69,6 +71,8 @@ FACET_ALLOWED_PARAMS = [
     "fq[gbl_georeferenced_b][]",
     "fq[b1g_georeferenced_allmaps_b][]",
     # Spatial facets
+    "fq[geo_extent][]",
+    "fq[geo_extent_state][]",
     "fq[geo_country][]",
     "fq[geo_region][]",
     "fq[geo_county][]",

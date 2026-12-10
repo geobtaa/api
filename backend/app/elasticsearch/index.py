@@ -8,6 +8,14 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from app.services.extent.service import (
+    extent_release,
+    index_fields,
+    prepare_index,
+    rebuild_release,
+    validate_index,
+)
+
 try:
     import h3
 except ImportError:
@@ -206,12 +214,15 @@ async def index_resources():
     """Index all resources from PostgreSQL into Elasticsearch."""
     index_name = os.getenv("ELASTICSEARCH_INDEX", "btaa_geospatial_api")
 
+    requested_release = await rebuild_release(es, index_name)
     if await es.indices.exists(index=index_name):
         await es.indices.delete(index=index_name)
 
     from .client import init_elasticsearch
 
     await init_elasticsearch()
+    if requested_release:
+        await prepare_index(es, index_name, requested_release)
 
     resource_rows = await database.fetch_all(resources.select())
     processed_resources = await prepare_bulk_data(resource_rows, index_name)
@@ -219,6 +230,7 @@ async def index_resources():
     if processed_resources:
         result = await perform_individual_indexing(processed_resources, index_name)
         if result.get("errors", 0) == 0 and result.get("indexed") == len(resource_rows):
+            await validate_index(es, index_name)
             await advance_search_revision(es, index_name, ready=True)
         return result
 
@@ -230,10 +242,12 @@ async def prepare_bulk_data(resources, index_name):
     processed_resources = []
     rows = [dict(resource) for resource in resources]
     context = await collection_titles_for_rows(rows)
+    _, release = await prepare_index(es, index_name)
     for resource in rows:
-        resource_dict = await process_resource(
-            resource, collection_titles=context[str(resource["id"])]
-        )
+        with extent_release(release):
+            resource_dict = await process_resource(
+                resource, collection_titles=context[str(resource["id"])]
+            )
         if resource_dict:  # Only add if processing succeeded
             processed_resources.append(resource_dict)
     return processed_resources
@@ -377,6 +391,8 @@ async def process_resource(resource_dict, *, collection_titles=None):
         processed_dict["geo_country"] = spatial_facets.get("geo_country")
         processed_dict["geo_region"] = spatial_facets.get("geo_region")
         processed_dict["geo_county"] = spatial_facets.get("geo_county")
+
+    processed_dict.update(await index_fields(resource_dict))
 
     _compute_h3_cells(processed_dict)
 
@@ -952,6 +968,7 @@ async def reindex_resources():
     index_name = os.getenv("ELASTICSEARCH_INDEX", "btaa_geospatial_api")
 
     try:
+        requested_release = await rebuild_release(es, index_name)
         # Delete the existing index if it exists
         if await es.indices.exists(index=index_name):
             logger.info(f"Deleting existing index {index_name}")
@@ -961,6 +978,8 @@ async def reindex_resources():
         from .client import init_elasticsearch
 
         await init_elasticsearch()
+        if requested_release:
+            await prepare_index(es, index_name, requested_release)
 
         # Process items in chunks.
         #
@@ -1018,6 +1037,7 @@ async def reindex_resources():
 
         if total_processed > 0:
             if total_errors == 0 and total_indexed == total_processed:
+                await validate_index(es, index_name)
                 await advance_search_revision(es, index_name, ready=True)
             return {
                 "attempted": total_processed,

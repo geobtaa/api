@@ -2,10 +2,12 @@ import { useSearchParams } from 'react-router';
 import { X, Search, XCircle } from 'lucide-react';
 import type { AdvancedClause, FacetFilter } from '../../types/search';
 import { getFacetLabel } from '../../utils/facetLabels';
+import { EXTENT_LABELS } from '../../utils/facetDisplay';
 import { humanizeFieldName } from '../../constants/fieldLabels';
 
 interface SearchConstraintsProps {
   facets: FacetFilter[];
+  extentStateLabels?: Record<string, string>;
   excludeFacets?: FacetFilter[];
   advancedClauses?: AdvancedClause[];
   query?: string;
@@ -18,6 +20,7 @@ interface SearchConstraintsProps {
 
 export function SearchConstraints({
   facets,
+  extentStateLabels = {},
   excludeFacets = [],
   query,
   advancedClauses = [],
@@ -28,6 +31,13 @@ export function SearchConstraints({
   onClearAll,
 }: SearchConstraintsProps) {
   const [searchParams, setSearchParams] = useSearchParams();
+
+  const valueLabel = (facet: FacetFilter) =>
+    facet.field === 'geo_extent'
+      ? EXTENT_LABELS[facet.value] || facet.value
+      : facet.field === 'geo_extent_state'
+        ? extentStateLabels[facet.value] || facet.value
+        : facet.value;
 
   // Check for geo filter (bbox)
   const geoType = searchParams.get('include_filters[geo][type]');
@@ -113,7 +123,10 @@ export function SearchConstraints({
         {facets
           .filter(
             (facet) =>
-              !facet.field.startsWith('geo') && facet.field !== 'year_range'
+              (!facet.field.startsWith('geo') ||
+                facet.field === 'geo_extent' ||
+                facet.field === 'geo_extent_state') &&
+              facet.field !== 'year_range'
           ) // Filter out geo and year_range
           .map((facet, index) => (
             <button
@@ -122,7 +135,7 @@ export function SearchConstraints({
               className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors"
             >
               <span className="text-sm">
-                {getFacetLabel(facet.field)}: {facet.value}
+                {getFacetLabel(facet.field)}: {valueLabel(facet)}
               </span>
               <X size={14} className="text-blue-500" />
             </button>
@@ -172,7 +185,7 @@ export function SearchConstraints({
             title="Remove exclusion"
           >
             <span className="text-sm">
-              Exclude {getFacetLabel(facet.field)}: {facet.value}
+              Exclude {getFacetLabel(facet.field)}: {valueLabel(facet)}
             </span>
             <X size={14} className="text-red-500" />
           </button>
