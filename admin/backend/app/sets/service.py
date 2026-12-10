@@ -14,8 +14,15 @@ from app.auth import Actor
 from app.domain import DomainError
 from app.identity.actors import actor_identity
 from app.resources.models import resources
-from app.sets.models import commands, sets
-from app.sets.schemas import SetCreate, SetResponse, SetUpdate
+from app.sets.models import commands, set_activities, sets
+from app.sets.schemas import (
+    LegacySetCreate,
+    LegacySetUpdate,
+    SetBrowse,
+    SetCreate,
+    SetResponse,
+    SetUpdate,
+)
 from app.sources.models import sources
 from app.sources.service import get_source
 from app.workflows.catalog import catalog, require_catalog
@@ -60,14 +67,28 @@ def set_query():
         .correlate(sets)
         .scalar_subquery()
     )
+    latest = func.max(set_activities.c.date)
+    dates = (
+        select(
+            latest.label("last_activity"),
+            latest.filter(set_activities.c.activity_type == "review").label("last_reviewed"),
+            latest.filter(set_activities.c.activity_type == "harvest").label("last_harvested"),
+        )
+        .where(set_activities.c.set_id == sets.c.set_id)
+        .correlate(sets)
+        .lateral()
+    )
     return (
         select(
             sets,
+            dates,
+            sources.c.title.label("source_title"),
             count.label("resource_count"),
             sources.c.deleted_at.is_not(None).label("source_deleted"),
             func.to_jsonb(catalog.table_valued()).op("-")("edit_token").label("workflow_entry"),
         )
         .select_from(sets.join(sources, sets.c.source_id == sources.c.source_id))
+        .join(dates, true())
         .outerjoin(catalog, catalog.c.workflow_id == sets.c.workflow_catalog_id)
     )
 
@@ -83,30 +104,50 @@ async def get_set(connection, actor, set_id, *, lock=False):
     return serialize(row)
 
 
-async def list_sets(engine, actor, q, offset, limit, source_id=None, status=None):
+async def list_sets(engine, actor, filters: SetBrowse):
     authorize(actor)
-    if status == "retired":
+    if filters.status == "retired":
         authorize(actor, "sets:retired-read")
-    predicate = or_(
-        sets.c.title.icontains(q, autoescape=True),
-        sets.c.set_id.icontains(q, autoescape=True),
-        sets.c.legacy_code.icontains(q, autoescape=True),
-    ) & visible(actor)
-    predicate &= sets.c.status == status if status else sets.c.status != "retired"
-    if source_id is not None:
-        predicate = predicate & (sets.c.source_id == source_id)
+    query = set_query().where(visible(actor))
+    if filters.q:
+        query = query.where(
+            or_(
+                *(
+                    column.icontains(filters.q, autoescape=True)
+                    for column in (sets.c.title, sets.c.set_id, sets.c.code, sets.c.legacy_code)
+                )
+            )
+        )
+    if filters.status and filters.status != "all":
+        query = query.where(sets.c.status == filters.status)
+    elif filters.status is None or "sets:retired-read" not in actor.permissions:
+        query = query.where(sets.c.status != "retired")
+    if filters.source_id:
+        query = query.where(sets.c.source_id == filters.source_id)
+    if filters.tag:
+        query = query.where(sets.c.tags.contains([filters.tag]))
+    columns = query.selected_columns
+    for name in ("last_activity", "last_reviewed", "last_harvested"):
+        if start := getattr(filters, name + "_from"):
+            query = query.where(columns[name] >= start)
+        if end := getattr(filters, name + "_to"):
+            query = query.where(columns[name] <= end)
+    sort = columns[filters.sort]
+    if filters.sort in ("title", "code"):
+        sort = func.lower(sort)
+    order = sort.desc() if filters.direction == "desc" else sort.asc()
     async with engine.connect() as connection:
         connection = await connection.execution_options(isolation_level="REPEATABLE READ")
         async with connection.begin():
-            total = await connection.scalar(select(func.count()).select_from(sets).where(predicate))
+            total = await connection.scalar(
+                select(func.count()).select_from(query.with_only_columns(sets.c.set_id).subquery())
+            )
             rows = (
                 (
                     await connection.execute(
-                        set_query()
-                        .where(predicate)
-                        .order_by(func.lower(sets.c.title), sets.c.set_id)
-                        .offset(offset)
-                        .limit(limit)
+                        query.order_by(order.nulls_last(), sets.c.set_id)
+                        .offset(filters.offset)
+                        .limit(filters.limit)
                     )
                 )
                 .mappings()
@@ -115,9 +156,29 @@ async def list_sets(engine, actor, q, offset, limit, source_id=None, status=None
     return {
         "items": [serialize(row) for row in rows],
         "total": total,
-        "offset": offset,
-        "limit": limit,
+        "offset": filters.offset,
+        "limit": filters.limit,
     }
+
+
+async def replay_set(connection, snapshot):
+    """Adapt an old receipt without substituting later Set edits or activity."""
+    if "source_title" in snapshot:
+        return SetResponse.model_validate(snapshot)
+    title = await connection.scalar(
+        select(sources.c.title).where(sources.c.source_id == snapshot["source_id"])
+    )
+    return serialize(
+        {
+            **snapshot,
+            "source_title": title,
+            "code": "",
+            "tags": snapshot["tags"].split("|"),
+            "last_activity": None,
+            "last_reviewed": None,
+            "last_harvested": None,
+        }
+    )
 
 
 async def command_receipt(connection, actor_id, operation, key, payload, response_model):
@@ -142,6 +203,8 @@ async def command_receipt(connection, actor_id, operation, key, payload, respons
             raise SetError(
                 409, "idempotency_conflict", "Request key already used for different changes"
             )
+        if response_model is SetResponse:
+            return criteria, await replay_set(connection, receipt["response"])
         return criteria, response_model.model_validate(receipt["response"])
     return criteria, None
 
@@ -189,7 +252,7 @@ async def write_activity(
 async def mutate(
     engine,
     actor,
-    command: SetCreate | SetUpdate,
+    command: SetCreate | SetUpdate | LegacySetCreate | LegacySetUpdate,
     key: UUID,
     software_version: str,
     set_id: str | None = None,
@@ -213,21 +276,17 @@ async def mutate(
         )
         if replay is not None:
             return replay
+        if isinstance(command, (LegacySetCreate, LegacySetUpdate)):
+            raise SetError(422, "validation_error", "Use the current editable Set fields")
         if "workflow_catalog_id" in payload:
             await require_catalog(connection, payload["workflow_catalog_id"])
-            payload["workflow"] = payload["workflow_catalog_id"] or ""
-        elif "workflow" in payload and previous is not None:
-            # Raw legacy labels cannot retain an unrelated catalog reference.
-            payload["workflow_catalog_id"] = None
         if previous is None:
+            changed_fields = set(payload) - {"set_id"}
             set_id = command.set_id
             try:
-                create_values = command.model_dump()
-                if "workflow_catalog_id" in payload:
-                    create_values["workflow"] = payload["workflow"]
                 await connection.execute(
                     insert(sets).values(
-                        **create_values,
+                        **command.model_dump(),
                         created_by_actor_id=actor_id,
                         updated_by_actor_id=actor_id,
                     )
@@ -241,6 +300,7 @@ async def mutate(
                 raise SetError(409, "retired", "Restore this Set before editing")
             values = dict(payload)
             expected = values.pop("lock_version")
+            changed_fields = {k for k, v in values.items() if getattr(previous, k) != v}
             changed = await connection.scalar(
                 update(sets)
                 .where(sets.c.set_id == set_id, sets.c.lock_version == expected)
@@ -264,7 +324,7 @@ async def mutate(
             software_version,
             action="set.created" if previous is None else "set.updated",
             details={
-                "fields": sorted(set(payload) - {"lock_version", "set_id"}),
+                "fields": sorted(changed_fields),
                 "previous_version": previous.lock_version if previous else None,
                 "lock_version": result.lock_version,
             },

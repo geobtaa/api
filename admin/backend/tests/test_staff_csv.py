@@ -57,7 +57,14 @@ async def test_catalog_create_export_edit_replay_and_scope(api):
                 ["Campus", "=Campus", "Historical", '["Maps","Postcards"]', '["Madison, WI"]'],
             ),
         ),
-        (SET, "set_id", "set_id,source_id,title,description\nMaps,Campus,Maps,Historical"),
+        (
+            SET,
+            "set_id",
+            document(
+                ["set_id", "source_id", "title", "code", "tags"],
+                ["Maps", "Campus", "Maps", "M01", '["a|b","maps, county"]'],
+            ),
+        ),
     ]:
         body, report = await preview(client, base, "create", csv_text)
         assert report["ready"] == 1
@@ -82,6 +89,11 @@ async def test_catalog_create_export_edit_replay_and_scope(api):
                 ),
             )
             assert clear["items"][0]["changes"]["content_type"]["after"] == []
+        else:
+            assert exported_row["code"] == "M01"
+            assert json.loads(exported_row["tags"]) == ["a|b", "maps, county"]
+            assert "description" not in exported_row
+        field = "tags" if base == SET else "description"
         _, same = await preview(client, base, "update", exported.text)
         assert same["items"][0]["outcome"] == "unchanged"
         identifier = exported_row[name]
@@ -90,12 +102,16 @@ async def test_catalog_create_export_edit_replay_and_scope(api):
             base,
             "update",
             document(
-                [name, "lock_version", "description__clear", "title"],
+                [name, "lock_version", field + "__clear", "title"],
                 [identifier, "1", "true", "Renamed"],
             ),
         )
-        assert report["items"][0]["clear_fields"] == ["description"]
-        assert report["items"][0]["changes"]["description"] == {"before": "Historical", "after": ""}
+        assert report["items"][0]["clear_fields"] == [field]
+        assert report["items"][0]["changes"][field] == (
+            {"before": ["a|b", "maps, county"], "after": []}
+            if base == SET
+            else {"before": "Historical", "after": ""}
+        )
         key = uuid4()
         applied = await apply(client, base, body, key)
         assert applied["items"][0]["outcome"] == "updated"

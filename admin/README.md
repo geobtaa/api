@@ -23,6 +23,40 @@ PostgreSQL text array and uses JSON arrays in catalog CSV cells, so values can
 contain commas. Inventory CSV imports preserve existing IDs. Staff can search by
 title, ID, current code, or legacy code.
 
+## Set catalog
+
+New Sets start active. Staff can edit the current code, scope, endpoint, catalog
+workflow, review and harvest intervals, tags, and staff notes. The original code
+is searchable and appears read-only in the editor. Sets without a catalog workflow
+display their historical workflow label. Use the state actions to deactivate,
+retire, restore, or activate a Set. Restoration returns the Set to inactive.
+
+The Set detail and browse pages show the latest Activity Log date for any entry,
+the latest review date, and the latest harvest date. An empty date means the Set
+has no matching entry. Editing or deleting an entry recalculates the dates.
+
+On `GET /api/v1/admin/sets`, use `q` to search by title, ID, code, or legacy
+code. Use `tag` for an exact tag and `source_id` for an exact Source. Each of
+`last_activity`, `last_reviewed`, and `last_harvested` accepts inclusive
+`_from` and `_to` date bounds. Sort by any of these dates, `title`, `code`,
+`status`, or `updated_at`, with `direction=asc` or `desc`. Missing dates sort
+last, and Set ID breaks ties. The default lists active and inactive Sets.
+`status=all` includes retired Sets for staff with `sets:retired-read`.
+
+Set catalog CSV stores tags as a JSON array in one cell. For example,
+`["maps, county","a|b"]` contains two tags. Leading and trailing whitespace,
+empty tags, and duplicates are removed, preserving first-seen order. A Set can
+have up to 50 tags of 128 characters each. Use a blank `tags` cell with
+`tags__clear=true` to clear the list on update. The Activity Log CSV below
+imports dated events using the Set ID.
+
+Revision `set_metadata_01` preserves former Set descriptions in staff notes.
+Downgrade keeps those notes, restores an empty description field, and joins
+tags with pipes. The old tag format cannot distinguish embedded pipes and
+has a 2,000-character limit. Retrying a pre-migration request with its original
+key returns the saved Set version and historical tags. Activity dates are null
+on those receipts because they were absent from the recorded response.
+
 ## Catalog deletion
 
 On a Source, Set, or Resource detail page, choose **Delete**. To delete a batch,

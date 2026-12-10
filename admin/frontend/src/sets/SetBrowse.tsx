@@ -12,7 +12,21 @@ import {
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { Load, Pages } from '../sources/SourceBrowse';
-import { setBase, type SetRecord, type SetContract, type Page } from './api';
+import {
+  activityDateLabels,
+  setBase,
+  type SetRecord,
+  type SetContract,
+  type Page,
+} from './api';
+const sortLabels = {
+  title: 'Title',
+  code: 'Code',
+  status: 'Status',
+  updated_at: 'Updated',
+  ...activityDateLabels,
+};
+
 export function SetList() {
   const [params] = useSearchParams();
   return <SetResults key={params.toString()} />;
@@ -25,6 +39,10 @@ function SetResults() {
   const source = params.get('source_id') ?? '';
   const status = params.get('status') ?? '';
   const offset = Math.max(0, Number(params.get('offset')) || 0);
+  const query = new URLSearchParams(params);
+  if (!status) query.delete('status');
+  query.set('limit', '25');
+  query.set('offset', String(offset));
   return (
     <main id="main-content" className={ui.page}>
       <h1>Sets</h1>
@@ -57,23 +75,22 @@ function SetResults() {
               Export for editing
             </a>
             <form
+              key={params.toString()}
               className={ui.search}
               role="search"
               onSubmit={(event) => {
                 event.preventDefault();
-                setParams({
-                  ...(source ? { source_id: source } : {}),
-                  status: String(
-                    new FormData(event.currentTarget).get('status') ?? ''
-                  ),
-                  q: String(
-                    new FormData(event.currentTarget).get('q') ?? ''
-                  ).trim(),
-                });
+                const next = new URLSearchParams();
+                if (source) next.set('source_id', source);
+                for (const [name, raw] of new FormData(event.currentTarget)) {
+                  const value = String(raw).trim();
+                  if (value) next.set(name, value);
+                }
+                setParams(next);
               }}
             >
               <label htmlFor="set-search">
-                Search Sets by title, ID, or legacy code
+                Search Sets by title, ID, or code
               </label>
               <div className={ui.inline}>
                 <TextInput
@@ -91,20 +108,70 @@ function SetResults() {
                   name="status"
                   defaultValue={status}
                 >
-                  <option value="">Active and inactive</option>
-                  {(contract.states ?? ['active', 'inactive']).map((state) => (
+                  {!status && (
+                    <option disabled value="">
+                      Active and inactive (default)
+                    </option>
+                  )}
+                  <option value="all">All</option>
+                  {(contract.states ?? []).map((state) => (
                     <option key={state} value={state}>
-                      {state}
+                      {state.charAt(0).toUpperCase() + state.slice(1)}
                     </option>
                   ))}
                 </SelectControl>
+                <label htmlFor="set-tag-filter">Tag</label>
+                <TextInput
+                  id="set-tag-filter"
+                  name="tag"
+                  defaultValue={params.get('tag') ?? ''}
+                />
+                <label htmlFor="set-sort">Sort by</label>
+                <SelectControl
+                  id="set-sort"
+                  name="sort"
+                  defaultValue={params.get('sort') ?? 'title'}
+                >
+                  {Object.entries(sortLabels).map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
+                  ))}
+                </SelectControl>
+                <label htmlFor="set-direction">Direction</label>
+                <SelectControl
+                  id="set-direction"
+                  name="direction"
+                  defaultValue={params.get('direction') ?? 'asc'}
+                >
+                  <option value="asc">Ascending</option>
+                  <option value="desc">Descending</option>
+                </SelectControl>
+              </div>
+              <div className={ui.inline}>
+                {Object.entries(activityDateLabels).map(([field, label]) => (
+                  <fieldset key={field} className={ui.inline}>
+                    <legend>{label}</legend>
+                    {['from', 'to'].map((bound) => {
+                      const name = field + '_' + bound;
+                      return (
+                        <label key={name}>
+                          {bound === 'from' ? 'From' : 'To'}
+                          <TextInput
+                            type="date"
+                            aria-label={label + ' ' + bound}
+                            name={name}
+                            defaultValue={params.get(name) ?? ''}
+                          />
+                        </label>
+                      );
+                    })}
+                  </fieldset>
+                ))}
                 <ActionButton className={ui.secondary}>Search</ActionButton>
               </div>
             </form>
-            <Load<Page<SetRecord>>
-              key={revision}
-              url={`${setBase}?${new URLSearchParams({ q, ...(status ? { status } : {}), offset: String(offset), limit: '25', ...(source ? { source_id: source } : {}) })}`}
-            >
+            <Load<Page<SetRecord>> key={revision} url={`${setBase}?${query}`}>
               {(page) => (
                 <>
                   {contract.can_delete && (
@@ -135,8 +202,15 @@ function SetResults() {
                             {contract.can_delete && <th scope="col">Select</th>}
                             <th scope="col">Title / Set ID</th>
                             <th scope="col">Source</th>
+                            <th scope="col">Code</th>
                             <th scope="col">Legacy code</th>
                             <th scope="col">Status</th>
+                            <th scope="col">Tags</th>
+                            {Object.values(activityDateLabels).map((label) => (
+                              <th key={label} scope="col">
+                                {label}
+                              </th>
+                            ))}
                             <th scope="col">Updated</th>
                           </tr>
                         </thead>
@@ -171,17 +245,32 @@ function SetResults() {
                               </th>
                               <td>
                                 {item.source_deleted ? (
-                                  <span>{item.source_id} (deleted)</span>
+                                  <span>{item.source_title} (deleted)</span>
                                 ) : (
                                   <Link
                                     to={`/sources/${encodeId(item.source_id)}`}
                                   >
-                                    {item.source_id}
+                                    {item.source_title}
                                   </Link>
                                 )}
                               </td>
+                              <td>{item.code || '—'}</td>
                               <td>{item.legacy_code || '—'}</td>
                               <td>{item.status}</td>
+                              <td>
+                                <ul>
+                                  {item.tags?.map((tag) => (
+                                    <li key={tag}>{tag}</li>
+                                  ))}
+                                </ul>
+                              </td>
+                              {(
+                                Object.keys(
+                                  activityDateLabels
+                                ) as (keyof typeof activityDateLabels)[]
+                              ).map((key) => (
+                                <td key={key}>{item[key] || '—'}</td>
+                              ))}
                               <td>
                                 <time dateTime={item.updated_at}>
                                   {new Date(
@@ -200,14 +289,11 @@ function SetResults() {
                   <Pages
                     page={page}
                     label="Set pages"
-                    change={(next) =>
-                      setParams({
-                        q,
-                        ...(status ? { status } : {}),
-                        offset: String(next),
-                        ...(source ? { source_id: source } : {}),
-                      })
-                    }
+                    change={(offset) => {
+                      const next = new URLSearchParams(params);
+                      next.set('offset', String(offset));
+                      setParams(next);
+                    }}
                   />
                 </>
               )}

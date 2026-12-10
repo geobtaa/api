@@ -21,9 +21,14 @@ const item: SetRecord = {
   workflow: 'py_umedia',
   review_interval: '3y',
   harvest_interval: 'Irregular',
-  tags: 'ogm',
+  tags: ['ogm'],
+  code: 'MAP',
+  source_title: 'Parent portal',
+  last_activity: '2026-09-21',
+  last_reviewed: '2026-09-20',
+  last_harvested: null,
+  created_at: '2026-09-18T12:00:00Z',
   title: 'State Maps',
-  description: 'Maps and imagery',
   endpoint_url: 'https://example.org/maps',
   admin_notes: 'Staff context',
   lock_version: 1,
@@ -34,11 +39,12 @@ const contract = {
   update: true,
   activity_read: true,
   activity_types: ['review'],
+  states: ['active', 'inactive', 'retired'],
   fields: {
-    status: { enum: ['active', 'inactive', 'retired'], default: 'active' },
+    status: { const: 'active', default: 'active' },
     set_id: { maxLength: 128 },
     title: { maxLength: 250 },
-    description: { maxLength: 5000 },
+    code: { maxLength: 128 },
     endpoint_url: {},
     admin_notes: { maxLength: 10000 },
   },
@@ -118,6 +124,24 @@ it('browses Sets with URL search, pagination, stable IDs and return context', as
     'href',
     '/sets/State_Maps?q=Maps'
   );
+  for (const label of [
+    'Code',
+    'Status',
+    'Tags',
+    'Last activity',
+    'Last reviewed',
+    'Last harvested',
+  ]) {
+    expect(screen.getByRole('columnheader', { name: label })).toBeVisible();
+  }
+  expect(
+    Array.from(
+      Array.from(
+        (screen.getByLabelText('State') as HTMLSelectElement).options
+      ).filter((option) => !option.disabled),
+      (option) => option.text
+    )
+  ).toEqual(['All', 'Active', 'Inactive', 'Retired']);
   expect(screen.getByText(item.set_id)).toBeInTheDocument();
   click('Next');
   await waitFor(() =>
@@ -126,7 +150,7 @@ it('browses Sets with URL search, pagination, stable IDs and return context', as
   expect(await screen.findByText('26–26 of 30')).toBeInTheDocument();
   click('Previous');
   await screen.findByText('1–1 of 30');
-  input('Search Sets by title, ID, or legacy code', 'missing');
+  input('Search Sets by title, ID, or code', 'missing');
   fireEvent.submit(screen.getByRole('search'));
   expect(await screen.findByText(/No Sets found/)).toBeInTheDocument();
   expect(router.state.location.search).not.toContain('offset');
@@ -173,8 +197,8 @@ it('preserves invalid create fields, focuses the summary and safely retries an u
   await waitFor(() =>
     expect(screen.getByRole('heading', { name: 'Create Set' })).toHaveFocus()
   );
-  input('Set ID (optional)', 'State_Maps');
-  input('Description', 'Draft description');
+  expect(screen.queryByLabelText('Description')).not.toBeInTheDocument();
+  input('Code', 'Draft code');
   click('Save Set');
   await screen.findByRole('alert');
   await waitFor(() => expect(screen.getByRole('alert')).toHaveFocus());
@@ -182,7 +206,7 @@ it('preserves invalid create fields, focuses the summary and safely retries an u
     'aria-invalid',
     'true'
   );
-  expect(screen.getByLabelText('Description')).toHaveValue('Draft description');
+  expect(screen.getByLabelText('Code')).toHaveValue('Draft code');
   input('Title (required)', 'New Set');
   click('Save Set');
   await screen.findByText(/API could not be reached/);
@@ -205,7 +229,7 @@ it('compares stale edits, preserves only edited fields on rebase, and clears opt
         current = {
           ...item,
           title: 'Someone else',
-          description: 'Updated by colleague',
+          set_scope: 'Updated by colleague',
           lock_version: 2,
         };
         return failed(409, {
@@ -223,7 +247,13 @@ it('compares stale edits, preserves only edited fields on rebase, and clears opt
     return ok(current);
   });
   await screen.findByLabelText('Title (required)');
+  expect(screen.getByText('2026-09-20')).toBeVisible();
+  expect(screen.queryByRole('textbox', { name: 'Last reviewed' })).toBeNull();
   input('Title (required)', 'My edit');
+  input('Code', 'EDIT');
+  click('Remove tag 1');
+  click('Add tag');
+  input('Tag 1', 'district|maps');
   input('Endpoint URL', '');
   input('Staff-only notes', '');
   click('Save Set');
@@ -232,13 +262,15 @@ it('compares stale edits, preserves only edited fields on rebase, and clears opt
   await screen.findByText('Review saved version 2');
   expect(screen.getByText(/Saved: Someone else/)).toBeInTheDocument();
   click('Keep my changes on latest version');
-  expect(screen.getByLabelText('Description')).toHaveValue(
+  expect(screen.getByLabelText('Set scope')).toHaveValue(
     'Updated by colleague'
   );
   click('Save Set');
   await screen.findByText('Set saved.');
   expect(JSON.parse(String(writes[1].body))).toEqual({
     title: 'My edit',
+    code: 'EDIT',
+    tags: ['district|maps'],
     endpoint_url: null,
     admin_notes: '',
     lock_version: 2,
@@ -322,7 +354,11 @@ it('preserves the parent Source filter through searching, paging, and creation',
     'href',
     '/sets/new?source_id=parent'
   );
-  input('Search Sets by title, ID, or legacy code', '05a-01');
+  input('Search Sets by title, ID, or code', '05a-01');
+  input('Tag', 'a|b');
+  input('Sort by', 'last_reviewed');
+  input('Direction', 'desc');
+  input('Last reviewed from', '2026-03-04');
   fireEvent.submit(screen.getByRole('search'));
   await screen.findByRole('link', { name: item.title });
   click('Next');
@@ -330,7 +366,14 @@ it('preserves the parent Source filter through searching, paging, and creation',
     expect(router.state.location.search).toContain('offset=25')
   );
   expect(router.state.location.search).toContain('source_id=parent');
-  expect(router.state.location.search).toContain('q=05a-01');
+  const params = new URLSearchParams(router.state.location.search);
+  expect(Object.fromEntries(params)).toMatchObject({
+    q: '05a-01',
+    sort: 'last_reviewed',
+    direction: 'desc',
+    tag: 'a|b',
+    last_reviewed_from: '2026-03-04',
+  });
 });
 
 it('shows the parent and protected Set history, including empty and restricted states', async () => {
@@ -372,10 +415,13 @@ it('shows the parent and protected Set history, including empty and restricted s
   for (const name of ['Work Queue', 'Maintenance']) {
     expect(screen.queryByRole('link', { name })).not.toBeInTheDocument();
   }
-  expect(screen.getByRole('link', { name: 'parent' })).toHaveAttribute(
+  expect(screen.getByRole('link', { name: 'Parent portal' })).toHaveAttribute(
     'href',
     '/sources/parent'
   );
+  expect(screen.getByText('Last reviewed')).toBeVisible();
+  expect(screen.getByText('2026-09-20')).toBeVisible();
+  expect(screen.queryByRole('textbox', { name: 'Last reviewed' })).toBeNull();
   expect(screen.getByText('Staff context')).toBeInTheDocument();
   expect(screen.getByText('py_umedia')).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Edit Set' })).toHaveAttribute(
@@ -390,7 +436,7 @@ it('shows the parent and protected Set history, including empty and restricted s
   await screen.findByText('Set history requires additional access.');
 });
 
-it('selects an existing Source, uses API status choices, and saves the Source-owned Set', async () => {
+it('selects an existing Source, starts active, and saves the Source-owned Set', async () => {
   const { fetch, router } = setup('/sets/new', (url, options) => {
     if (url.includes('/admin/contracts/'))
       return ok({ ...contract, activity_read: false });
@@ -407,7 +453,8 @@ it('selects an existing Source, uses API status choices, and saves the Source-ow
       .then((button) => button.textContent!)
   );
   input('Title (required)', 'Maps');
-  input('Status', 'inactive');
+  expect(screen.getByText('Status: Active')).toBeVisible();
+  expect(screen.queryByLabelText('Status')).toBeNull();
   click('Save Set');
   await waitFor(() =>
     expect(router.state.location.pathname).toBe('/sets/State_Maps')
@@ -418,8 +465,8 @@ it('selects an existing Source, uses API status choices, and saves the Source-ow
   expect(JSON.parse(String(sent.body))).toMatchObject({
     source_id: 'parent',
     title: 'Maps',
-    status: 'inactive',
   });
+  expect(JSON.parse(String(sent.body))).not.toHaveProperty('status');
   await screen.findByRole('heading', { name: item.title });
 });
 
@@ -450,4 +497,30 @@ it('reads the current catalog label and edits the Set using the workflow ID', as
   expect(
     screen.getByText('Acquisition mode: automated_retrieval')
   ).toBeVisible();
+});
+
+it('refreshes the displayed Activity Log dates after saving a historical review', async () => {
+  let reviewed: string | null = null;
+  setup('/sets/State_Maps', (url, options) => {
+    if (url.endsWith('/contracts/sets')) return ok(contract);
+    if (url.endsWith('/activities') && options?.method === 'POST') {
+      reviewed = JSON.parse(String(options.body)).date;
+      return ok({});
+    }
+    if (url.includes('/activity?')) return ok(page([]));
+    return ok({ ...item, last_activity: reviewed, last_reviewed: reviewed });
+  });
+  await screen.findByRole('button', { name: 'Add Activity' });
+  click('Add Activity');
+  input('Date', '2001-02-03');
+  input('Activity Type', 'review');
+  click('Save activity');
+  await screen.findByText('Activity saved.');
+  await waitFor(() => {
+    for (const label of ['Last activity', 'Last reviewed']) {
+      expect(screen.getByText(label).nextElementSibling).toHaveTextContent(
+        '2001-02-03'
+      );
+    }
+  });
 });

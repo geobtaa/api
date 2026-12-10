@@ -238,9 +238,6 @@ async def plan(connection, spec, actor, command, *, lock=False):
             effective = mutation.model_dump(exclude_unset=True, exclude={"lock_version"})
             if spec == SETS and "workflow_catalog_id" in effective:
                 await require_catalog(connection, effective["workflow_catalog_id"])
-                effective["workflow"] = effective["workflow_catalog_id"] or ""
-            elif spec == SETS and old and "workflow" in effective:
-                effective["workflow_catalog_id"] = None
             row.changes = {
                 k: {"before": old[k] if old else None, "after": v}
                 for k, v in effective.items()

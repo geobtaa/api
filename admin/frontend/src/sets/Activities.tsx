@@ -258,7 +258,9 @@ function ActivityForm({
 export function SetActivityLog({
   setId,
   contract,
+  changed,
 }: {
+  changed?: () => void;
   setId: string;
   contract: SetContract;
 }) {
@@ -298,6 +300,7 @@ export function SetActivityLog({
             setEditing(null);
             setOffset(0);
             setRevision((v) => v + 1);
+            changed?.();
           }}
         />
       )}

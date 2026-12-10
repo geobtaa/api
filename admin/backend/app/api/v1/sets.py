@@ -1,13 +1,17 @@
 from typing import Annotated, get_args
 
 from fastapi import APIRouter, Depends, Query, Request, Response
+from pydantic import PlainValidator, ValidationError
 
 from app.api.dependencies import Database, RequestKey, mutation_header
 from app.auth import Actor, can_delete_catalog, require_permissions
 from app.sets import membership, service, state
 from app.sets.curation import ActivityType
 from app.sets.schemas import (
+    LegacySetCreate,
+    LegacySetUpdate,
     SetActivityPage,
+    SetBrowse,
     SetCreate,
     SetEditorContract,
     SetID,
@@ -58,14 +62,14 @@ async def contract(actor: Reader):
 async def index(
     actor: Reader,
     database: Database,
-    q: Annotated[str, Query(max_length=200)] = "",
-    offset: Annotated[int, Query(ge=0, le=1000000)] = 0,
-    limit: Annotated[int, Query(ge=1, le=500)] = 100,
-    source_id: SetID | None = None,
-    status: SetStatus | None = None,
+    filters: Annotated[SetBrowse, Query()],
 ):
-    """Staff-only Set search by ID/title; independent of Lifecycle grants."""
-    return await service.list_sets(database, actor, q.strip(), offset, limit, source_id, status)
+    """Search visible Sets by title, ID or code, exact tag and inclusive Activity Log dates.
+
+    Omit status for active and inactive Sets. Explicit all includes retired Sets only with
+    retired discovery access. Sort ties use Set ID ascending and missing dates sort last.
+    """
+    return await service.list_sets(database, actor, filters)
 
 
 @router.get("/{set_id}", response_model=SetResponse, operation_id="sets_get", summary="Get a Set")
@@ -133,6 +137,25 @@ async def representative(
     )
 
 
+def replayable(current, legacy):
+    """Publish the current write schema. Older bodies can only replay a receipt."""
+
+    def parse(value):
+        try:
+            return current.model_validate(value)
+        except ValidationError as original:
+            try:
+                return legacy.model_validate(value)
+            except ValidationError:
+                raise original from None
+
+    return PlainValidator(parse, json_schema_input_type=current)
+
+
+CreateBody = Annotated[SetCreate | LegacySetCreate, replayable(SetCreate, LegacySetCreate)]
+UpdateBody = Annotated[SetUpdate | LegacySetUpdate, replayable(SetUpdate, LegacySetUpdate)]
+
+
 @router.post(
     "",
     response_model=SetResponse,
@@ -150,13 +173,13 @@ async def representative(
 )
 async def create(
     response: Response,
-    command: SetCreate,
+    command: CreateBody,
     request: Request,
     database: Database,
     key: RequestKey,
     actor: Annotated[Actor, Depends(require_permissions(service.READ, service.CREATE))],
 ):
-    """Create a Source-owned Set and its Activity atomically.
+    """Create an active Source-owned Set and its Activity atomically.
 
     Requires human staff sets:read/create and sources:read/use. Both IDs are immutable.
     Workflow and interval labels do not authorize execution or establish schedules.
@@ -177,7 +200,7 @@ async def create(
 )
 async def edit(
     set_id: SetID,
-    command: SetUpdate,
+    command: UpdateBody,
     request: Request,
     database: Database,
     key: RequestKey,
@@ -185,8 +208,9 @@ async def edit(
 ):
     """Update supplied fields only, comparing lock_version.
 
-    Null clears endpoint_url; empty strings clear optional text fields. Omitted fields
-    are preserved. Retry the identical request and Idempotency-Key after an uncertain result.
+    Null clears endpoint_url or workflow_catalog_id. Empty strings clear optional text.
+    An empty array clears tags. Omitted fields are preserved.
+    Retry the identical request and Idempotency-Key after an uncertain result.
     State changes use PUT /{set_id}/state; retired Sets cannot be edited.
     """
     return await service.mutate(

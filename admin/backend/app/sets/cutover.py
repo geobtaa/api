@@ -20,7 +20,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.config import get_settings
-from app.sets.schemas import SetFields, SetID, SetStatus
+from app.sets.schemas import LegacySetFields, SetID, SetStatus
 from app.sources.schemas import LegacySourceFields, SourceID
 
 UNSUPPORTED = (
@@ -57,7 +57,7 @@ class NewSource(LegacySourceFields):
     source_id: SourceID = Field(...)
 
 
-class NewSet(SetFields):
+class NewSet(LegacySetFields):
     set_id: SetID
     source_id: SourceID
     status: SetStatus

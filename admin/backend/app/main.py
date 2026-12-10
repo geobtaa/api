@@ -109,7 +109,10 @@ def create_app(
             },
             {
                 "name": "sets",
-                "description": "Managing Resource scope, acquisition context, state and work.",
+                "description": (
+                    "Source-owned Sets start active. Search by code, tag, state "
+                    "and staff-recorded Activity Log dates."
+                ),
             },
             {
                 "name": "workflows",

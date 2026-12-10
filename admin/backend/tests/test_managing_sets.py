@@ -33,12 +33,6 @@ async def create(client, **fields):
             .on_conflict_do_nothing()
         )
     values = {"set_id": str(uuid4()), "source_id": "parent", "title": "County maps", **fields}
-    if "code" in values:
-        values["legacy_code"] = values.pop("code")
-    if "source_description" in values:
-        values["description"] = values.pop("source_description")
-    if isinstance(values.get("tags"), list):
-        values["tags"] = "|".join(values["tags"])
     response = await client.post("/api/v1/admin/sets", headers=headers(), json=values)
     assert response.status_code == 201, response.text
     return response.json()

@@ -1,24 +1,22 @@
 """Set catalog contracts; configuration labels do not authorize execution."""
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.sources.schemas import SourceFields, SourceID, Title
+from app.sources.schemas import LegacySourceFields, SourceID, Title
 from app.workflows.catalog import WorkflowCatalogEntry
 
 SetID = Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")]
 SetStatus = Literal["active", "inactive", "retired"]
 
 
-class SetFields(BaseModel):
+class _SharedSetFields(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     title: Title
-    legacy_code: str = Field(default="", max_length=128, description="Non-unique legacy label")
     set_scope: str = Field(default="", max_length=5000)
-    description: str = Field(default="", max_length=5000)
     endpoint_url: str | None = Field(
         default=None,
         max_length=2048,
@@ -28,28 +26,59 @@ class SetFields(BaseModel):
     workflow_catalog_id: str | None = Field(
         default=None, max_length=128, description="Shared descriptive workflow catalog ID"
     )
-    workflow: str = Field(
-        default="",
-        max_length=128,
-        description="Descriptive workflow label, not an executable Workflow binding",
-    )
     review_interval: str = Field(
         default="", max_length=64, description="Descriptive interval; does not establish a schedule"
     )
     harvest_interval: str = Field(
         default="", max_length=64, description="Descriptive interval; does not establish a schedule"
     )
-    tags: str = Field(default="", max_length=2000, description="Pipe-delimited reference tags")
     admin_notes: str = Field(default="", max_length=10000, description="Staff-only notes")
 
     @field_validator("endpoint_url")
     @classmethod
     def safe_endpoint(cls, value):
-        return SourceFields.safe_link(value)
+        return LegacySourceFields.safe_link(value)
+
+
+class LegacySetFields(_SharedSetFields):
+    """Fields available to historical ownership manifests and command receipts."""
+
+    legacy_code: str = Field(default="", max_length=128)
+    description: str = Field(default="", max_length=5000)
+    workflow: str = Field(default="", max_length=128)
+    tags: str = Field(default="", max_length=2000)
+
+
+class LegacySetCreate(LegacySetFields):
+    source_id: SourceID
+    set_id: SetID = Field(default_factory=lambda: uuid4().hex)
+    status: Literal["active", "inactive"] = "active"
+
+
+class LegacySetUpdate(LegacySetFields):
+    title: Title | None = None
+    lock_version: int = Field(ge=1, strict=True)
+
+
+class SetFields(_SharedSetFields):
+    code: str = Field(default="", max_length=128, pattern=r"^[^\x00]*$")
+    tags: list[Annotated[str, Field(max_length=128, pattern=r"^[^\x00]*$")]] = Field(
+        default_factory=list,
+        max_length=50,
+        description="Ordered tags. Whitespace is trimmed and empty or repeated tags are removed.",
+    )
+
+    @field_validator("tags", mode="before")
+    @classmethod
+    def normalize_tags(cls, values):
+        if isinstance(values, list) and all(isinstance(tag, str) for tag in values):
+            return list(dict.fromkeys(value for tag in values if (value := tag.strip())))
+        return values
 
 
 class SetCreate(SetFields):
-    status: Literal["active", "inactive"] = Field(default="active")
+    legacy_code: str = Field(default="", max_length=128, description="Imported legacy code")
+    status: Literal["active"] = Field(default="active")
     set_id: SetID = Field(
         default_factory=lambda: uuid4().hex,
         description="Immutable case-sensitive identity; omit to generate",
@@ -72,6 +101,14 @@ class SetUpdate(SetFields):
 
 
 class SetResponse(SetFields):
+    # Historical receipts may contain tags that predate the catalog's write limits.
+    tags: list[str]
+    source_title: str
+    workflow: str = Field(description="Historical free-text workflow label")
+    legacy_code: str
+    last_activity: date | None = Field(description="Latest date in the Set Activity Log")
+    last_reviewed: date | None = Field(description="Latest review date in the Set Activity Log")
+    last_harvested: date | None = Field(description="Latest harvest date in the Set Activity Log")
     source_deleted: bool = False
     workflow_entry: WorkflowCatalogEntry | None = None
     represented_by_id: str | None = None
@@ -82,6 +119,26 @@ class SetResponse(SetFields):
     lock_version: int
     created_at: datetime
     updated_at: datetime
+
+
+class SetBrowse(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    q: str = Field(default="", max_length=200)
+    offset: int = Field(default=0, ge=0, le=1000000)
+    limit: int = Field(default=100, ge=1, le=500)
+    source_id: SetID | None = None
+    status: SetStatus | Literal["all"] | None = None
+    tag: str | None = Field(default=None, min_length=1, max_length=128, pattern=r"^[^\x00]*$")
+    sort: Literal[
+        "title", "code", "status", "updated_at", "last_activity", "last_reviewed", "last_harvested"
+    ] = "title"
+    direction: Literal["asc", "desc"] = "asc"
+    last_activity_from: date | None = None
+    last_activity_to: date | None = None
+    last_reviewed_from: date | None = None
+    last_reviewed_to: date | None = None
+    last_harvested_from: date | None = None
+    last_harvested_to: date | None = None
 
 
 class SetPage(BaseModel):

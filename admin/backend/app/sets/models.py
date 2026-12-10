@@ -14,7 +14,7 @@ from sqlalchemy import (
     Uuid,
     func,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
 from app.persistence import metadata
 
@@ -25,7 +25,7 @@ sets = Table(
     Column("source_id", String(128), ForeignKey("sources.source_id"), nullable=False),
     Column("represented_by_id", Text, ForeignKey("resources.id", name="set_representative")),
     Column("title", String(250), nullable=False),
-    Column("description", Text, nullable=False, server_default=""),
+    Column("code", String(128), nullable=False, server_default=""),
     Column("endpoint_url", String(2048)),
     Column("admin_notes", Text, nullable=False, server_default=""),
     Column("legacy_code", Text, nullable=False, server_default=""),
@@ -35,7 +35,7 @@ sets = Table(
     Column("workflow_catalog_id", String(128), ForeignKey("workflow_catalog.workflow_id")),
     Column("review_interval", Text, nullable=False, server_default=""),
     Column("harvest_interval", Text, nullable=False, server_default=""),
-    Column("tags", Text, nullable=False, server_default=""),
+    Column("tags", ARRAY(Text), nullable=False, server_default="{}"),
     Column("status", String(16), nullable=False, server_default="active"),
     Column("deleted_at", DateTime(timezone=True)),
     Column("lock_version", Integer, nullable=False, server_default="1"),
@@ -45,7 +45,7 @@ sets = Table(
     Column("updated_by_actor_id", Uuid, ForeignKey("actors.id"), nullable=False),
     CheckConstraint("set_id ~ '^[A-Za-z0-9_-]{1,128}$'", name="set_id_format"),
     CheckConstraint("length(btrim(title)) > 0", name="set_title"),
-    CheckConstraint("length(description) <= 5000", name="set_description_bound"),
+    CheckConstraint("length(code) <= 128", name="set_code_bound"),
     CheckConstraint("length(admin_notes) <= 10000", name="set_notes_bound"),
     CheckConstraint("lock_version > 0", name="set_version"),
     CheckConstraint("length(legacy_code) <= 128", name="set_legacy_code_bound"),
@@ -54,8 +54,11 @@ sets = Table(
     CheckConstraint("length(workflow) <= 128", name="set_workflow_bound"),
     CheckConstraint("length(review_interval) <= 64", name="set_review_interval_bound"),
     CheckConstraint("length(harvest_interval) <= 64", name="set_harvest_interval_bound"),
-    CheckConstraint("length(tags) <= 2000", name="set_tags_bound"),
+    CheckConstraint(
+        "cardinality(tags) <= 50 AND tags = (tags::varchar(128)[])::text[]", name="set_tags_bound"
+    ),
     CheckConstraint("status IN ('active', 'inactive', 'retired')", name="set_status"),
+    Index("sets_tags", "tags", postgresql_using="gin"),
     Index("sets_source_id", "source_id"),
     Index("sets_title_id", func.lower(Column("title")), "set_id"),
 )

@@ -41,11 +41,22 @@ async def test_manual_activity_lifecycle_is_independent_and_retryable(api, datab
     assert (
         await client.post(path, json={**ENTRY, "notes": "different"}, headers=key)
     ).status_code == 409
+    reviewed = (await client.get(BASE + "/county")).json()
+    assert reviewed == {**before, "last_activity": ENTRY["date"], "last_reviewed": ENTRY["date"]}
     identifier = entry["activity_id"]
     url = path + "/" + identifier
-    edit = {**ENTRY, "notes": None, "retired_records": 3, "lock_version": 1}
+    edit = {
+        **ENTRY,
+        "activity_type": "harvest",
+        "date": "2000-04-07",
+        "notes": None,
+        "retired_records": 3,
+        "lock_version": 1,
+    }
     edited = await client.put(url, json=edit, headers=headers())
     assert edited.status_code == 200, edited.text
+    harvested = (await client.get(BASE + "/county")).json()
+    assert harvested == {**before, "last_activity": edit["date"], "last_harvested": edit["date"]}
     assert edited.json()["lock_version"] == 2 and edited.json()["created_at"] == entry["created_at"]
     assert (await client.get(ALL + "/" + identifier)).json() == edited.json()
     assert (await client.get(ALL)).json()["items"] == [edited.json()]
@@ -158,6 +169,10 @@ async def test_validation_and_all_or_nothing_import(api, database_engine):
     for _ in range(2):
         result = await client.post(url, headers=key, json={"csv": good})
         assert result.json() == {"imported": 2, "errors": []}
+    for set_id, expected_date in [("one", "2020-02-29"), ("two", "2021-12-31")]:
+        summary = (await client.get(BASE + "/" + set_id)).json()
+        assert summary["last_activity"] == expected_date
+        assert summary["last_reviewed"] is None and summary["last_harvested"] is None
     items = (await client.get(ALL)).json()["items"]
     assert len({item["activity_id"] for item in items}) == 2
     assert items[1]["notes"] == "Quoted, field" and items[1]["new_records"] == 0

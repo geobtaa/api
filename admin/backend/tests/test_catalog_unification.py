@@ -27,6 +27,7 @@ from app.resources import unify
         "catalog_asset_activity_01",
         "workflow_catalog_02",
         "workflow_catalog_03",
+        "catalog_deletions_01",
     ],
 )
 async def test_adoption_preserves_native_rows_associations_and_dependent_fk(
@@ -99,11 +100,17 @@ async def test_adoption_preserves_native_rows_associations_and_dependent_fk(
             assert not await conn.fetchval("SELECT to_regclass('public.actors') IS NOT NULL")
             if older_catalog:
                 with monkeypatch.context() as old:
-                    old.setattr(unify, "CATALOG_DELETIONS_DDL", ())
+                    old.setattr(unify, "SET_METADATA_DDL", ())
+                    if older_catalog != "catalog_deletions_01":
+                        old.setattr(unify, "CATALOG_DELETIONS_DDL", ())
                     old.setattr(unify, "REVISION", older_catalog)
-                    if older_catalog != "workflow_catalog_03":
+                    if older_catalog not in {"catalog_deletions_01", "workflow_catalog_03"}:
                         old.setattr(unify, "WORKFLOW_TOKEN_DDL", ())
-                    if older_catalog not in {"workflow_catalog_02", "workflow_catalog_03"}:
+                    if older_catalog not in {
+                        "catalog_deletions_01",
+                        "workflow_catalog_02",
+                        "workflow_catalog_03",
+                    }:
                         old.setattr(unify, "WORKFLOW_CATALOG_DDL", ())
                     if older_catalog == "queue_priority_01":
                         old.setattr(unify, "RELATIONSHIP_INDEX_DDL", ())
@@ -122,6 +129,7 @@ async def test_adoption_preserves_native_rows_associations_and_dependent_fk(
                         "catalog_asset_activity_01",
                         "workflow_catalog_02",
                         "workflow_catalog_03",
+                        "catalog_deletions_01",
                     }:
                         old.setattr(unify, "SOURCE_FIELDS_DDL", ())
                     if older_catalog not in {
@@ -129,6 +137,7 @@ async def test_adoption_preserves_native_rows_associations_and_dependent_fk(
                         "catalog_asset_activity_01",
                         "workflow_catalog_02",
                         "workflow_catalog_03",
+                        "catalog_deletions_01",
                     }:
                         old.setattr(unify, "SET_ACTIVITIES_DDL", ())
                     if older_catalog not in {
@@ -137,6 +146,7 @@ async def test_adoption_preserves_native_rows_associations_and_dependent_fk(
                         "catalog_asset_activity_01",
                         "workflow_catalog_02",
                         "workflow_catalog_03",
+                        "catalog_deletions_01",
                     }:
                         old.setattr(unify, "ASSET_VERIFY_DDL", ())
                     first = await run()
@@ -172,6 +182,10 @@ async def test_adoption_preserves_native_rows_associations_and_dependent_fk(
                     "FROM sources WHERE source_id='s'"
                 )
             ) == ("active", [], [], None)
+            assert tuple(
+                await conn.fetchrow("SELECT code, tags FROM sets WHERE set_id = 'managed'")
+            ) == ("", [])
+            assert await conn.fetchval("SELECT to_regclass('public.sets_tags') IS NOT NULL")
             assert await conn.fetchval(
                 "SELECT bool_and(edit_token IS NOT NULL) FROM workflow_catalog"
             )
