@@ -77,10 +77,9 @@ class TestRateLimitMiddleware:
     def test_get_identifier_with_api_key(self, middleware):
         """Test getting identifier when API key is provided."""
         request = MagicMock(spec=Request)
-        api_key = "test-api-key"
         tier_info = {"key_hash": "abc123hash"}
 
-        identifier = middleware._get_identifier(request, api_key, tier_info)
+        identifier = middleware._get_identifier(request, tier_info)
 
         assert identifier == "abc123hash"
 
@@ -91,7 +90,7 @@ class TestRateLimitMiddleware:
         request.client = None
         tier_info = {}
 
-        identifier = middleware._get_identifier(request, None, tier_info)
+        identifier = middleware._get_identifier(request, tier_info)
 
         assert identifier == "192.168.1.1"
 
@@ -103,7 +102,7 @@ class TestRateLimitMiddleware:
         request.client.host = "192.168.1.1"
         tier_info = {}
 
-        identifier = middleware._get_identifier(request, None, tier_info)
+        identifier = middleware._get_identifier(request, tier_info)
 
         assert identifier == "192.168.1.1"
 

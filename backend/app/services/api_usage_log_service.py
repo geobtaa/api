@@ -60,6 +60,7 @@ class APIUsageLogService:
         status_code: int = 200,
         authenticated_identity: Optional[str] = None,
         verified_key_hashes: Optional[tuple[str, str]] = None,
+        registered_origin: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Serialize the request into a Celery-safe analytics payload."""
         endpoint = request.url.path
@@ -85,6 +86,8 @@ class APIUsageLogService:
         properties = {
             "query_params": query_params,
         }
+        if registered_origin:
+            properties["registered_origin"] = registered_origin
         # Set only by authentication middleware, never inferred from request headers.
         if authenticated_identity == "geoportal-unlimited":
             properties["authenticated_identity"] = authenticated_identity
@@ -144,6 +147,7 @@ class APIUsageLogService:
         status_code: int = 200,
         authenticated_identity: Optional[str] = None,
         verified_key_hashes: Optional[tuple[str, str]] = None,
+        registered_origin: Optional[str] = None,
     ):
         """
         Queue an API request for asynchronous analytics persistence.
@@ -173,6 +177,7 @@ class APIUsageLogService:
                 status_code=status_code,
                 authenticated_identity=authenticated_identity,
                 verified_key_hashes=verified_key_hashes,
+                registered_origin=registered_origin,
             )
             write_api_usage_log.delay(log_entry)
         except Exception as e:
