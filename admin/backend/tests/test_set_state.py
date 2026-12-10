@@ -57,6 +57,11 @@ async def test_state_transitions_retired_discovery_and_edit_guards(api, database
         assert result.json()["status"] == target
         assert result.json()["lock_version"] == version + 1
     assert (await client.get(BASE)).json()["total"] == 0
+    assert (await client.get(BASE, params={"status": "all"})).json()["total"] == 1
+    privileged = actor[0]
+    actor[0] = replace(privileged, permissions=privileged.permissions - {"sets:retired-read"})
+    assert (await client.get(BASE, params={"status": "all"})).json()["total"] == 0
+    actor[0] = privileged
     assert (await client.get(BASE, params={"status": "retired"})).json()["total"] == 1
     assert (
         await client.patch(path, headers=headers(), json={"lock_version": 4, "title": "X"})

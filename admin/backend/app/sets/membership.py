@@ -17,7 +17,7 @@ from app.resources.models import resources
 from app.resources.search import resource_visible
 from app.sets.models import commands, sets
 from app.sets.schemas import SetID
-from app.sets.service import get_set, set_scope, visible
+from app.sets.service import get_set, replay_set, set_scope, visible
 
 
 class Reasoned(BaseModel):
@@ -114,7 +114,7 @@ async def representative(engine, actor, set_id, command, key, software_version):
             command.model_dump(mode="json"),
         )
         if replay is not None:
-            return replay
+            return await replay_set(connection, replay)
         if row["status"] == "retired" or row["lock_version"] != command.lock_version:
             raise DomainError(409, "stale_version", "Set changed or retired. Reload before editing")
         if command.resource_id is not None:

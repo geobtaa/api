@@ -17,9 +17,11 @@ import {
 
 export function Load<T>({
   url,
+  refresh,
   children,
 }: {
   url: string;
+  refresh?: number;
   children: (data: T) => ReactNode;
 }) {
   const [retry, setRetry] = useState(0);
@@ -27,6 +29,7 @@ export function Load<T>({
     <Read<T>
       key={`${url}:${retry}`}
       url={url}
+      refresh={refresh}
       retry={() => setRetry(retry + 1)}
     >
       {children}
@@ -35,10 +38,12 @@ export function Load<T>({
 }
 function Read<T>({
   url,
+  refresh,
   retry,
   children,
 }: {
   url: string;
+  refresh?: number;
   retry: () => void;
   children: (data: T) => ReactNode;
 }) {
@@ -57,7 +62,7 @@ function Read<T>({
     return () => {
       active = false;
     };
-  }, [url]);
+  }, [url, refresh]);
   useEffect(() => {
     if (error) alert.current?.focus();
   }, [error]);

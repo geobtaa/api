@@ -90,17 +90,29 @@ async def test_independent_set_create_edit_search_and_evidence(api, database_eng
     item = await create(
         client,
         admin_notes="Staff secret",
-        description="Public description",
+        code="M01",
+        tags=[" maps ", "maps", "", "a|b"],
         endpoint_url="https://example.org/browse?collection=maps#results",
     )
     assert item["set_id"] == "Synthetic_A-01" and item["lock_version"] == 1
+    assert item["tags"] == ["maps", "a|b"] and item["source_title"] == "Parent"
+    assert item["code"] == "M01" and item["last_activity"] is None
     assert "lifecycle_id" not in item
     path = BASE + "/" + item["set_id"]
     edited = await client.patch(
-        path, headers=headers(), json={"title": "Updated portal", "lock_version": 1}
+        path,
+        headers=headers(),
+        json={
+            "title": "Updated portal",
+            "lock_version": 1,
+            "code": "M02",
+            "tags": ["x"],
+            "admin_notes": "Staff secret",
+        },
     )
     assert edited.status_code == 200, edited.text
     assert edited.json()["lock_version"] == 2
+    assert (edited.json()["code"], edited.json()["tags"]) == ("M02", ["x"])
     assert edited.json()["created_at"] == item["created_at"]
     assert edited.json()["updated_at"] >= item["updated_at"]
     assert edited.json()["admin_notes"] == "Staff secret"
@@ -111,6 +123,7 @@ async def test_independent_set_create_edit_search_and_evidence(api, database_eng
     assert (await client.get(BASE, params={"q": "portal", "offset": 1, "limit": 1})).json()[
         "items"
     ][0]["set_id"] == "Synthetic_B-02"
+    assert (await client.get(BASE, params={"q": "m02"})).json()["total"] == 1
     assert (await client.get(BASE, params={"q": "%"})).json()["total"] == 0
     assert (await client.get(BASE, params={"q": "Synthetic_A-01"})).json()["total"] == 1
     assert (await client.get(BASE, params={"offset": 2})).json()["items"] == []
@@ -129,7 +142,7 @@ async def test_independent_set_create_edit_search_and_evidence(api, database_eng
         assert all(r["lifecycle_id"] is None for r in events)
         assert all(r["actor_display_name"] == EDITOR.display_name for r in events)
         assert events[1]["details"] == {
-            "fields": ["title"],
+            "fields": ["code", "tags", "title"],
             "previous_version": 1,
             "lock_version": 2,
         }
@@ -154,7 +167,7 @@ async def test_concurrent_replay_generated_id_and_current_permissions(api, datab
         conflict.status_code == 409 and conflict.json()["detail"]["code"] == "idempotency_conflict"
     )
     path = BASE + "/" + item["set_id"]
-    edit_key, patch = headers(), {"lock_version": 1, "description": "Updated"}
+    edit_key, patch = headers(), {"lock_version": 1, "set_scope": "Updated"}
     results = await asyncio.gather(
         *[client.patch(path, headers=edit_key, json=patch) for _ in range(2)]
     )
@@ -267,6 +280,16 @@ async def test_permissions_independent_of_lifecycle_and_no_public_routes(api, da
         {"set_id": "x" * 129},
         {"lifecycle_id": str(uuid4())},
         {"status": "unknown"},
+        {"status": "inactive"},
+        {"status": "retired"},
+        {"tags": "a|b"},
+        {"tags": ["x" * 129]},
+        {"tags": [str(i) for i in range(51)]},
+        {"workflow": "legacy"},
+        {"last_activity": "2025-10-01"},
+        {"last_reviewed": None},
+        {"last_harvested": None},
+        {"code": "x" * 129},
         {"description": None},
         {"admin_notes": "x" * 10001},
         {"description": "x" * 5001},
@@ -292,7 +315,7 @@ async def test_invalid_create_is_not_persisted(api, database_engine, fields):
 async def test_patch_clears_and_request_validation(api):
     client, _ = api
     item = await create(
-        client, description="Description", admin_notes="Note", endpoint_url="https://example.org"
+        client, set_scope="Description", admin_notes="Note", endpoint_url="https://example.org"
     )
     path = BASE + "/" + item["set_id"]
     for patch in [
@@ -301,17 +324,28 @@ async def test_patch_clears_and_request_validation(api):
         {"lock_version": "1", "title": "X"},
         {"lock_version": 1, "set_id": "new"},
         {"lock_version": 1, "admin_notes": None},
+        *(
+            {"lock_version": 1, field: "2025-10-01"}
+            for field in (
+                "last_activity",
+                "last_reviewed",
+                "last_harvested",
+                "description",
+                "workflow",
+                "legacy_code",
+            )
+        ),
     ]:
         assert (await client.patch(path, headers=headers(), json=patch)).status_code == 422
     result = await client.patch(
         path,
         headers=headers(),
-        json={"lock_version": 1, "endpoint_url": None, "description": "", "admin_notes": ""},
+        json={"lock_version": 1, "endpoint_url": None, "set_scope": "", "admin_notes": ""},
     )
     assert result.status_code == 200
     assert result.json()["title"] == item["title"]
     assert result.json()["endpoint_url"] is None
-    assert result.json()["description"] == result.json()["admin_notes"] == ""
+    assert result.json()["set_scope"] == result.json()["admin_notes"] == ""
     for params in [{"limit": 501}, {"limit": 0}, {"offset": -1}, {"q": "x" * 201}]:
         assert (await client.get(BASE, params=params)).status_code == 422
     assert (await client.post(BASE, json={"title": "Unsafe"})).status_code == 422
@@ -414,8 +448,8 @@ async def test_migration_round_trip_preserves_legacy_activity(database_engine):
 
 async def test_source_owned_sets_shared_codes_and_protected_history(api, database_engine):
     client, actor = api
-    first = await create(client, legacy_code="05a-01", workflow="py_umedia", review_interval="3y")
-    second = await create(client, set_id="second", legacy_code="05a-01", status="inactive")
+    first = await create(client, legacy_code="05a-01", review_interval="3y")
+    second = await create(client, set_id="second", legacy_code="05a-01")
     result = await client.get(BASE, params={"source_id": "parent", "q": "05a-01", "limit": 1})
     assert result.json()["total"] == 2
     assert (await client.get(BASE, params={"source_id": "other"})).json()["items"] == []
@@ -452,7 +486,7 @@ async def test_source_owned_sets_shared_codes_and_protected_history(api, databas
         assert await connection.scalar(select(func.count()).select_from(sets)) == 2
         assert await connection.scalar(select(func.count()).select_from(commands)) == 2
         assert await connection.scalar(select(func.count()).select_from(activity)) == 2
-    assert first["workflow"] == "py_umedia" and second["status"] == "inactive"
+    assert first["workflow"] == "" and second["status"] == "active"
 
 
 def test_set_create_keeps_distinct_catalog_and_source_ids():

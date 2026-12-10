@@ -78,7 +78,7 @@ def test_openapi_has_independent_set_contract():
     assert "lifecycle_id" not in create["properties"]
     assert create["required"] == ["title", "source_id"]
     assert "status" not in schemas["SetUpdate"]["properties"]
-    assert create["properties"]["status"]["enum"] == ["active", "inactive"]
+    assert create["properties"]["status"]["const"] == "active"
     assert "set_id" not in schemas["SetUpdate"]["properties"]
     assert "source_id" not in schemas["SetUpdate"]["properties"]
     assert schemas["SetUpdate"]["properties"]["lock_version"]["minimum"] == 1

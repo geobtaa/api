@@ -14,7 +14,12 @@ export type SetRecord = {
   legacy_code: string;
   set_scope: string;
   status: string;
-  description: string;
+  source_title: string;
+  code: string;
+  created_at: string;
+  last_activity: string | null;
+  last_reviewed: string | null;
+  last_harvested: string | null;
   endpoint_url: string | null;
   endpoint_description: string;
   workflow: string;
@@ -22,9 +27,15 @@ export type SetRecord = {
   workflow_catalog_id?: string | null;
   review_interval: string;
   harvest_interval: string;
-  tags: string;
+  tags: string[];
   admin_notes: string;
 };
+export const activityDateLabels = {
+  last_activity: 'Last activity',
+  last_reviewed: 'Last reviewed',
+  last_harvested: 'Last harvested',
+} as const;
+
 export type SetContract = {
   can_delete?: boolean;
   create: boolean;
@@ -39,6 +50,8 @@ export type SetContract = {
     string,
     {
       maxLength?: number;
+      maxItems?: number;
+      items?: { maxLength?: number };
       pattern?: string;
       enum?: string[];
       default?: string;

@@ -4,12 +4,7 @@ import { encodeId, decodeId } from '../urlIds';
 import { SetActivityLog } from './Activities';
 import { SetActions } from './SetActions';
 import { ui } from '../ui/styles';
-import {
-  TextInput,
-  TextArea,
-  SelectControl,
-  ActionButton,
-} from '../ui/controls';
+import { TextInput, TextArea, ActionButton } from '../ui/controls';
 import { useEffect, useRef, useState } from 'react';
 import {
   Link,
@@ -31,6 +26,21 @@ import { Load } from '../sources/SourceBrowse';
 import { SourcePicker } from '../sources/SourcePicker';
 import { SetHistory } from './SetBrowse';
 import { WorkflowCatalogSelect } from '../workflows/WorkflowCatalogSelect';
+function SetDates({ item }: { item: SetRecord }) {
+  return Object.entries({
+    'Last activity': item.last_activity,
+    'Last reviewed': item.last_reviewed,
+    'Last harvested': item.last_harvested,
+    Created: new Date(item.created_at).toLocaleString(),
+    Updated: new Date(item.updated_at).toLocaleString(),
+  }).map(([label, value]) => (
+    <div key={label}>
+      <dt>{label}</dt>
+      <dd>{value || '—'}</dd>
+    </div>
+  ));
+}
+
 export function SetPage({
   mode = 'detail',
 }: {
@@ -39,6 +49,7 @@ export function SetPage({
   const { setId: routeKey } = useParams();
   const setId = decodeId(routeKey ?? '');
   const [revision, setRevision] = useState(0);
+  const [activityRevision, setActivityRevision] = useState(0);
   const [params] = useSearchParams();
   return (
     <main id="main-content" className={ui.page}>
@@ -55,6 +66,7 @@ export function SetPage({
           ) : (
             <Load<SetRecord>
               key={revision}
+              refresh={activityRevision}
               url={`${setBase}/${encodeURIComponent(setId!)}`}
             >
               {(item) =>
@@ -137,56 +149,41 @@ export function SetPage({
                     <p className="text-sm text-text-secondary">
                       Source:{' '}
                       {item.source_deleted ? (
-                        <span>{item.source_id} (deleted)</span>
+                        <span>{item.source_title} (deleted)</span>
                       ) : (
                         <Link to={`/sources/${encodeId(item.source_id)}`}>
-                          {item.source_id}
+                          {item.source_title}
                         </Link>
                       )}
                     </p>
                     <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
                       <div className="min-w-0">
                         <dl className="m-0 grid gap-x-5 gap-y-4 rounded-lg border border-border bg-surface p-4 sm:grid-cols-2 [&_dt]:mb-1 [&_dt]:text-xs [&_dt]:font-semibold [&_dt]:text-text-secondary [&_dd]:m-0 [&_dd]:text-sm">
-                          {(
-                            [
-                              'legacy_code',
-                              'review_interval',
-                              'workflow_catalog_id',
-                              'harvest_interval',
-                              'endpoint_url',
-                              'endpoint_description',
-                              'tags',
-                              'set_scope',
-                              'description',
-                              'admin_notes',
-                            ] as (keyof Fields)[]
-                          )
-                            .filter((name) => !item || name !== 'status')
-                            .map((name) => (
-                              <div
-                                key={name}
-                                className={
-                                  [
-                                    'description',
-                                    'admin_notes',
-                                    'set_scope',
-                                  ].includes(name)
-                                    ? 'sm:col-span-2'
-                                    : undefined
-                                }
-                              >
-                                <dt>
-                                  {name === 'tags' ? 'Tags' : labels[name]}
-                                </dt>
-                                <dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-                                  {name === 'workflow_catalog_id'
-                                    ? item.workflow_entry?.label ||
-                                      item.workflow ||
-                                      '—'
-                                    : item[name] || '—'}
-                                </dd>
-                              </div>
-                            ))}
+                          {Object.entries({
+                            Code: item.code,
+                            Status: item.status,
+                            ...(item.legacy_code
+                              ? { 'Legacy code': item.legacy_code }
+                              : {}),
+                            'Set scope': item.set_scope,
+                            'Endpoint URL': item.endpoint_url,
+                            'Endpoint description': item.endpoint_description,
+                            ...(item.workflow_catalog_id || !item.workflow
+                              ? { Workflow: item.workflow_entry?.label }
+                              : { 'Legacy workflow': item.workflow }),
+                            'Review interval': item.review_interval,
+                            'Harvest interval': item.harvest_interval,
+                            Tags: item.tags?.join('\n'),
+                            'Staff-only notes': item.admin_notes,
+                          }).map(([label, value]) => (
+                            <div key={label}>
+                              <dt>{label}</dt>
+                              <dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+                                {value || '—'}
+                              </dd>
+                            </div>
+                          ))}
+                          <SetDates item={item} />
                         </dl>
                         <p>
                           Workflow and interval labels describe intended work.
@@ -208,6 +205,9 @@ export function SetPage({
                           key={item.set_id}
                           setId={item.set_id}
                           contract={contract}
+                          changed={() =>
+                            setActivityRevision((value) => value + 1)
+                          }
                         />
                       )}
                   </>
@@ -222,32 +222,33 @@ export function SetPage({
 }
 const labels = {
   title: 'Title',
-  legacy_code: 'Legacy code',
+  code: 'Code',
   set_scope: 'Set scope',
-  status: 'Status',
-  description: 'Description',
   endpoint_url: 'Endpoint URL',
   endpoint_description: 'Endpoint description',
   workflow_catalog_id: 'Workflow',
   review_interval: 'Review interval',
   harvest_interval: 'Harvest interval',
-  tags: 'Tags (pipe-separated)',
+  tags: 'Tags',
   admin_notes: 'Staff-only notes',
 };
-type Fields = Record<keyof typeof labels, string>;
-function fields(item: SetRecord | null, contract: SetContract): Fields {
+type Fields = Record<Exclude<keyof typeof labels, 'tags'>, string> & {
+  tags: string[];
+};
+function displayValue(value: string | string[]) {
+  return (Array.isArray(value) ? JSON.stringify(value) : value) || '(empty)';
+}
+function fields(item: SetRecord | null): Fields {
   return {
     title: item?.title ?? '',
-    legacy_code: item?.legacy_code ?? '',
+    code: item?.code ?? '',
     set_scope: item?.set_scope ?? '',
-    status: item?.status ?? contract.fields.status.default ?? '',
-    description: item?.description ?? '',
     endpoint_url: item?.endpoint_url ?? '',
     endpoint_description: item?.endpoint_description ?? '',
     workflow_catalog_id: item?.workflow_catalog_id ?? '',
     review_interval: item?.review_interval ?? '',
     harvest_interval: item?.harvest_interval ?? '',
-    tags: item?.tags ?? '',
+    tags: item?.tags ?? [],
     admin_notes: item?.admin_notes ?? '',
   };
 }
@@ -259,12 +260,11 @@ function SetForm({
   contract: SetContract;
 }) {
   const [item, setItem] = useState(initial);
-  const [draft, setDraft] = useState(() => fields(initial, contract));
+  const [draft, setDraft] = useState(() => fields(initial));
   const [params] = useSearchParams();
   const [source, setSource] = useState<string | null>(
     initial?.source_id ?? params.get('source_id')
   );
-  const [id, setId] = useState('');
   const [error, setError] = useState<ApiError | null>(null);
   const [latest, setLatest] = useState<SetRecord | null>(null);
   const [conflicted, setConflicted] = useState(false);
@@ -275,9 +275,11 @@ function SetForm({
   const receipt = useRef<{ body: string; key: string } | null>(null);
   const allow = useRef(false);
   const navigate = useNavigate();
-  const dirty =
-    JSON.stringify(draft) !== JSON.stringify(fields(item, contract)) ||
-    (!item && (id !== '' || source !== null));
+  const savedFields = fields(item);
+  const changed = (Object.keys(labels) as (keyof Fields)[]).filter(
+    (name) => JSON.stringify(draft[name]) !== JSON.stringify(savedFields[name])
+  );
+  const dirty = changed.length > 0 || (!item && source !== null);
   const blocker = useBlocker(() => (dirty || busy) && !allow.current);
   useBeforeUnload((event) => {
     if (dirty || busy) {
@@ -294,11 +296,6 @@ function SetForm({
   useEffect(() => {
     if (!dirty && !busy && blocker.state === 'blocked') blocker.proceed();
   }, [dirty, busy, blocker]);
-  const changed = Object.keys(labels).filter(
-    (name) =>
-      draft[name as keyof Fields] !==
-      fields(item, contract)[name as keyof Fields]
-  ) as (keyof Fields)[];
   const canEdit = item
     ? contract.update && item.status !== 'retired'
     : contract.create;
@@ -318,7 +315,7 @@ function SetForm({
             ...Object.fromEntries(changed.map((name) => [name, values[name]])),
             lock_version: item.lock_version,
           }
-        : { ...values, source_id: source, ...(id ? { set_id: id } : {}) }
+        : { ...values, source_id: source }
     );
     if (receipt.current?.body !== body)
       receipt.current = { body, key: crypto.randomUUID() };
@@ -337,7 +334,7 @@ function SetForm({
       );
       receipt.current = null;
       setItem(result);
-      setDraft(fields(result, contract));
+      setDraft(fields(result));
       setLatest(null);
       setConflicted(false);
       setSaved('Set saved.');
@@ -374,8 +371,9 @@ function SetForm({
     }
   }
   function adopt(keep: boolean) {
-    const next = fields(latest!, contract);
-    if (keep) for (const name of changed) next[name] = draft[name];
+    const next = fields(latest!);
+    if (keep)
+      for (const name of changed) Object.assign(next, { [name]: draft[name] });
     setDraft(next);
     setItem(latest);
     setLatest(null);
@@ -389,9 +387,14 @@ function SetForm({
         {item ? 'Edit Set' : 'Create Set'}
       </h1>
       {item && (
-        <p className="text-sm text-text-secondary">
-          Set ID: <code>{item.set_id}</code> · Version {item.lock_version}
-        </p>
+        <>
+          <p className="text-sm text-text-secondary">
+            Set ID: <code>{item.set_id}</code> · Version {item.lock_version}
+          </p>
+          <dl className="mb-4 flex flex-wrap gap-x-6 gap-y-2 text-sm [&_dt]:font-semibold [&_dd]:m-0">
+            <SetDates item={item} />
+          </dl>
+        </>
       )}
       {!canEdit && (
         <p role="alert">
@@ -434,9 +437,9 @@ function SetForm({
               <div key={name}>
                 <dt>{labels[name]}</dt>
                 <dd>
-                  Saved: {fields(latest, contract)[name] || '(empty)'}
+                  Saved: {displayValue(fields(latest)[name])}
                   <br />
-                  Your draft: {draft[name] || '(empty)'}
+                  Your draft: {displayValue(draft[name])}
                 </dd>
               </div>
             ))}
@@ -470,10 +473,10 @@ function SetForm({
               <p className="m-0 md:col-span-2">
                 Source:{' '}
                 {item.source_deleted ? (
-                  <span>{item.source_id} (deleted)</span>
+                  <span>{item.source_title} (deleted)</span>
                 ) : (
                   <Link to={`/sources/${encodeId(item.source_id)}`}>
-                    {item.source_id}
+                    {item.source_title}
                   </Link>
                 )}
               </p>
@@ -492,133 +495,148 @@ function SetForm({
                 />
               </div>
             )}
-            {!item && (
-              <div className={ui.field}>
-                <label htmlFor="set-set_id">Set ID (optional)</label>
-                <TextInput
-                  id="set-set_id"
-                  aria-describedby="set-id-help"
-                  value={id}
-                  maxLength={contract.fields.set_id.maxLength}
-                  pattern={contract.fields.set_id.pattern}
-                  onChange={(event) => setId(event.target.value)}
-                />
-                <small id="set-id-help">
-                  Leave blank to generate an ID. The ID cannot be changed later.
-                </small>
-              </div>
-            )}
-            {(
-              [
-                'title',
-                'review_interval',
-                'legacy_code',
-                'harvest_interval',
-                'workflow_catalog_id',
-                'status',
-                'endpoint_url',
-                'endpoint_description',
-                'tags',
-                'set_scope',
-                'description',
-                'admin_notes',
-              ] as (keyof Fields)[]
-            )
-              .filter((name) => !item || name !== 'status')
-              .map((name) => (
-                <div
-                  className={`${ui.field} gap-1 ${['description', 'admin_notes', 'set_scope', 'landing_page', 'endpoint_url'].includes(name) ? 'md:col-span-2' : ''}`}
-                  key={name}
-                >
+            {item?.legacy_code && <p>Legacy code: {item.legacy_code}</p>}
+            {!item && <p>Status: Active</p>}
+            {(Object.keys(labels) as (keyof Fields)[]).map((name) => (
+              <div
+                className={`${ui.field} gap-1 ${['tags', 'endpoint_description', 'admin_notes', 'set_scope', 'endpoint_url'].includes(name) ? 'md:col-span-2' : ''}`}
+                key={name}
+              >
+                {name !== 'tags' && (
                   <label htmlFor={`set-${name}`}>
                     {labels[name]}
                     {name === 'title' && ' (required)'}
                   </label>
-                  {name === 'workflow_catalog_id' ? (
-                    <WorkflowCatalogSelect
-                      id={`set-${name}`}
-                      value={draft[name]}
-                      legacy={item?.workflow}
-                      onChange={(value) => {
-                        setDraft({ ...draft, [name]: value ?? '' });
-                        setSaved('');
-                      }}
-                    />
-                  ) : name === 'status' ? (
-                    <SelectControl
-                      aria-invalid={
-                        error?.fields.some((field) => field.field === name) ||
-                        undefined
+                )}
+                {name === 'workflow_catalog_id' ? (
+                  <WorkflowCatalogSelect
+                    id={`set-${name}`}
+                    value={draft[name]}
+                    legacy={item?.workflow}
+                    onChange={(value) => {
+                      setDraft({ ...draft, [name]: value ?? '' });
+                      setSaved('');
+                    }}
+                  />
+                ) : name === 'tags' ? (
+                  <fieldset
+                    id="set-tags"
+                    tabIndex={-1}
+                    aria-describedby={
+                      contract.fields.tags?.description
+                        ? 'set-tags-help'
+                        : undefined
+                    }
+                  >
+                    <legend>Tags</legend>
+                    {draft.tags.map((tag, index) => (
+                      <div className={ui.inline} key={index}>
+                        <label htmlFor={`set-tags.${index}`}>
+                          Tag {index + 1}
+                        </label>
+                        <TextArea
+                          id={`set-tags.${index}`}
+                          maxLength={contract.fields.tags?.items?.maxLength}
+                          aria-invalid={
+                            error?.fields.some(
+                              (field) => field.field === `tags.${index}`
+                            ) || undefined
+                          }
+                          className="!h-10 !min-h-10"
+                          value={tag}
+                          rows={1}
+                          onChange={(event) => {
+                            setDraft({
+                              ...draft,
+                              tags: draft.tags.map((value, i) =>
+                                i === index ? event.target.value : value
+                              ),
+                            });
+                            setSaved('');
+                          }}
+                        />
+                        <ActionButton
+                          type="button"
+                          className={ui.secondary}
+                          aria-label={`Remove tag ${index + 1}`}
+                          onClick={() => {
+                            setDraft({
+                              ...draft,
+                              tags: draft.tags.filter((_, i) => i !== index),
+                            });
+                            setSaved('');
+                          }}
+                        >
+                          Remove
+                        </ActionButton>
+                      </div>
+                    ))}
+                    <ActionButton
+                      type="button"
+                      className={ui.secondary}
+                      disabled={
+                        draft.tags.length >=
+                        (contract.fields.tags?.maxItems ?? 50)
                       }
-                      id={`set-${name}`}
-                      aria-describedby={
-                        contract.fields[name]?.description
-                          ? `set-${name}-help`
-                          : undefined
-                      }
-                      value={draft[name]}
-                      onChange={(event) => {
-                        setDraft({ ...draft, [name]: event.target.value });
+                      onClick={() => {
+                        setDraft({ ...draft, tags: [...draft.tags, ''] });
                         setSaved('');
                       }}
                     >
-                      {contract.fields.status.enum?.map((status) => (
-                        <option key={status} value={status}>
-                          {status}
-                        </option>
-                      ))}
-                    </SelectControl>
-                  ) : name === 'description' ||
-                    name === 'admin_notes' ||
-                    name === 'set_scope' ? (
-                    <TextArea
-                      id={`set-${name}`}
-                      aria-describedby={
-                        contract.fields[name]?.description
-                          ? `set-${name}-help`
-                          : undefined
-                      }
-                      value={draft[name]}
-                      maxLength={contract.fields[name]?.maxLength}
-                      rows={name === 'admin_notes' ? 8 : 5}
-                      aria-invalid={
-                        error?.fields.some((field) => field.field === name) ||
-                        undefined
-                      }
-                      onChange={(event) => {
-                        setDraft({ ...draft, [name]: event.target.value });
-                        setSaved('');
-                      }}
-                    />
-                  ) : (
-                    <TextInput
-                      id={`set-${name}`}
-                      aria-describedby={
-                        contract.fields[name]?.description
-                          ? `set-${name}-help`
-                          : undefined
-                      }
-                      value={draft[name]}
-                      type={name === 'endpoint_url' ? 'url' : 'text'}
-                      required={name === 'title'}
-                      maxLength={contract.fields[name]?.maxLength}
-                      aria-invalid={
-                        error?.fields.some((field) => field.field === name) ||
-                        undefined
-                      }
-                      onChange={(event) => {
-                        setDraft({ ...draft, [name]: event.target.value });
-                        setSaved('');
-                      }}
-                    />
-                  )}
-                  {contract.fields[name]?.description && (
-                    <small id={`set-${name}-help`}>
-                      {contract.fields[name].description}
-                    </small>
-                  )}
-                </div>
-              ))}
+                      Add tag
+                    </ActionButton>
+                  </fieldset>
+                ) : name === 'endpoint_description' ||
+                  name === 'admin_notes' ||
+                  name === 'set_scope' ? (
+                  <TextArea
+                    id={`set-${name}`}
+                    aria-describedby={
+                      contract.fields[name]?.description
+                        ? `set-${name}-help`
+                        : undefined
+                    }
+                    value={draft[name]}
+                    maxLength={contract.fields[name]?.maxLength}
+                    rows={name === 'admin_notes' ? 8 : 5}
+                    aria-invalid={
+                      error?.fields.some((field) => field.field === name) ||
+                      undefined
+                    }
+                    onChange={(event) => {
+                      setDraft({ ...draft, [name]: event.target.value });
+                      setSaved('');
+                    }}
+                  />
+                ) : (
+                  <TextInput
+                    id={`set-${name}`}
+                    aria-describedby={
+                      contract.fields[name]?.description
+                        ? `set-${name}-help`
+                        : undefined
+                    }
+                    value={draft[name]}
+                    type={name === 'endpoint_url' ? 'url' : 'text'}
+                    required={name === 'title'}
+                    maxLength={contract.fields[name]?.maxLength}
+                    aria-invalid={
+                      error?.fields.some((field) => field.field === name) ||
+                      undefined
+                    }
+                    onChange={(event) => {
+                      setDraft({ ...draft, [name]: event.target.value });
+                      setSaved('');
+                    }}
+                  />
+                )}
+                {contract.fields[name]?.description && (
+                  <small id={`set-${name}-help`}>
+                    {contract.fields[name].description}
+                  </small>
+                )}
+              </div>
+            ))}
           </fieldset>
           <div className={ui.actions}>
             <ActionButton

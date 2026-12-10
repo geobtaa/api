@@ -106,7 +106,7 @@ def test_no_rebase_or_move_after_source_changes(changes, outcome):
 async def seed(api):
     client, actors, origin, _ = await setup(api)
     actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:associate"})
-    target = await create(client, code="target", source_id="Source_A")
+    target = await create(client, legacy_code="target", source_id="Source_A")
     record = {
         "id": "move-me",
         "dct_title_s": "Preserve me",
