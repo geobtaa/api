@@ -27,10 +27,12 @@ state, and error-path tests dispatch image errors explicitly.
 
 ## Local runtime
 
-Use Node.js 22.13 or newer within the Node 22 release line, or Node.js 24 or
-newer. The Docker images and CI use Node 22. Install the locked dependencies
-with `npm ci` from `frontend/`. Pa11y CI 5 uses Pa11y 10 and Puppeteer 25;
-its browser tooling requires this Node version.
+Use Node.js 22.22.2 or newer within the Node 22 release line, Node.js 24.15.0
+or newer within the Node 24 release line, or Node.js 26 or newer. The Docker
+images and CI use Node 22. Install the locked dependencies with `npm ci` from
+`frontend/`. The patched node-gyp 13 dependency requires these runtime versions.
+See [dependency security maintenance](../dependency-security.md) for override
+rationale and the separate native-renderer limitation.
 
 After changing frontend dependencies, run `make frontend-reset` from the
 repository root for a running local Compose frontend, then hard-refresh the
