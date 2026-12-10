@@ -67,6 +67,14 @@ A **rate limit** is the maximum number of requests you can make in one minute. F
 
 This is similar to how some library databases limit how many articles you can download per hour to ensure fair access for all users.
 
+### How the API Identifies Your IP Address
+
+Requests without an API key are counted per visitor IP address. API key IP allowlists also use this address. The API resolves it in `app/services/client_ip.py`. It reads the connection peer and the `X-Forwarded-For` header from right to left, skips hops in trusted proxy networks, and uses the first address outside them. An `X-Forwarded-For` value a caller sends is never used in place of the address the proxy observed. Visitors who share one public address, such as a campus NAT, share one allowance.
+
+`TRUSTED_PROXY_CIDRS` lists the trusted proxy networks as comma-separated CIDRs. The default trusts loopback and private ranges, which covers the in-container nginx and the Docker network of the edge proxy. If you add a proxy, load balancer or CDN with a public address in front of the API, add its ranges to this setting. Otherwise every request appears to come from that proxy.
+
+The Kamal configuration sets `proxy.forward_headers: false`, so kamal-proxy replaces caller-supplied forwarding headers with the observed client address.
+
 ## How to Use an API Key
 
 If you're a developer or librarian setting up an application to use our API, you'll need to include the API key with each request. There are three ways to do this:

@@ -142,6 +142,24 @@ class TestRateLimitMiddleware:
 
         assert ip_address is None
 
+    @pytest.mark.parametrize("spoofed", [None, "203.0.113.1", "203.0.113.1, 10.0.0.1"])
+    def test_anonymous_identifier_ignores_caller_supplied_forwarded_for(self, middleware, spoofed):
+        """One visitor stays in one bucket whatever X-Forwarded-For it sends (#583)."""
+        prefix = f"{spoofed}, " if spoofed else ""
+        scope = {
+            "type": "http",
+            "method": "GET",
+            "path": "/api/v1/search",
+            "headers": [
+                (b"x-forwarded-for", f"{prefix}198.51.100.7, 172.18.0.5".encode()),
+            ],
+            "client": ("127.0.0.1", 0),
+        }
+
+        identifier = middleware._get_identifier(Request(scope), None, {})
+
+        assert identifier == "198.51.100.7"
+
     @pytest.mark.parametrize(
         ("path", "expected"),
         [

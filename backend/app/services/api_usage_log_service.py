@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 
+from app.services.client_ip import get_client_ip
 from app.tasks.api_usage_enrichment import write_api_usage_log
 
 logger = logging.getLogger(__name__)
@@ -178,18 +179,8 @@ class APIUsageLogService:
             logger.warning("Failed to queue API usage log: %s", e, exc_info=True)
 
     def _get_ip_address(self, request) -> Optional[str]:
-        """Extract IP address from request."""
-        # Check for forwarded IP (from proxy/load balancer)
-        forwarded_for = request.headers.get("X-Forwarded-For")
-        if forwarded_for:
-            # Take the first IP in the chain
-            return forwarded_for.split(",")[0].strip()
-
-        # Fall back to direct client IP
-        if request.client:
-            return request.client.host
-
-        return None
+        """Return the visitor IP from the trusted proxy chain."""
+        return get_client_ip(request)
 
     def _extract_domain(self, url: str) -> Optional[str]:
         """Extract domain from URL."""

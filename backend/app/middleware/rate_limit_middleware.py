@@ -10,6 +10,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.services.api_key_service import APIKeyService
 from app.services.api_usage_log_service import APIUsageLogService
+from app.services.client_ip import get_client_ip
 from app.services.rate_limit_service import RateLimitService
 
 logger = logging.getLogger(__name__)
@@ -234,22 +235,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         return None
 
     def _extract_ip_address(self, request: Request) -> Optional[str]:
-        """Extract IP address from request.
-
-        Checks X-Forwarded-For header first (for proxies/load balancers),
-        then falls back to direct client IP.
-        """
-        # Check for forwarded IP (from proxy/load balancer)
-        forwarded_for = request.headers.get("X-Forwarded-For")
-        if forwarded_for:
-            # Take the first IP in the chain
-            return forwarded_for.split(",")[0].strip()
-
-        # Fall back to direct client IP
-        if request.client:
-            return request.client.host
-
-        return None
+        """Return the visitor IP from the trusted proxy chain."""
+        return get_client_ip(request)
 
     async def _get_tier_info(
         self, api_key: Optional[str], request_ip: Optional[str]
