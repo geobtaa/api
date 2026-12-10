@@ -18,7 +18,11 @@ from sqlalchemy import (
 )
 from sqlalchemy.sql import func
 
+from app.geomg import geomg_v2_enabled
+
 metadata = MetaData()
+
+GEOMG_V2_ENABLED = geomg_v2_enabled()
 
 resources = Table(
     "resources",
@@ -109,6 +113,7 @@ resources = Table(
     Column("date_modified_dtsi", TIMESTAMP),
     Column("geomg_id_s", String),
     Column("publication_state", String),
+    *([Column("lock_version", Integer)] if GEOMG_V2_ENABLED else []),
     Column("import_id", String),
 )
 
@@ -353,7 +358,8 @@ generated_visual_assets = Table(
     Column("asset_hash", String(64), primary_key=True),
     Column("asset_kind", String(64), nullable=False, index=True),
     Column("content_type", String(255), nullable=False),
-    Column("body", LargeBinary, nullable=False),
+    Column("body", LargeBinary, nullable=True),
+    Column("object_key", Text, nullable=True),
     Column("byte_size", Integer, nullable=False),
     Column("created_at", TIMESTAMP, nullable=False, server_default=func.now()),
     Column("updated_at", TIMESTAMP, nullable=False, server_default=func.now()),
@@ -476,7 +482,7 @@ resource_distributions = Table(
     "resource_distributions",
     metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
-    Column("resource_id", String(255), nullable=False, index=True),
+    Column("resource_id", Text, nullable=False, index=True),
     Column("distribution_type_id", Integer, nullable=False),
     Column("url", Text, nullable=False),
     Column("label", String(255), nullable=True),
@@ -524,7 +530,7 @@ resource_assets = Table(
     "resource_assets",
     metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
-    Column("resource_id", String(255), nullable=False, index=True),
+    Column("resource_id", Text, nullable=False, index=True),
     Column("bridge_asset_id", String(255), nullable=True, index=True),
     Column("bridge_parent_id", String(255), nullable=True, index=True),
     Column("friendlier_id", String(255), nullable=True, index=True),
@@ -535,7 +541,7 @@ resource_assets = Table(
     Column("position", Integer, nullable=False, server_default="0"),
     Column("file_url", Text, nullable=True),
     Column("file_mime_type", String(255), nullable=True),
-    Column("file_size", Integer, nullable=True),
+    Column("file_size", BigInteger, nullable=True),
     Column("file_width", Integer, nullable=True),
     Column("file_height", Integer, nullable=True),
     Column("file_md5", String(64), nullable=True),

@@ -1,3 +1,5 @@
+import asyncio
+import hashlib
 import io
 import logging
 import os
@@ -8,6 +10,7 @@ from PIL import Image
 from sqlalchemy.sql import select
 
 from app.api.errors import PUBLIC_ERROR_RESPONSES
+from app.services import visual_s3
 from app.services.cache_service import (
     alias_redirect_cache_control_header,
     cache_control_header,
@@ -15,6 +18,7 @@ from app.services.cache_service import (
     weak_etag_from_body,
 )
 from app.services.static_map_service import StaticMapService
+from app.services.visual_asset_cache import delivery_key, store_durable_visual_asset
 from db.models import resources
 
 logger = logging.getLogger(__name__)
@@ -204,6 +208,7 @@ async def _get_or_generate_map_data(
 
 
 @router.get("/static-maps/institutions/{map_id}", response_class=Response)
+@visual_s3.deliver_image
 async def get_institution_static_map(
     map_id: str,
     request: Request,
@@ -220,6 +225,11 @@ async def get_institution_static_map(
             longitude=lon,
             zoom=zoom,
         )
+        if visual_s3.enabled():
+            # Campus maps have no catalog Resource for a generated_visual_asset_links row.
+            alias = hashlib.sha256(f"{cache_id}:{source_signature}".encode()).hexdigest()
+            if key := await asyncio.to_thread(delivery_key, alias):
+                return visual_s3.redirect(key)
         map_data = await map_service.get_cached_basemap(
             cache_id,
             source_signature=source_signature,
@@ -239,12 +249,28 @@ async def get_institution_static_map(
     if not map_data:
         raise HTTPException(status_code=404, detail="Institution static map not found")
 
-    return _validated_static_asset_response(map_data, request)
+    response = _validated_static_asset_response(map_data, request)
+    if visual_s3.enabled() and response.status_code == 200:
+        stored = await asyncio.to_thread(
+            store_durable_visual_asset,
+            alias,
+            asset_kind="institution-basemap",
+            content_type=response.media_type,
+            body=map_data,
+        )
+        if stored and (key := await asyncio.to_thread(delivery_key, alias)):
+            return visual_s3.redirect(key)
+    return response
 
 
 @router.get("/static-map-assets/{map_hash}", response_class=Response)
+@visual_s3.deliver_image
 async def get_static_map_asset(map_hash: str, request: Request):
     """Serve a hash-addressed immutable static map or icon asset directly from Redis."""
+    if visual_s3.enabled() and StaticMapService._is_asset_hash(map_hash):
+        key = await asyncio.to_thread(delivery_key, map_hash)
+        if key:
+            return visual_s3.redirect(key)
     map_service = StaticMapService()
     map_data = await map_service.get_cached_asset(map_hash)
     if not map_data:
@@ -259,6 +285,7 @@ async def get_static_map_asset(map_hash: str, request: Request):
 
 
 @router.get("/static-maps/{resource_id}/geometry", response_class=Response)
+@visual_s3.deliver_image
 async def get_static_map_geometry(resource_id: str, request: Request):
     """Serve or generate the static map with geometry overlay for a resource."""
     map_service = StaticMapService()
@@ -299,6 +326,7 @@ async def get_static_map_geometry(resource_id: str, request: Request):
 
 
 @router.get("/static-maps/{resource_id}/resource-class-icon", response_class=Response)
+@visual_s3.deliver_image
 async def get_static_map_resource_class_icon(resource_id: str):
     """Serve the resource-class icon over the basemap background."""
     redirect = await _get_asset_redirect(
@@ -364,6 +392,7 @@ async def get_static_map_resource_class_icon(resource_id: str):
 
 
 @router.get("/static-maps/{resource_id}", response_class=Response)
+@visual_s3.deliver_image
 async def get_static_map(resource_id: str, request: Request):
     """Serve or generate the basemap-only static map asset for a resource."""
     map_service = StaticMapService()

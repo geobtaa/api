@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from app.api.v1.auth import verify_credentials
 from app.api.v1.utils import create_response, sanitize_for_json
+from app.geomg import geomg_v2_enabled
 from app.security_utils import require_safe_filename
 from app.services.admin_service import (
     AdminService,
@@ -41,6 +42,7 @@ logger = logging.getLogger(__name__)
 
 security = HTTPBasic()
 router = APIRouter(dependencies=[Depends(verify_credentials)])
+bridge_router = APIRouter()
 
 
 def validate_ip_addresses(ip_list: List[str]) -> None:
@@ -508,7 +510,7 @@ async def trigger_ogm_harvest(body: TriggerOGMHarvestRequest):
     return create_response({"queued": body.ogm_repo_name, "task_id": task.id})
 
 
-@router.post("/bridge/sync")
+@bridge_router.post("/bridge/sync")
 async def trigger_bridge_sync(body: TriggerBridgeSyncRequest):
     """Trigger a bridge sync crawl (enqueues Celery)."""
     if body.batched:
@@ -577,7 +579,7 @@ BRIDGE_SYNC_TASK_NAMES = {
 }
 
 
-@router.post("/bridge/sync/cancel")
+@bridge_router.post("/bridge/sync/cancel")
 async def cancel_bridge_sync():
     """Cancel all running bridge sync runs and revoke active/reserved
     bridge sync Celery tasks."""
@@ -666,7 +668,7 @@ async def get_ogm_harvest_run(run_id: int):
     return create_response({"run": run})
 
 
-@router.get("/bridge/sync/runs")
+@bridge_router.get("/bridge/sync/runs")
 async def list_bridge_sync_runs(
     status: Optional[str] = Query(None, description="Filter by bridge_status"),
     limit: int = Query(50, ge=1, le=500),
@@ -676,7 +678,7 @@ async def list_bridge_sync_runs(
     return create_response({"runs": runs})
 
 
-@router.get("/bridge/sync/runs/{run_id}")
+@bridge_router.get("/bridge/sync/runs/{run_id}")
 async def get_bridge_sync_run(run_id: int):
     run = await bridge_repo.get_sync_run(run_id)
     if not run:
@@ -684,7 +686,7 @@ async def get_bridge_sync_run(run_id: int):
     return create_response({"run": run})
 
 
-@router.get("/bridge/sync/status")
+@bridge_router.get("/bridge/sync/status")
 async def bridge_sync_status(
     include_celery: bool = Query(False, description="Include Celery active tasks (best-effort)"),
     runs_limit: int = Query(200, ge=1, le=1000, description="How many recent runs to summarize"),
@@ -708,7 +710,7 @@ async def bridge_sync_status(
     return create_response(payload)
 
 
-@router.get("/bridge/missing")
+@bridge_router.get("/bridge/missing")
 async def list_bridge_missing(
     limit: int = Query(200, ge=1, le=2000),
     offset: int = Query(0, ge=0),
@@ -989,3 +991,9 @@ async def download_ogm_dump_file(run_id: int, filename: str):
         media_type = "application/octet-stream"
 
     return FileResponse(str(candidate), media_type=media_type, filename=safe_filename)
+
+
+if not geomg_v2_enabled() and not (
+    os.getenv("KAMAL_DEST") == "dev2" and os.getenv("KITHE_BRIDGE_URL") == ""
+):
+    router.include_router(bridge_router)

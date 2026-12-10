@@ -6,7 +6,7 @@ from typing import Any, Iterable
 
 from sqlalchemy import select
 
-from app.elasticsearch.client import es
+from app.elasticsearch.client import ensure_index_fields, es
 from app.elasticsearch.collection_context import (
     advance_search_revision,
     collection_titles_for_rows,
@@ -134,6 +134,7 @@ async def index_changed_resources(resource_ids: Iterable[str]) -> dict[str, Any]
     if len(mapping_entries) != 1:
         raise RuntimeError("Incremental indexing requires exactly one concrete target")
     index_name = next(iter(mapping_entries))
+    await ensure_index_fields(es, index_name, mapping_entries)
     batch_size = _refresh_batch_size()
     batches = 0
     indexed = 0

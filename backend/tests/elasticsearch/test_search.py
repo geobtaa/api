@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from app.api.v1.shared import SORT_MAPPINGS
 from app.elasticsearch.relevance import Matching
 from app.elasticsearch.search import (
+    ACCESSION_DATE_FIELDS,
     BBOX_SPATIAL_BOOST_WEIGHT,
     MIN_BBOX_IOU_OVERLAP_RATIO,
     SearchFacetSelection,
@@ -120,6 +121,32 @@ class TestElasticsearchSearch:
             {"term": {"dct_spatial_sm.keyword": "Indiana"}},
             {"term": {"dct_spatial_sm.keyword": "Indiana--Bloomington"}},
         ]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("skip", "limit", "expected_size", "last_page"),
+        [
+            (9980, 20, 20, 500),
+            (9990, 30, 10, 334),
+        ],
+    )
+    async def test_end_of_result_window(self, monkeypatch, skip, limit, expected_size, last_page):
+        monkeypatch.setenv("SEARCH_RELEVANCE_VERSION", "legacy")
+        client = AsyncMock()
+        client.search.return_value.body = {
+            "hits": {"total": {"value": 14940}, "hits": [{"_source": {"id": "example"}}]},
+            "took": 1,
+            "aggregations": {},
+        }
+        with patch("app.elasticsearch.search.es", client):
+            result = await search_resources(skip=skip, limit=limit, hydrate_hits=False)
+        assert client.search.call_args.kwargs["from_"] == skip
+        assert client.search.call_args.kwargs["size"] == expected_size
+        pages = result["meta"]["pages"]
+        assert pages["total_count"] == 14940
+        assert pages["total_pages"] == pages["current_page"] == last_page
+        assert pages["next_page"] is None
+        assert pages["limit_value"] == limit
 
     def test_public_visibility_filter_clauses(self):
         """Default Elasticsearch queries should only include public resources."""
@@ -1503,7 +1530,8 @@ class TestElasticsearchSearch:
 
 
 @pytest.mark.parametrize("query", ['"20d-0006"', "missing_bbox", "ordinary words"])
-def test_record_groupings_in_all_fields_search(query):
+def test_record_groupings_in_all_fields_search(query, monkeypatch):
+    monkeypatch.setenv("SEARCH_RELEVANCE_VERSION", "legacy")
     params = SearchParams(query=query)
     builder = SearchQueryBuilder(params, params.criteria(), SearchFacetSelection({}, ()))
     regular = builder._build_text_query_clause(query)
@@ -1512,6 +1540,8 @@ def test_record_groupings_in_all_fields_search(query):
     assert regular["query_string"]["query"] == query
     assert "b1g_code_s" in regular["query_string"]["fields"]
     assert "b1g_adminTags_sm" in regular["query_string"]["fields"]
+    assert "gbl_displayNote_sm" in regular["query_string"]["fields"]
+    assert "dct_identifier_sm" in regular["query_string"]["fields"]
     # Date fields must not receive arbitrary text, which would cause parse errors.
     assert "b1g_dateAccessioned_s" not in regular["query_string"]["fields"]
 
@@ -1540,4 +1570,5 @@ def test_accession_day_search_supports_both_field_names(field, query):
 @pytest.mark.parametrize("query", ["2026-02-30", "2026-13-01", "missing_bbox", "2026", "20260630"])
 def test_non_dates_do_not_add_accession_range(query):
     assert _accession_day_query(query) is None
-    assert "query_string" in _build_all_fields_query(query)
+    clause = str(_build_all_fields_query(query))
+    assert all(field not in clause for field in ACCESSION_DATE_FIELDS)

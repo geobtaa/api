@@ -29,10 +29,23 @@ def create_generated_visual_assets_table() -> None:
     with engine.connect() as conn:
         conn.execute(
             text(
+                "ALTER TABLE generated_visual_assets ADD COLUMN IF NOT EXISTS object_key text, "
+                "ALTER COLUMN body DROP NOT NULL"
+            )
+        )
+        # Old application versions may still write BYTEA during a rolling cutover.
+        # Invalidate a previously copied object pointer if its source bytes change.
+
+        conn.execute(
+            text(
                 """
                 CREATE OR REPLACE FUNCTION update_generated_visual_assets_updated_at()
                 RETURNS TRIGGER AS $$
                 BEGIN
+                    IF NEW.body IS NOT NULL AND (NEW.body IS DISTINCT FROM OLD.body
+                        OR NEW.content_type IS DISTINCT FROM OLD.content_type) THEN
+                        NEW.object_key := NULL;
+                    END IF;
                     NEW.updated_at = NOW();
                     RETURN NEW;
                 END;

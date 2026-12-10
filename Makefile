@@ -1965,3 +1965,9 @@ native-map-start: ## Build and start the local MapLibre Native renderer
 
 native-map-test: ## Run renderer camera tests in its compatible Linux image
 	docker compose exec -T map_renderer npm test
+
+.PHONY: geomg-alpha-config
+geomg-alpha-config: ## Validate both sibling configurations using dev2's existing Kamal secret files.
+	@test "$(KAMAL_DEST)" = dev2
+	@kamal config -d dev2 -c config/deploy.geomg-alpha.yml >/dev/null
+	@kamal config -d dev2 -c admin/config/deploy.alpha.yml >/dev/null

@@ -449,3 +449,16 @@ No raster-provider fallback is used. Renderer failures leave successful assets
 intact. Campus maps retain content hashes and use cache aliases without creating
 fake resource rows. Local regeneration uses the existing primer workflows.
 Deployment configuration belongs in restricted operations documentation.
+
+## S3 delivery for thumbnails and static maps
+
+In S3 mode the API and render workers store content-addressed renditions under the bucket’s `visuals/` prefix. PostgreSQL keeps the public hash, resource and source mappings, media type, byte count and S3 object key. Existing public thumbnail and static map URLs resolve to the same images. The browser follows a redirect to fetch the bytes directly from S3 or the configured public image origin. This includes static basemaps, geometry overlays, institution maps, resource-class icons and pending thumbnails. The image origin needs browser GET access for search gallery previews. Private GEOMG inbox originals use a separate prefix and authorization path. Signed delivery works with a private bucket. When using a public image origin, limit its access to the `visuals/` prefix.
+
+To rehearse with a local database and an S3-compatible bucket:
+
+1. Run `make resource-aux-init` with the local database selected. Set `VISUAL_ASSET_BUCKET` (or `ASSET_BUCKET`) and, for a local S3 emulator, `VISUAL_ASSET_S3_ENDPOINT`. For containerized local storage, `VISUAL_ASSET_S3_BROWSER_ENDPOINT` can supply a different hostname for browser-signed URLs. The application uses the SDK credential chain.
+2. From `backend/`, run `PYTHONPATH=. python -m scripts.migrate_visual_assets_s3` to count rows, object pointers and bytes held in PostgreSQL. Run the same command with `--mode copy` to copy missing objects and check each object’s bytes and media type before saving its pointer. The copy can be interrupted and resumed. Old database writers invalidate a pointer when they replace its bytes.
+3. Select `VISUAL_ASSET_DURABLE_STORE=s3` on readers and writers. New renditions have an S3 key and a null database body. By default delivery uses an expiring S3 URL. `VISUAL_ASSET_PUBLIC_BASE` can select a browser-accessible public image origin instead. Check both thumbnail and static-map URLs, including an old hash, a new image and a pending fallback.
+4. With every writer switched and copy reconciliation complete, `--mode retire` verifies each existing object again before it clears the corresponding database body. A failed verification leaves that row intact. Run status again to compare counts and remaining database bytes. PostgreSQL can reuse the released space. Returning space to the filesystem is a separate database maintenance decision.
+
+Keep the production bucket configuration, verification evidence and disk-reclamation procedure in restricted operations documentation.

@@ -140,11 +140,11 @@ class SearchService:
         include_non_public: bool = False,
     ) -> Dict:
         """Search endpoint with caching support."""
+        if page < 1 or limit < 1:
+            raise HTTPException(422, detail="page and per_page must be positive integers")
+        skip = (page - 1) * limit
         try:
             start_time = time.time()
-
-            # Calculate skip from page/limit
-            skip = (page - 1) * limit
 
             # Get filter queries either from direct input (POST) or from request params (GET)
             if fq_direct is not None:
@@ -238,6 +238,8 @@ class SearchService:
             return sanitized_results
 
         except Exception as e:
+            if isinstance(e, HTTPException) and 400 <= e.status_code < 500:
+                raise
             logger.error("Search service error", exc_info=True)
             return _search_error_payload(e)
 

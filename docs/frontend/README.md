@@ -52,6 +52,24 @@ The frontend stack currently uses:
 - Material UI 7, Tailwind, MapLibre, `ogm-viewer`, Allmaps MapLibre layers
   for homepage previews, Allmaps, H3, Recharts, and Lucide icons.
 
+## Offline navigation
+
+Production builds register `/sw.js` after the page loads. Once installed, the
+worker tries the network when a visitor opens a public Geoportal page. If the
+request fails or no response headers arrive within eight seconds, the worker
+returns a branded retry page. The worker installs the BTAA logo and map artwork
+with its script so the page can render offline. **Try again** reloads the original URL.
+A server response that arrives within the deadline keeps its original status
+and content, including redirects and error pages.
+
+An earlier visit from a reachable network is required to install the updated
+worker. Only full-page GET navigations to the public page routes listed in
+`frontend/public/sw.js` use the fallback. Add new public HTML routes to that
+list when they should receive the same behavior.
+
+From `frontend/`, run `npm run test:offline` with Playwright Chromium installed,
+or `PLAYWRIGHT_CHANNEL=chrome npm run test:offline` with local Chrome.
+
 ## Unfiltered Search
 
 The `/search` page browses the full catalog when no query or filters are present,

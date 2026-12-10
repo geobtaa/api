@@ -195,3 +195,31 @@ async def test_matching_metadata_survives_get_and_post(monkeypatch):
     assert get.status_code == post.status_code == 200
     assert json.loads(get.body)["meta"]["matching"] == matching
     assert json.loads(post.body)["meta"]["matching"] == matching
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["get", "post"])
+async def test_search_rejects_pages_beyond_result_window(method, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from app.api.v1.endpoint_modules import search as se
+
+    monkeypatch.setenv("SEARCH_RELEVANCE_VERSION", "legacy")
+    monkeypatch.setattr(se, "SEARCH_RESULT_CACHE_ENABLED", False)
+    search = AsyncMock()
+    monkeypatch.setattr(se.es, "search", search)
+    app = FastAPI()
+    app.include_router(se.router)
+    params = {"page": 747, "per_page": 20}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await (
+            client.get("/search", params=params)
+            if method == "get"
+            else client.post("/search", json=params)
+        )
+    assert response.status_code == 422
+    assert "10,000" in response.json()["detail"]
+    search.assert_not_awaited()

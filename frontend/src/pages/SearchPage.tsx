@@ -118,7 +118,7 @@ function SearchContent({
       ? 0
       : Math.min((page - 1) * perPage + 1, searchTotalResults);
   const pageEnd = Math.min(page * perPage, searchTotalResults);
-  const totalPages = Math.ceil(searchTotalResults / perPage);
+  const totalPages = activeSearchResults?.meta?.totalPages ?? 0;
   const activeMapResourceId = hoveredResourceId ?? selectedResourceId;
   const hasNoSearchResults =
     !activeIsLoading &&

@@ -29,7 +29,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from dotenv import load_dotenv
 
-from app.elasticsearch.client import es
+from app.elasticsearch.client import es, init_elasticsearch
 from app.elasticsearch.collection_context import advance_search_revision, collection_titles_for_rows
 from app.elasticsearch.index import process_resource
 from db.database import database
@@ -233,18 +233,16 @@ async def main():
         # Optionally drop index first, then ensure mappings exist
         drop_first = _env_bool("DROP_INDEX", False)
         try:
-            exists = await es.indices.exists(index=index_name)
-            if drop_first and exists:
+            if drop_first and await es.indices.exists(index=index_name):
                 logger.info(f"DROP_INDEX=1 -> deleting existing index '{index_name}'")
                 await es.indices.delete(index=index_name)
-                exists = False
-            if not exists:
-                logger.info(f"Index '{index_name}' not found; initializing with mappings")
-                from app.elasticsearch.client import init_elasticsearch
-
-                await init_elasticsearch()
+            await init_elasticsearch(for_source_reindex=True)
         except Exception as e:
-            logger.error(f"Index initialization error: {e}", exc_info=True)
+            logger.error(
+                "Cannot prepare index for source reindex. Use make reindex for a fresh index: %s",
+                e,
+                exc_info=True,
+            )
             raise
 
         # Phase 1: stream DB and index

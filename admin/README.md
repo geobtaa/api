@@ -1,0 +1,117 @@
+# GEOMG Admin
+
+GEOMG is the staff catalog editor for the BTAA Geospatial API. A Resource can belong to one managing Set, which determines its Source and staff editing scope. Confirmed published edits commit the metadata, Activity entry and search refresh request in the same PostgreSQL transaction.
+
+On dev2, confirmation waits briefly for search and detail to serve the saved revision. The editor shows **Live on dev2** once both reads succeed. If indexing takes longer, it shows **Saved · updating dev2** and checks again automatically. Staff can then open the Geoportal search results and record page to see the change.
+
+Dev2 uses the private Kithe Bridge for the one-time baseline and watermark catch-up. The regular dev2 release omits the Bridge scheduler, public sync endpoints, and ingestion credential. The operator enables the private receiver during cutover with `GEOMG_CUTOVER_BRIDGE=true`. Staff retain access to authorized review evidence.
+
+After a verified full reindex, operators can set `GEOMG_PROJECTION_BASELINE_END` to the timezone-qualified timestamp of the quiescent catalog snapshot. The projector serves staff edits first, followed by later feed changes. Older requests continue through normal verification.
+
+Staff may correct already-published legacy records while required fields are missing. Each edit must preserve every currently populated required field. New publication requires the full publication metadata.
+
+## Source catalog
+
+Staff can create a Source with a title before it has any Sets or Resources.
+GEOMG assigns the ID and timestamps. The detail editor supports code, organization,
+BTAA contributor, description, platform, landing page, status, content type,
+geographic scope, and staff-only notes. New and existing Sources default to active.
+The editor gets status and contributor choices from the staff API.
+
+Enter one content type or geographic scope per line. GEOMG stores each as a
+PostgreSQL text array and uses JSON arrays in catalog CSV cells, so values can
+contain commas. Inventory CSV imports preserve existing IDs. Staff can search by
+title, ID, current code, or legacy code.
+
+## Catalog deletion
+
+On a Source, Set, or Resource detail page, choose **Delete**. To delete a batch,
+select records on the browse page and choose **Delete selected**. For Sources
+and Sets, GEOMG counts the affected Sets and Resources before confirmation.
+The default deletes only the selected records. Their children keep their IDs,
+metadata, and ownership links and remain accessible. The cascade option also
+deletes the owned descendants, including Resources below a previously deleted
+Set. A Set representative owned by another Set is outside the cascade.
+Resolve open Tasks before deleting their Set. The confirmation lists the Sets
+that need attention. A Source-only deletion keeps those Sets and Tasks accessible.
+Resources can be reassigned from a deleted Set, including a retired Set. Staff
+with asset write access can still attach or remove files in its private inbox.
+
+GEOMG records one timezone-aware `deleted_at` timestamp for the operation.
+Deleted IDs stay reserved. Published Resources are unpublished and queued for
+removal from public search and detail pages. A parent-only confirmation checks the selected records and
+the displayed counts. A cascade also checks each descendant’s version.
+
+Staff need the read and delete grants for each record type they delete
+(`sources:delete`, `sets:delete`, `resources:delete`), or global administrator
+access with the corresponding read grants. Source deletion requires global
+Set scope. Set and Resource selections respect the user's scope.
+
+## Workflow catalog
+
+Open **Workflows** to create a workflow or edit its label, description, and
+acquisition mode. The ID is permanent. The Set editor displays the current
+catalog label and saves the ID, so editing a catalog entry updates what staff
+see for every linked Set. A workflow can be deleted after all Set and legacy
+Lifecycle references have been removed.
+
+Catalog management requires a staff account with global Set scope and either
+`workflow-catalog:manage` or the administrator grant `identity:manage`.
+Staff with `sets:read` can use the existing dropdown.
+
+Workflow catalog writes require an `Idempotency-Key`. Reuse that key when
+retrying the same submission to receive its original result. For edits and
+deletions, include the `edit_token` from the management listing or the last
+successful save. A stale token returns HTTP 409 so staff can review the
+current entry before trying again.
+
+## Local development
+
+From this directory, copy `.env.example` to `.env` and run `docker compose up --build`. The UI listens on port 3000 and the API on port 8000. Run `make backend-migrate` against the local GEOMG development database to initialize the administrative tables. Local PostgreSQL, Python 3.14 with uv, and Node.js 24 are used for development and testing.
+
+Run `make install`, `make check`, and `npm --prefix frontend run build` to install dependencies, check the app and build the UI. Backend integration tests use a disposable PostgreSQL database. Run `make fixtures-check` to verify the Geoportal test corpus.
+
+Work and Jobs are hidden in the default staff UI. Set `VITE_SHOW_WORK_MANAGEMENT=true` when starting Vite or building the frontend to preview them locally. The GEOMG v2 release flag still controls access to the deployed staff app.
+
+The sibling app supports a mounted UI at `/admin/` and API at `/admin/api/v1/`. The public API keeps its operational endpoints at `/api/v1/admin`. Administrators create an alpha tester by email. Every tester can create and edit catalog records across Sets, including confirmed edits to published records. Only administrators can provision accounts and issue password reset codes. Testers use a staff-provided single-use setup code and a local password. Institutional authentication remains the production requirement.
+
+See the [public documentation policy](../docs/security_docs_policy.md) for the boundary around operational runbooks.
+
+The [asset management guide](../docs/backend/geomg_assets.md) covers inventory adoption, the persistent inbox, Resource attachments and CSV manifest jobs.
+
+## Set Activity Log
+
+Open a Set and choose **Add Activity** to record a curation event. The date
+defaults to today and accepts historical dates. A blank count means the count
+was unrecorded or inapplicable. Enter zero to record that no records were added
+or retired. Each entry can be edited or deleted on its Set. The **Activities**
+page lists entries across the Sets you can access and supports filtering by Set,
+activity type, and inclusive date range.
+
+The staff API provides `GET /api/v1/admin/activities`,
+`GET /api/v1/admin/activities/{activity_id}`, and
+`GET /api/v1/admin/sets/{set_id}/activities`. Use `set_id`, `activity_type`,
+`date_from`, `date_to`, `order` (`asc` or `desc`), `offset`, and `limit` on the
+cross-Set list. Reads require the human staff grants for reading Sets, Sources,
+and Set activities. Writes also require `sets:update`. Retired Sets require
+`sets:retired-read`. The existing Set history records system events separately.
+
+From this directory, import a prepared UTF-8 CSV against the local GEOMG API:
+
+```sh
+python3 scripts/import_set_activities.py historical-activities.csv
+```
+
+Use these headers and existing Set IDs:
+
+```csv
+set_id,date,activity_type,notes,new_records,retired_records
+county-maps,2020-04-17,review,Checked the county portal,0,
+```
+
+Valid activity types are `harvest`, `acquisition`, `ingest`, `review`, `enrich`,
+`update`, `retire`, and `other`. The script reports CSV line numbers for invalid
+records and imports the entire validated file in one transaction. Running the
+identical file again under the same staff identity replays the original result.
+Use `--api` for a different loopback origin and `--cookie-file` when the local
+API requires a signed-in staff session.

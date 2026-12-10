@@ -30,7 +30,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app.elasticsearch.client import es
+from app.elasticsearch.client import ensure_index_fields, es
 from app.elasticsearch.index import process_resource
 from db.database import database
 from db.models import resources
@@ -166,6 +166,8 @@ async def main(argv: List[str]) -> int:
 
         if args.dry_run or args.limit <= 0 or not missing_ids:
             return 0
+
+        await ensure_index_fields(es, index_name)
 
         # Attempt to index missing docs individually
         error_types = Counter()

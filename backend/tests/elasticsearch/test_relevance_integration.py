@@ -604,6 +604,58 @@ async def test_result_stage_is_reused_by_facets_and_maps_and_invalidated(catalog
 
 
 @pytest.mark.asyncio(loop_scope="function")
+@pytest.mark.parametrize("version", ["legacy", "v2"])
+async def test_textual_scale_aliases_in_keyword_search(catalog, monkeypatch, version):
+    from app.elasticsearch import index as indexer
+    from app.services.ogm_harvest.importer import OGMResourceImporter
+
+    client, index = catalog
+    monkeypatch.setenv("SEARCH_RELEVANCE_VERSION", version)
+    monkeypatch.setattr(indexer, "get_resource_summaries", AsyncMock(return_value=[]))
+    monkeypatch.setattr(indexer, "get_spatial_facets", AsyncMock(return_value=None))
+    monkeypatch.setattr(indexer, "get_allmaps_overlay_status", AsyncMock(return_value=False))
+    canonical = "b1g_geodcat_spatialResolutionAsText_sm"
+    scalar = "b1g_dcat_spatialResolutionInMeters_s"
+    provider = "Scale fixtures"
+    records = {
+        "canonical": {canonical: ["Scale 1:24,000", "township detail"]},
+        "scalar": {scalar: "Scale 1:24,000"},
+        "both": {canonical: ["Scale 1:24,000"], scalar: "county detail"},
+        "meters": {"b1g_dcat_spatialResolutionInMeters_sm": ["24000"]},
+    }
+    importer = OGMResourceImporter()
+    for rid, fields in records.items():
+        row = importer._normalize_record(
+            {"id": rid, "schema_provider_s": provider, "gbl_resourceClass_sm": ["Maps"], **fields},
+            "scales",
+        )
+        doc = await indexer.process_resource(row, collection_titles=[])
+        doc.update(publication_state="published", h3_res5="85275027fffffff")
+        await client.index(index=index, id=rid, document=doc)
+    await client.indices.refresh(index=index)
+
+    filters = {"schema_provider_s": [provider]}
+    for term, expected in [
+        ("1:24,000", {"canonical", "scalar", "both"}),
+        ('"1:24,000"', {"canonical", "scalar", "both"}),
+        ("township", {"canonical"}),
+        ("county", {"both"}),
+        ("24000", set()),
+    ]:
+        for query, advanced in [
+            (term, None),
+            (None, [{"op": "AND", "f": "all_fields", "q": term}]),
+        ]:
+            opts = {"include_filters": filters, "adv_q": advanced}
+            _, result = await run_query(query, **opts)
+            assert {hit["_id"] for hit in result["hits"]["hits"]} == expected
+            facets = await search.get_facet_values("gbl_resourceClass_sm", query=query, **opts)
+            assert sum(bucket["doc_count"] for bucket in facets) == len(expected)
+            grid = await search.map_h3_aggregation(q=query, **opts)
+            assert sum(count for _, count in grid["hexes"]) == len(expected)
+
+
+@pytest.mark.asyncio(loop_scope="function")
 async def test_incomplete_strict_results_never_trigger_partial_retrieval(catalog, monkeypatch):
     from fastapi import HTTPException
 
@@ -614,3 +666,306 @@ async def test_incomplete_strict_results_never_trigger_partial_retrieval(catalog
         await search.search_resources(query=A, hydrate_hits=False)
     assert spy.await_count == 1
     assert not relevance._matching_cache
+
+
+@pytest_asyncio.fixture(loop_scope="function")
+async def year_records(catalog, monkeypatch):
+    from app.elasticsearch import index as indexer
+
+    client, index = catalog
+    monkeypatch.setattr(indexer, "get_resource_summaries", AsyncMock(return_value=[]))
+    monkeypatch.setattr(indexer, "get_spatial_facets", AsyncMock(return_value=None))
+    monkeypatch.setattr(indexer, "get_allmaps_overlay_status", AsyncMock(return_value=False))
+    provider = "Year overlap fixtures"
+    records = {
+        "intervals": {
+            "gbl_dateRange_drsim": ["1900-1910", "[1940-01-01T00:00:00Z TO 1960-12-31T23:59:59Z]"]
+        },
+        "indexed-year": {"gbl_indexYear_im": [1950]},
+        "issued": {"dct_issued_s": "1950-04-16"},
+        "title": {"dct_title_s": "Atlas of 1950"},
+        "both": {"gbl_indexYear_im": [1930, 1950], "gbl_dateRange_drsim": ["1945-1955"]},
+        "ongoing": {"gbl_dateRange_drsim": ["2000-02-29 to *"]},
+        "early": {"gbl_dateRange_drsim": ["[* TO 1880]"]},
+        "unbounded": {"gbl_dateRange_drsim": ["[* TO *]"]},
+        "unknown": {"gbl_dateRange_drsim": ["unknown"]},
+        "hidden": {"gbl_dateRange_drsim": ["1940-1960"], "gbl_suppressed_b": True},
+    }
+    for record_id, fields in records.items():
+        doc = await indexer.process_resource(
+            {
+                "id": record_id,
+                "schema_provider_s": provider,
+                "gbl_resourceClass_sm": ["Maps"],
+                "publication_state": "published",
+                "h3_res5": "85275027fffffff",
+                **fields,
+            },
+            collection_titles=[],
+        )
+        await client.index(index=index, id=record_id, document=doc)
+    await client.indices.refresh(index=index)
+    return {"schema_provider_s": [provider]}
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_year_filter_overlaps_in_results_facets_and_maps(year_records):
+    for bounds, expected in [
+        ({"start": "1950", "end": "1950"}, {"intervals", "indexed-year", "both", "unbounded"}),
+        ({"start": "1960", "end": "1965"}, {"intervals", "unbounded"}),
+        ({"start": "1930", "end": "1930"}, {"both", "unbounded"}),
+        ({"start": "1920", "end": "1925"}, {"unbounded"}),
+        ({"start": "2025"}, {"ongoing", "unbounded"}),
+        ({"end": "1800"}, {"early", "unbounded"}),
+        ({"start": "invalid", "end": "1880"}, {"early", "unbounded"}),
+        ({"start": "1960", "end": "1940"}, set()),
+    ]:
+        filters = {**year_records, "year_range": bounds}
+        _, result = await run_query(None, include_filters=filters)
+        assert {hit["_id"] for hit in result["hits"]["hits"]} == expected, bounds
+        facets = await search.get_facet_values("gbl_resourceClass_sm", include_filters=filters)
+        assert sum(bucket["doc_count"] for bucket in facets) == len(expected), bounds
+        grid = await search.map_h3_aggregation(include_filters=filters)
+        assert sum(count for _, count in grid["hexes"]) == len(expected), bounds
+
+
+@pytest.mark.asyncio(loop_scope="function")
+@pytest.mark.parametrize("version", ["legacy", "v2"])
+async def test_bare_keyword_year_in_results_facets_and_maps(year_records, monkeypatch, version):
+    monkeypatch.setenv("SEARCH_RELEVANCE_VERSION", version)
+    explicit = {"indexed-year", "issued", "both"}
+    overlap_only = {"intervals", "unbounded"}
+    for term, expected in [
+        ("1950", explicit | overlap_only | {"title"}),
+        ("1960", overlap_only),
+        ("1961", {"unbounded"}),
+        ("1920", {"unbounded"}),  # Between two intervals on the same record.
+    ]:
+        for query, advanced in [
+            (term, None),
+            (None, [{"op": "AND", "f": "all_fields", "q": term}]),
+        ]:
+            opts = {"include_filters": year_records, "adv_q": advanced}
+            _, result = await run_query(query, **opts)
+            hits = result["hits"]["hits"]
+            assert {hit["_id"] for hit in hits} == expected
+            if term == "1950":
+                scores = {hit["_id"]: hit["_score"] for hit in hits}
+                assert min(scores[k] for k in explicit) > max(scores[k] for k in overlap_only)
+            facets = await search.get_facet_values("gbl_resourceClass_sm", query=query, **opts)
+            assert [(b["key"], b["doc_count"]) for b in facets] == [("Maps", len(expected))]
+            grid = await search.map_h3_aggregation(q=query, **opts)
+            assert sum(count for _, count in grid["hexes"]) == len(expected)
+
+    for query in ('"1950"', "1950*", "atlas 1950", "1950-04-16"):
+        _, result = await run_query(query, include_filters=year_records)
+        assert overlap_only.isdisjoint(hit["_id"] for hit in result["hits"]["hits"])
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_keyword_metadata_in_results_facets_and_maps(catalog, monkeypatch):
+    from app.elasticsearch import index as indexer
+    from app.services.ogm_harvest.importer import OGMResourceImporter
+
+    client, index = catalog
+    monkeypatch.setattr(indexer, "get_resource_summaries", AsyncMock(return_value=[]))
+    monkeypatch.setattr(indexer, "get_spatial_facets", AsyncMock(return_value=None))
+    monkeypatch.setattr(indexer, "get_allmaps_overlay_status", AsyncMock(return_value=False))
+    # Opaque IDs and identical titles ensure each query can match only the field under test.
+    cases = [
+        ({"gbl_displayNote_sm": ["Digitized from microfiche"]}, ["microfiche"]),
+        (
+            {"dct_identifier_sm": ["archivemap", "SURV-4821", "https://example.org/ark/4821"]},
+            ["archivemap", "SURV-4821", "https://example.org/ark/4821"],
+        ),
+        ({"dct_temporal_sm": ["circa 1656–1677?"]}, ["1656", "1677"]),
+        ({"dct_issued_s": "1987-04-16"}, ["1987", "1987-04-16"]),
+        ({"dct_issued_s": "2021-02-03"}, ["2021-02-03"]),
+        ({"gbl_indexYear_im": [1762, 1763]}, ["1762", "1763"]),
+        (
+            {"gbl_dateRange_drsim": ["[1801 TO 1809]", "2023-08-31 to *"]},
+            ["1809", "[1801 TO 1809]", "2023", "2023-08-31"],
+        ),
+        ({"dct_language_sm": ["fra"]}, ["fra", "French"]),
+        (
+            OGMResourceImporter()._normalize_record(
+                {"id": "imported", "b1g_language_sm": ["nld"]}, "example"
+            ),
+            ["nld", "Dutch"],
+        ),
+        ({"dct_language_sm": ["it"], "b1g_language_sm": ["Norwegian"]}, ["it", "no"]),
+        ({"b1g_language_sm": ["is"]}, ["is"]),
+        ({"dct_format_s": "GeoTIFF"}, ["geotiff"]),
+        ({"dct_format_s": "image/tiff"}, ["image/tiff"]),
+        ({"b1g_geodcat_spatialResolutionAsText_sm": ["1:24,000"]}, ["1:24,000"]),
+        ({"b1g_dct_conformsTo_sm": ["EPSG:26915"]}, ["EPSG:26915"]),
+        (
+            {"b1g_dct_conformsTo_sm": ["http://www.opengis.net/def/crs/EPSG/0/4326"]},
+            ["http://www.opengis.net/def/crs/EPSG/0/4326"],
+        ),
+        ({"b1g_dct_provenance_sm": ["Gift of the survey office"]}, ["survey office"]),
+        ({"b1g_dct_provenanceStatement_sm": ["Held by the county archives"]}, ["county archives"]),
+        ({"dct_rights_sm": ["Reproduction by written permission"]}, ["written permission"]),
+        (
+            {"dct_license_sm": ["http://www.opendefinition.org/licenses/cc-zero"]},
+            ["public domain", "CC0", "http://www.opendefinition.org/licenses/cc-zero"],
+        ),
+        ({"dct_license_sm": ["Survey reuse agreement"]}, ["reuse agreement"]),
+        ({"b1g_dateAccessioned_s": "2008-06-03T23:45:00Z"}, ["2008-06-03"]),
+    ]
+    provider = "Keyword contract"
+    common = {
+        "dct_title_s": "Catalog record",
+        "publication_state": "published",
+        "schema_provider_s": provider,
+        "gbl_resourceClass_sm": ["Maps"],
+        "h3_res5": "85275027fffffff",
+    }
+    for i, (fields, _) in enumerate(cases):
+        doc = await indexer.process_resource(
+            {**fields, **common, "id": f"kw-{i}"},
+            collection_titles=[],
+        )
+        await client.index(index=index, id=doc["id"], document=doc)
+    # A second accession match on the following day guards the exclusive upper bound.
+    await client.index(
+        index=index,
+        id="following-day",
+        document={**common, "id": "following-day", "b1g_dateAccessioned_s": "2008-06-04T00:00:00Z"},
+    )
+    for identifier, fields in [
+        ("swapped", {"dct_issued_s": "2021-03-02"}),
+        ("scattered", {"gbl_indexYear_im": [2021], "dct_temporal_sm": ["02", "03"]}),
+        ("word-prefix", {"dct_format_s": "Imagery"}),
+    ]:
+        await client.index(
+            index=index, id=identifier, document={**common, "id": identifier, **fields}
+        )
+    # These otherwise matching records exercise visibility and the active provider filter.
+    for identifier, overrides in [
+        ("draft-record", {"publication_state": "draft"}),
+        ("hidden-record", {"gbl_suppressed_b": True}),
+        ("other-provider", {"schema_provider_s": "Elsewhere"}),
+    ]:
+        await client.index(
+            index=index,
+            id=identifier,
+            document={**common, "id": identifier, "dct_format_s": "GeoTIFF", **overrides},
+        )
+    await client.indices.refresh(index=index)
+    filters = {"schema_provider_s": [provider]}
+    for i, (_, terms) in enumerate(cases):
+        for term in terms:
+            for query, advanced in [
+                (term, None),
+                (f'"{term}"', None),
+                (None, [{"op": "AND", "f": "all_fields", "q": term}]),
+                (None, [{"op": "AND", "f": "all_fields", "q": f'"{term}"'}]),
+            ]:
+                opts = {"include_filters": filters, "adv_q": advanced}
+                _, result = await run_query(query, **opts)
+                ids = [hit["_id"] for hit in result["hits"]["hits"]]
+                assert ids == [f"kw-{i}"], (term, query, advanced, ids)
+                facets = await search.get_facet_values("gbl_resourceClass_sm", query=query, **opts)
+                assert [(b["key"], b["doc_count"]) for b in facets] == [("Maps", 1)]
+                grid = await search.map_h3_aggregation(q=query, **opts)
+                assert sum(count for _, count in grid["hexes"]) == 1
+
+    mime_id = next(
+        f"kw-{i}"
+        for i, (fields, _) in enumerate(cases)
+        if fields.get("dct_format_s") == "image/tiff"
+    )
+    for query in ("IMAGE/*", r"image/tiff AND (/ti[f]+/ OR /a\/b/)"):
+        for text, advanced in [
+            (query, None),
+            (None, [{"op": "AND", "f": "all_fields", "q": query}]),
+        ]:
+            _, result = await run_query(text, include_filters=filters, adv_q=advanced)
+            assert [hit["_id"] for hit in result["hits"]["hits"]] == [mime_id]
+
+    for absent in ('"1805"', "1661", "2022", "2021-02-02"):
+        _, response = await run_query(absent, include_filters=filters)
+        assert response["hits"]["total"]["value"] == 0
+
+
+@pytest.mark.asyncio(loop_scope="function")
+@pytest.mark.parametrize("for_source_reindex", [False, True], ids=["incremental", "full-source"])
+async def test_keyword_search_after_mapping_upgrade(catalog, monkeypatch, for_source_reindex):
+    from app.elasticsearch import client as es_client
+
+    client, _ = catalog
+    index = f"test-keyword-upgrade-{uuid4().hex}"
+    old = copy.deepcopy(INDEX_MAPPING)
+    properties = old["mappings"]["properties"]
+    for name in ("dct_rights_sm", "dct_license_sm"):
+        del properties[name]["copy_to"]
+    del properties["license_search_labels"]
+    scalar_scale = "b1g_dcat_spatialResolutionInMeters_s"
+    canonical_scale = "b1g_geodcat_spatialResolutionAsText_sm"
+    del properties[scalar_scale]
+    del properties[canonical_scale]["fields"]
+    await client.indices.create(index=index, **old)
+    try:
+        url = "https://creativecommons.org/licenses/by/4.0/"
+        document = {
+            "id": "rights",
+            "publication_state": "published",
+            "dct_rights_sm": ["written permission"],
+            "dct_license_sm": [url],
+            canonical_scale: ["township detail"],
+            scalar_scale: "county detail",
+        }
+        await client.index(index=index, id="rights", document=document)
+        monkeypatch.setenv("ELASTICSEARCH_INDEX", index)
+        monkeypatch.setattr(es_client, "es", client)
+        await es_client.init_elasticsearch(for_source_reindex=for_source_reindex)
+        document["license_search_labels"] = ["Creative Commons Attribution"]
+        await client.index(index=index, id="rights", document=document, refresh=True)
+        await advance_search_revision(client, index, ready=True)
+        for version in ("legacy", "v2"):
+            monkeypatch.setenv("SEARCH_RELEVANCE_VERSION", version)
+            for term in (
+                '"written permission"',
+                '"Creative Commons Attribution"',
+                url,
+                "township",
+                "county",
+            ):
+                for query, advanced in [
+                    (term, None),
+                    (None, [{"op": "AND", "f": "all_fields", "q": term}]),
+                ]:
+                    _, result = await run_query(query, adv_q=advanced)
+                    assert [hit["_id"] for hit in result["hits"]["hits"]] == ["rights"], (
+                        version,
+                        term,
+                    )
+    finally:
+        await client.indices.delete(index=index)
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_descriptive_matches_outrank_rights_boilerplate(catalog):
+    client, index = catalog
+    provider = "Rights ranking fixtures"
+    common = {"schema_provider_s": provider, "publication_state": "published"}
+    records = {
+        "title": {"dct_title_s": "Coastal surveys"},
+        "subject": {"dct_subject_sm": ["Coastal surveys"]},
+        **{
+            f"boilerplate-{i}": {"dct_rights_sm": ["Use of coastal surveys requires permission."]}
+            for i in range(8)
+        },
+    }
+    for record_id, fields in records.items():
+        await client.index(
+            index=index, id=record_id, document={"id": record_id, **common, **fields}
+        )
+    await client.indices.refresh(index=index)
+    _, result = await run_query(
+        "coastal surveys", include_filters={"schema_provider_s": [provider]}
+    )
+    ids = [hit["_id"] for hit in result["hits"]["hits"]]
+    assert set(ids) == set(records)
+    assert set(ids[:2]) == {"title", "subject"}

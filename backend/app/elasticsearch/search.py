@@ -32,7 +32,10 @@ from .relevance import (
     relevance_version,
     resolve_groups,
     text_query,
+    with_keyword_year_overlap,
+    year_overlap_query,
 )
+from .relevance_fields import LANGUAGE_TERMS_FIELD, SEARCH_FIELD_WEIGHTS
 
 # Load environment variables from .env file
 try:
@@ -64,6 +67,8 @@ SEARCH_AGGREGATION_CACHE_VERSION = os.getenv("SEARCH_AGGREGATION_CACHE_VERSION",
 SEARCH_TIMING_LOG_THRESHOLD_MS = float(os.getenv("SEARCH_TIMING_LOG_THRESHOLD_MS", "750"))
 SEARCH_FACET_CACHE_NAMESPACE = "search.facets"
 FACET_VALUES_CACHE_NAMESPACE = "search.facet_values"
+# Numbered catalog pages use the Elasticsearch default index.max_result_window.
+SEARCH_RESULT_WINDOW = 10_000
 PUBLICATION_STATE_FIELD = "publication_state"
 SUPPRESSED_FIELD = "gbl_suppressed_b"
 IncludeFilterOperator = Literal["and", "or"]
@@ -180,6 +185,27 @@ def _resolve_filter_field(field: str) -> str:
     if field in KEYWORD_FILTER_FIELDS:
         return f"{field}.keyword"
     return field
+
+
+def _build_year_range_filter(values: dict) -> dict | None:
+    """Match a recorded index year or any overlapping coverage interval."""
+    bounds = {}
+    for key, operator in (("start", "gte"), ("end", "lte")):
+        if key in values:
+            try:
+                bounds[operator] = int(values[key])
+            except (TypeError, ValueError):
+                logger.debug("Ignoring invalid %s year filter value: %r", key, values[key])
+    if not bounds:
+        return None
+
+    # Both mapped fields use signed 32-bit years. Intersect the requested
+    # interval with that domain before sending it to the range-field parser.
+    lower = max(bounds.get("gte", -(2**31)), -(2**31))
+    upper = min(bounds.get("lte", 2**31 - 1), 2**31 - 1)
+    if lower > upper:
+        return {"match_none": {}}
+    return year_overlap_query(lower, upper)
 
 
 def _build_exact_filter_clauses(
@@ -919,6 +945,9 @@ def _build_bbox_overlap_filter(
 
 ALL_FIELDS_SEARCH_FIELDS = [
     "id^5",
+    "dct_rights_sm",
+    "dct_license_sm",
+    "license_search_labels",
     "dct_title_s^3",
     "dct_description_sm^2",
     "summary^2",
@@ -928,7 +957,17 @@ ALL_FIELDS_SEARCH_FIELDS = [
     "dct_publisher_sm",
     "schema_provider_s",
     "dct_spatial_sm",
-    "gbl_displaynote_sm",
+    "b1g_geodcat_spatialResolutionAsText_sm.text",
+    "b1g_dcat_spatialResolutionInMeters_s",
+    "gbl_displayNote_sm",
+    "dct_identifier_sm",
+    "b1g_code_s",
+    "b1g_adminTags_sm",
+]
+
+V2_ALL_FIELDS_SEARCH_FIELDS = [
+    "id^5",
+    *(f"{name}^{weight}" if weight != 1 else name for name, weight in SEARCH_FIELD_WEIGHTS.items()),
     "b1g_code_s",
     "b1g_adminTags_sm",
 ]
@@ -956,20 +995,56 @@ def _accession_day_query(query: str, field: str | None = None) -> dict | None:
     }
 
 
+def _escape_slash_query(query: str) -> str:
+    """Escape literal punctuation outside Lucene phrases and regular expressions."""
+    parts = []
+    delimiter = None
+    at_clause_start = True
+    chars = iter(query)
+    for char in chars:
+        if delimiter:
+            parts.append(char)
+            if char == "\\":
+                parts.append(next(chars, ""))
+            elif char == delimiter:
+                delimiter = None
+        elif char == '"' or (char == "/" and at_clause_start):
+            delimiter = char
+            parts.append(char)
+        else:
+            parts.append(r"\/" if char == "/" else _escape_query_string_brackets(char))
+        at_clause_start = char.isspace() or char == "(" or (at_clause_start and char in "+-")
+    return "".join(parts)
+
+
 def _build_all_fields_query(query: str) -> dict:
+    escaped = _escape_slash_query(query) if "/" in query else _escape_query_string_brackets(query)
+    fields = ALL_FIELDS_SEARCH_FIELDS
+    day_query = _accession_day_query(query)
+    if relevance_version() == "v2":
+        fields = V2_ALL_FIELDS_SEARCH_FIELDS
+        if day_query:
+            day = query.strip().strip('"')
+            escaped = f'"{day}"'
+        elif re.fullmatch(r"[a-zA-Z][a-zA-Z0-9.+_-]{0,126}/\*", query.strip()):
+            # Keep the slash in the prefix: "image/*" must not match "imagery".
+            return {
+                "prefix": {
+                    "dct_format_s.keyword": {"value": query.strip()[:-1], "case_insensitive": True}
+                }
+            }
     text_query = {
         "query_string": {
-            "query": _escape_query_string_brackets(query),
-            "fields": ALL_FIELDS_SEARCH_FIELDS,
+            "query": escaped,
+            "fields": fields,
             "default_operator": "AND",
             "analyze_wildcard": True,
             "allow_leading_wildcard": True,
         }
     }
-    day_query = _accession_day_query(query)
     if day_query:
         return {"bool": {"should": [text_query, day_query], "minimum_should_match": 1}}
-    return text_query
+    return with_keyword_year_overlap(query, text_query)
 
 
 def _build_advanced_query(adv_q: list) -> dict:
@@ -1506,7 +1581,7 @@ class SearchQueryBuilder:
                         if geo_bbox_info:
                             bbox_filter_info = geo_bbox_info
                 elif field == "year_range" and isinstance(values, dict):
-                    year_range_filter = self._build_year_range_filter(values)
+                    year_range_filter = _build_year_range_filter(values)
                     if year_range_filter:
                         filter_clauses.append(year_range_filter)
                 elif field in ("geo_global", "geo_or_near_global") and isinstance(values, list):
@@ -1537,25 +1612,6 @@ class SearchQueryBuilder:
             must_not_clauses=must_not_clauses,
             bbox_filter_info=bbox_filter_info,
         )
-
-    def _build_year_range_filter(self, values: dict) -> dict | None:
-        year_range_filter = {"range": {"gbl_indexYear_im": {}}}
-        if "start" in values:
-            try:
-                year_range_filter["range"]["gbl_indexYear_im"]["gte"] = int(values["start"])
-            except (ValueError, TypeError):
-                # Keep invalid year bounds permissive; ignore only the bad bound.
-                logger.debug("Ignoring invalid start year filter value: %r", values["start"])
-        if "end" in values:
-            try:
-                year_range_filter["range"]["gbl_indexYear_im"]["lte"] = int(values["end"])
-            except (ValueError, TypeError):
-                # Keep invalid year bounds permissive; ignore only the bad bound.
-                logger.debug("Ignoring invalid end year filter value: %r", values["end"])
-
-        if year_range_filter["range"]["gbl_indexYear_im"]:
-            return year_range_filter
-        return None
 
     def _build_query_clauses(self, must_not_clauses: list) -> tuple[list, list, list]:
         must_clauses = []
@@ -2169,6 +2225,12 @@ async def search_resources(
 ):
     """Search resources in Elasticsearch with optional filters, sorting, and spelling
     suggestions."""
+    if skip >= SEARCH_RESULT_WINDOW:
+        raise HTTPException(
+            422,
+            detail=f"Numbered pages cover the first {SEARCH_RESULT_WINDOW:,} results. "
+            "Narrow your search or request an earlier page.",
+        )
     params = SearchParams.from_inputs(
         query=query,
         fq=fq,
@@ -2193,8 +2255,10 @@ async def search_resources(
         await prepare_matching(params)
         facet_service = FacetService()
         facet_selection = await facet_service.prepare(params, search_criteria)
+        # Keep the requested page size for metadata, including a partial last page.
+        execution_params = replace(params, limit=min(params.limit, SEARCH_RESULT_WINDOW - skip))
         query_plan = SearchQueryBuilder(
-            params,
+            execution_params,
             search_criteria,
             facet_selection,
         ).build()
@@ -2203,7 +2267,7 @@ async def search_resources(
             logger.debug("ES Query: %s", json.dumps(query_plan.search_query, indent=2))
 
         execution = await SearchExecutor(
-            params,
+            execution_params,
             query_plan,
             facet_selection,
         ).execute()
@@ -2315,7 +2379,9 @@ async def process_search_response(
 
         hits = response["hits"]["hits"]
         for hit in hits:
-            hit.get("_source", {}).pop("collection_titles", None)
+            source = hit.get("_source", {})
+            source.pop("collection_titles", None)
+            source.pop(LANGUAGE_TERMS_FIELD, None)
         document_ids = [hit["_source"]["id"] for hit in hits]
         logger.debug("Found document IDs: %s", document_ids)
 
@@ -2334,6 +2400,20 @@ async def process_search_response(
                             }
                         )
 
+        page = skip // limit + 1
+        accessible_hits = min(total_hits, SEARCH_RESULT_WINDOW)
+        total_pages = (accessible_hits + limit - 1) // limit
+        pages = {
+            "current_page": page,
+            "next_page": page + 1 if page < total_pages else None,
+            "prev_page": page - 1 if page > 1 else None,
+            "total_pages": total_pages,
+            "limit_value": limit,
+            "offset_value": skip,
+            "total_count": total_hits,
+            "first_page?": page == 1,
+            "last_page?": page >= total_pages,
+        }
         if not document_ids:
             logger.debug("No documents found")
             aggs = response.get("aggregations", {})
@@ -2344,17 +2424,7 @@ async def process_search_response(
                     "postgresql": "0ms",
                 },
                 "meta": {
-                    "pages": {
-                        "current_page": (skip // limit) + 1,
-                        "next_page": None,
-                        "prev_page": (skip // limit) if skip > 0 else None,
-                        "total_pages": 0,
-                        "limit_value": limit,
-                        "offset_value": skip,
-                        "total_count": total_hits,
-                        "first_page?": True,
-                        "last_page?": True,
-                    },
+                    "pages": pages,
                     "suggestions": suggestions,
                     "mapStats": {"globalCount": _global_count_from_aggs(aggs)},
                 },
@@ -2502,21 +2572,7 @@ async def process_search_response(
                 "postgresql": f"{round(pg_query_time)}ms",
             },
             "meta": {
-                "pages": {
-                    "current_page": (skip // limit) + 1,
-                    "next_page": ((skip // limit) + 2) if (skip + limit) < total_hits else None,
-                    "prev_page": (skip // limit) if skip > 0 else None,
-                    "total_pages": (
-                        (total_hits // limit) + (1 if total_hits % limit > 0 else 0)
-                        if limit > 0
-                        else 0
-                    ),
-                    "limit_value": limit,
-                    "offset_value": skip,
-                    "total_count": total_hits,
-                    "first_page?": (skip == 0),
-                    "last_page?": (skip + limit) >= total_hits,
-                },
+                "pages": pages,
                 "suggestions": suggestions,
                 "mapStats": {"globalCount": _global_count_from_aggs(aggs)},
             },
@@ -2580,21 +2636,8 @@ async def map_h3_aggregation(
                 continue
             resolved = _resolve_filter_field(field)
             if field == "year_range" and isinstance(values, dict):
-                yr = {"range": {"gbl_indexYear_im": {}}}
-                if "start" in values:
-                    try:
-                        yr["range"]["gbl_indexYear_im"]["gte"] = int(values["start"])
-                    except (ValueError, TypeError):
-                        # Ignore an invalid lower bound while retaining a valid upper bound.
-                        pass
-                if "end" in values:
-                    try:
-                        yr["range"]["gbl_indexYear_im"]["lte"] = int(values["end"])
-                    except (ValueError, TypeError):
-                        # Ignore an invalid upper bound while retaining a valid lower bound.
-                        pass
-                if yr["range"]["gbl_indexYear_im"]:
-                    filter_clauses.append(yr)
+                if year_range_filter := _build_year_range_filter(values):
+                    filter_clauses.append(year_range_filter)
             elif isinstance(values, list):
                 filter_clauses.extend(
                     _build_exact_filter_clauses(field, values, normalized_filter_operator)
@@ -3091,20 +3134,7 @@ async def get_facet_values(
                     filter_clauses.append(geo_filter)
             # Handle year range queries (same logic as search_resources)
             elif field == "year_range" and isinstance(values, dict):
-                year_range_filter = {"range": {"gbl_indexYear_im": {}}}
-                if "start" in values:
-                    try:
-                        year_range_filter["range"]["gbl_indexYear_im"]["gte"] = int(values["start"])
-                    except (ValueError, TypeError):
-                        # Ignore an invalid lower bound while retaining a valid upper bound.
-                        pass
-                if "end" in values:
-                    try:
-                        year_range_filter["range"]["gbl_indexYear_im"]["lte"] = int(values["end"])
-                    except (ValueError, TypeError):
-                        # Ignore an invalid upper bound while retaining a valid lower bound.
-                        pass
-                if year_range_filter["range"]["gbl_indexYear_im"]:
+                if year_range_filter := _build_year_range_filter(values):
                     filter_clauses.append(year_range_filter)
             elif field in ("geo_global", "geo_or_near_global") and isinstance(values, list):
                 if values and str(values[0]).lower() == "true":
