@@ -47,8 +47,9 @@ A **service tier** determines how many requests per minute a user can make to th
    - **Why**: These applications are important but may not need the same level of access as primary applications
 
 5. **BTAA Browser Origin** (`btaa_browser_origin`)
-   - For public browser applications with a registered HTTPS origin
-   - Each visitor IP gets 120 requests per minute for that registration
+   - **Who**: Public browser applications, such as static sites, with a registered HTTPS origin
+   - **Limit**: 120 requests per minute per visitor IP
+   - **Why**: Lets a site's visitors exceed the anonymous limit without exposing an API key in browser code
 
 6. **General Registered** (`general_registered`)
    - **Who**: External users who have registered and requested an API key
