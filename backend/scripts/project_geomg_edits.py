@@ -19,6 +19,10 @@ from db.database import database
 
 logger = logging.getLogger(__name__)
 
+# Bound the time before the worker looks for interactive edits again.
+BULK_BATCH_SIZE = 8
+VERIFY_CONCURRENCY = 2
+
 _CLAIM_SQL = """
 WITH claim AS (
     SELECT p.resource_id, p.resource_version, r.publication_state, r.gbl_suppressed_b,
@@ -26,9 +30,9 @@ WITH claim AS (
            p.created_at > CAST(:baseline_end AS timestamptz) AS after_baseline
     FROM public.resource_projection_requests p
     JOIN public.resources r ON r.id=p.resource_id AND r.lock_version=p.resource_version
-    WHERE p.visible_at IS NULL AND p.next_attempt_at<=now()
+    WHERE p.visible_at IS NULL AND p.next_attempt_at<=now() {priority_filter}
     ORDER BY p.staff_edit DESC, {baseline_priority}
-             p.next_attempt_at,p.created_at LIMIT 1 FOR UPDATE OF p SKIP LOCKED
+             p.next_attempt_at,p.created_at LIMIT {limit} FOR UPDATE OF p SKIP LOCKED
 )
 UPDATE public.resource_projection_requests p SET next_attempt_at=now()+interval '5 minutes'
 FROM claim WHERE p.resource_id=claim.resource_id
@@ -37,21 +41,36 @@ RETURNING claim.*,p.next_attempt_at AS lease
 """
 
 
-def claim_next_projection(baseline_end):
+def claim_next_projection(baseline_end, *, more_of_priority=None):
     # An absent cutoff must keep the index ordering even with a generic prepared plan.
     priority = "(p.created_at > CAST(:baseline_end AS timestamptz)) DESC," if baseline_end else ""
-    return text(_CLAIM_SQL.format(baseline_priority=priority)).bindparams(baseline_end=baseline_end)
+    query = _CLAIM_SQL.format(
+        baseline_priority=priority,
+        priority_filter=("" if more_of_priority is None else "AND p.staff_edit = :staff_priority"),
+        limit=1 if more_of_priority is None else BULK_BATCH_SIZE - 1,
+    )
+    claim = text(query).bindparams(baseline_end=baseline_end)
+    if more_of_priority is not None:
+        claim = claim.bindparams(staff_priority=more_of_priority)
+    return claim
 
 
 async def visible(client, resource_id, version, *, published, searchable):
-    detail = await client.get("/api/v1/resources/" + quote(resource_id, safe=""))
-    search = await client.post(
-        "/api/v1/search",
-        json={
-            "adv_q": [{"op": "AND", "f": "id", "q": resource_id}],
-            "per_page": 10,
-        },
-    )
+    # Both reads verify the same committed version after indexing and cache invalidation.
+    async with asyncio.TaskGroup() as checks:
+        detail_check = checks.create_task(
+            client.get("/api/v1/resources/" + quote(resource_id, safe=""))
+        )
+        search_check = checks.create_task(
+            client.post(
+                "/api/v1/search",
+                json={
+                    "adv_q": [{"op": "AND", "f": "id", "q": resource_id}],
+                    "per_page": 10,
+                },
+            )
+        )
+    detail, search = detail_check.result(), search_check.result()
     search.raise_for_status()
 
     def current(record):
@@ -85,34 +104,41 @@ def geomg_api_headers(origin):
     return {"X-API-Key": key, "X-BTAA-Client-Name": "GEOMG"}
 
 
-async def deliver_one(client, baseline_end=None):
-    row = await database.fetch_one(claim_next_projection(baseline_end))
-    if not row:
-        return False
-    rid, version = row["resource_id"], row["resource_version"]
-    delivered = False
+async def prepare_records(rows):
+    ids = [row["resource_id"] for row in rows]
     try:
         async with database.transaction():
-            await sync_relationships_for_resource_ids([rid])
-        index = await index_changed_resources([rid])
-        if index.get("enabled") and not index.get("errors"):
-            cache = await refresh_cache_for_changed_resources(
-                [rid],
-                rewarm=False,
-                warm_generated_assets=False,
-                representation_version=os.environ["RESOURCE_REPRESENTATION_CACHE_VERSION"],
-            )
-            if cache.get("enabled") and not cache.get("errors"):
-                published = row["publication_state"] == "published"
-                delivered = await visible(
-                    client,
-                    rid,
-                    version,
-                    published=published,
-                    searchable=published and not row["gbl_suppressed_b"],
-                )
+            await sync_relationships_for_resource_ids(ids)
+        index = await index_changed_resources(ids)
+        if not index.get("enabled") or index.get("errors"):
+            return False
+        cache = await refresh_cache_for_changed_resources(
+            ids,
+            rewarm=False,
+            warm_generated_assets=False,
+            representation_version=os.environ["RESOURCE_REPRESENTATION_CACHE_VERSION"],
+        )
+        return bool(cache.get("enabled") and not cache.get("errors"))
     except Exception:
-        logger.exception("GEOMG projection retry for resource %s version %s", rid, version)
+        logger.exception("GEOMG preparation failed for %d records", len(ids))
+        return False
+
+
+async def finish_record(client, row, prepared):
+    rid, version = row["resource_id"], row["resource_version"]
+    delivered = False
+    if prepared:
+        published = row["publication_state"] == "published"
+        try:
+            delivered = await visible(
+                client,
+                rid,
+                version,
+                published=published,
+                searchable=published and not row["gbl_suppressed_b"],
+            )
+        except Exception:
+            logger.exception("GEOMG verification failed for resource %s version %s", rid, version)
     await database.execute(
         text("""
         UPDATE public.resource_projection_requests p
@@ -122,6 +148,29 @@ async def deliver_one(client, baseline_end=None):
         AND r.id=p.resource_id AND r.lock_version=p.resource_version AND p.next_attempt_at=:lease
     """).bindparams(delivered=delivered, rid=rid, version=version, lease=row["lease"])
     )
+
+
+async def deliver_one(client, baseline_end=None):
+    """Process ready requests of one priority without waiting for a batch to fill."""
+    first = await database.fetch_one(claim_next_projection(baseline_end))
+    if not first:
+        return False
+    rows = [first]
+    rows.extend(
+        await database.fetch_all(
+            claim_next_projection(baseline_end, more_of_priority=first["staff_edit"])
+        )
+    )
+    prepared = await prepare_records(rows)
+    if not prepared and len(rows) > 1:
+        # Isolate a bad document instead of retrying healthy neighbors indefinitely.
+        for row in rows:
+            await finish_record(client, row, await prepare_records([row]))
+    else:
+        for start in range(0, len(rows), VERIFY_CONCURRENCY):
+            async with asyncio.TaskGroup() as checks:
+                for row in rows[start : start + VERIFY_CONCURRENCY]:
+                    checks.create_task(finish_record(client, row, prepared))
     return True
 
 

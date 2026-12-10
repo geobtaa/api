@@ -68,6 +68,37 @@ async def test_staff_projection_precedes_bulk_and_honors_retry_lease():
             .replace("public.", "pg_temp.")
             .replace(":baseline_end", "$1")
         )
+        bulk = (
+            str(projector.claim_next_projection(None, more_of_priority=False))
+            .replace(":staff_priority", "$2")
+            .replace("public.", "pg_temp.")
+            .replace(":baseline_end", "$1")
+        )
+        probe = connection.transaction()
+        await probe.start()
+        try:
+            # Simulate an editor committing while the worker fills its current bulk batch.
+            await connection.execute("""
+                INSERT INTO resources SELECT 'more-'||i,1,'published',false
+                    FROM generate_series(1,20) i;
+                INSERT INTO alpha_bridge_state SELECT 'more-'||i,1 FROM generate_series(1,20) i;
+                INSERT INTO resource_projection_requests
+                    (resource_id,resource_version,next_attempt_at)
+                    SELECT 'more-'||i,1,now() FROM generate_series(1,20) i;
+            """)
+            extra = await connection.fetch(bulk, None, False)
+            assert len(extra) == projector.BULK_BATCH_SIZE - 1
+            assert not any(r["staff_edit"] for r in extra)
+            assert (await connection.fetchrow(plain, None))["resource_id"] == "staff"
+            # A genuine interactive edit never fills its batch with waiting imports.
+            assert not await connection.fetch(bulk, None, True)
+            await connection.execute(
+                "DELETE FROM alpha_bridge_state WHERE resource_id LIKE 'more-%'"
+            )
+            staff_batch = await connection.fetch(bulk, None, True)
+            assert staff_batch and all(r["staff_edit"] for r in staff_batch)
+        finally:
+            await probe.rollback()
         trial = connection.transaction()
         await trial.start()
         try:
