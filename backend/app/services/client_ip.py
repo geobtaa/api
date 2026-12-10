@@ -39,14 +39,15 @@ DEFAULT_TRUSTED_PROXY_CIDRS = "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.
 @lru_cache(maxsize=8)
 def _parse_networks(value: str) -> tuple[IPNetwork, ...]:
     networks: list[IPNetwork] = []
-    for raw in value.split(","):
+    for position, raw in enumerate(value.split(","), start=1):
         raw = raw.strip()
         if not raw:
             continue
         try:
             networks.append(ipaddress.ip_network(raw, strict=False))
         except ValueError:
-            logger.warning("Ignoring invalid TRUSTED_PROXY_CIDRS entry: %r", raw)
+            # Log the position only: never echo configuration values.
+            logger.warning("Ignoring invalid TRUSTED_PROXY_CIDRS entry at position %d", position)
     return tuple(networks)
 
 

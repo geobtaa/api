@@ -77,3 +77,14 @@ def test_public_proxy_must_be_configured(monkeypatch):
 
     monkeypatch.setenv("TRUSTED_PROXY_CIDRS", "127.0.0.0/8,192.0.2.0/24")
     assert get_client_ip(request) == VISITOR
+
+
+def test_invalid_trusted_cidr_is_ignored_without_logging_value(monkeypatch, caplog):
+    monkeypatch.setenv("TRUSTED_PROXY_CIDRS", "127.0.0.0/8,secret-looking-value,192.0.2.0/24")
+    request = _request(f"{VISITOR}, 192.0.2.50")
+
+    with caplog.at_level("WARNING", logger="app.services.client_ip"):
+        assert get_client_ip(request) == VISITOR
+
+    assert "position 2" in caplog.text
+    assert "secret-looking-value" not in caplog.text
