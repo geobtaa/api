@@ -26,6 +26,7 @@ import {
   parseSearchParams,
   normalizeFacetValueForUrl,
 } from '../utils/searchParams';
+import { getSearchBounds } from '../utils/bbox';
 import { formatCount } from '../utils/formatNumber';
 import type { JsonApiResponse } from '../types/api';
 import {
@@ -113,6 +114,16 @@ function SearchContent({
 
   const perPage = SEARCH_RESULTS_PER_PAGE;
   const searchTotalResults = activeSearchResults?.meta?.totalCount || 0;
+  const searchBounds = React.useMemo(
+    () => getSearchBounds(searchParams),
+    [searchParams]
+  );
+  const placeName = searchParams.get('geo_label')?.trim();
+  const within =
+    searchParams.get('include_filters[geo][relation]') === 'within';
+  const singular = searchTotalResults === 1;
+  const overlapText = singular ? 'overlaps' : 'overlap';
+  const withinText = singular ? 'is within' : 'are within';
   const pageStart =
     searchTotalResults === 0
       ? 0
@@ -878,23 +889,42 @@ function SearchContent({
                       {/* Right Column: Map */}
                       <div
                         data-testid="map-results-map"
-                        className="relative h-[calc(100vh-10rem)] min-w-0 md:sticky md:top-40 md:col-span-5 md:self-start"
+                        className="relative flex flex-col h-[calc(100vh-10rem)] min-w-0 md:sticky md:top-40 md:col-span-5 md:self-start"
                       >
                         {!activeIsLoading && (
                           <aside
                             aria-label="Map results note"
-                            className="absolute left-16 right-3 top-3 z-20 flex items-start gap-2 rounded-md border border-blue-100 bg-blue-50/95 px-3 py-2 text-sm text-blue-900 shadow-md backdrop-blur-sm sm:left-auto sm:w-80 lg:w-auto lg:items-center lg:whitespace-nowrap"
+                            className={`flex items-start gap-2 rounded-md border border-blue-100 bg-blue-50/95 px-3 py-2 text-sm text-blue-900 ${searchBounds ? 'mb-2' : 'absolute left-16 right-3 top-3 z-20 shadow-md backdrop-blur-sm sm:left-auto sm:w-80 lg:w-auto lg:items-center lg:whitespace-nowrap'}`}
                           >
                             <Info
                               aria-hidden="true"
                               className="h-4 w-4 shrink-0"
                             />
-                            <p>
-                              This map shows the current page of search results
-                            </p>
+                            {searchBounds ? (
+                              <p>
+                                <strong className="block [overflow-wrap:anywhere]">
+                                  {formatCount(searchTotalResults)}{' '}
+                                  {singular ? 'result' : 'results'}{' '}
+                                  {within ? withinText : overlapText} the{' '}
+                                  {placeName ? `${placeName} ` : ''}search area.
+                                </strong>
+                                Numbered pins show records on this page.
+                              </p>
+                            ) : (
+                              <p>
+                                This map shows the current page of search
+                                results
+                              </p>
+                            )}
                           </aside>
                         )}
                         <MapResultView
+                          searchBounds={searchBounds}
+                          areaLabel={
+                            placeName
+                              ? `${placeName} search area`
+                              : 'Search area'
+                          }
                           results={activeSearchResults?.data || []}
                           highlightedResourceId={activeMapResourceId}
                           highlightedGeometry={hoveredGeometry}

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { clearGeoFilter } from '../../utils/bbox';
 import { Search } from 'lucide-react';
 import { fetchNominatimSearch } from '../../services/api';
 import { useSearchParams } from 'react-router';
@@ -67,10 +68,9 @@ export function PlacenameAutocomplete({
     const newParams = new URLSearchParams(searchParams);
 
     // Remove existing geo filters
-    Array.from(newParams.keys())
-      .filter((key) => key.startsWith('include_filters[geo]'))
-      .forEach((key) => newParams.delete(key));
+    clearGeoFilter(newParams);
 
+    newParams.set('geo_label', attrs.name || attrs.display_name || '');
     // Add new bbox filter
     newParams.set('include_filters[geo][type]', 'bbox');
     newParams.set('include_filters[geo][field]', 'dcat_bbox');

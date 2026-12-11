@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { clearGeoFilter } from '../utils/bbox';
 import { Search, Settings, X, MapPin } from 'lucide-react';
 import { fetchNominatimSearch } from '../services/api';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
@@ -295,10 +296,9 @@ export function SearchField({
     setQuery('');
 
     // Remove existing geo filters
-    Array.from(newParams.keys())
-      .filter((key) => key.startsWith('include_filters[geo]'))
-      .forEach((key) => newParams.delete(key));
+    clearGeoFilter(newParams);
 
+    newParams.set('geo_label', attrs.name || attrs.display_name || '');
     // Add new bbox filter
     // top_left is northwest (higher lat, lower lon)
     // bottom_right is southeast (lower lat, higher lon)
@@ -337,9 +337,7 @@ export function SearchField({
     }
 
     // Remove geo filters
-    Array.from(newParams.keys())
-      .filter((key) => key.startsWith('include_filters[geo]'))
-      .forEach((key) => newParams.delete(key));
+    clearGeoFilter(newParams);
 
     newParams.delete('page');
 
@@ -448,6 +446,10 @@ export function SearchField({
       }
     }
 
+    const label = searchParams.get('geo_label');
+    if (label && newParams.has('include_filters[geo][type]')) {
+      newParams.set('geo_label', label);
+    }
     return newParams;
   };
 
@@ -551,11 +553,9 @@ export function SearchField({
   const isAdvancedSearchOpen = searchParams.get('showAdvanced') === 'true';
   const hasGeoFilter =
     searchParams.get('include_filters[geo][type]') === 'bbox';
-  const locationFilterLabel = selectedPlace
-    ? selectedPlace.attributes.name || selectedPlace.attributes.display_name
-    : hasGeoFilter
-      ? 'Custom area'
-      : null;
+  const locationFilterLabel = hasGeoFilter
+    ? searchParams.get('geo_label') || 'Custom area'
+    : selectedPlace?.attributes.name || selectedPlace?.attributes.display_name;
   const canClearPlace = selectedPlace !== null || hasGeoFilter;
   const activeSearchField = getActiveSearchField();
   const activeSearchFieldLabel =

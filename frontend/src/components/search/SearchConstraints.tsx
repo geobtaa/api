@@ -1,4 +1,5 @@
 import { useSearchParams } from 'react-router';
+import { clearGeoFilter } from '../../utils/bbox';
 import { X, Search, XCircle } from 'lucide-react';
 import type { AdvancedClause, FacetFilter } from '../../types/search';
 import { getFacetLabel } from '../../utils/facetLabels';
@@ -66,9 +67,7 @@ export function SearchConstraints({
   const handleRemoveGeoFilter = () => {
     const newParams = new URLSearchParams(searchParams);
     // Remove all geo filter params
-    Array.from(newParams.keys())
-      .filter((key) => key.startsWith('include_filters[geo]'))
-      .forEach((key) => newParams.delete(key));
+    clearGeoFilter(newParams);
     newParams.delete('page');
     setSearchParams(newParams);
   };

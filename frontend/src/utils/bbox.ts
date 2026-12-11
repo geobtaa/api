@@ -1,3 +1,39 @@
+import type { Bounds } from './geometryUtils';
+
+export function clearGeoFilter(params: URLSearchParams) {
+  params.delete('geo_label');
+  for (const key of Array.from(params.keys())) {
+    if (key.startsWith('include_filters[geo]')) params.delete(key);
+  }
+}
+
+/** Map coordinates for the active filter, including boxes across the date line. */
+export function getSearchBounds(params: URLSearchParams): Bounds | null {
+  if (params.get('include_filters[geo][type]') !== 'bbox') return null;
+  const coordinate = (corner: string, axis: string) => {
+    const value = params.get(`include_filters[geo][${corner}][${axis}]`);
+    return value?.trim() ? Number(value) : NaN;
+  };
+  const north = coordinate('top_left', 'lat');
+  const west = coordinate('top_left', 'lon');
+  const south = coordinate('bottom_right', 'lat');
+  const east = coordinate('bottom_right', 'lon');
+  if (
+    ![north, west, south, east].every(Number.isFinite) ||
+    north > 90 ||
+    south < -90 ||
+    north <= south ||
+    Math.abs(west) > 180 ||
+    Math.abs(east) > 180 ||
+    west === east
+  )
+    return null;
+  return [
+    [south, west],
+    [north, east < west ? east + 360 : east],
+  ];
+}
+
 /**
  * Parse dcat_bbox string (ENVELOPE or CSV) to Leaflet bounds [[south, west], [north, east]].
  * Returns null if the string cannot be parsed.
