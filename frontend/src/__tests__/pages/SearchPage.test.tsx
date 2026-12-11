@@ -160,7 +160,6 @@ describe('SearchPage Logic', () => {
     initialUrl = '/search',
     searchResults: JsonApiResponse | null = null,
     options?: {
-      returnRouter?: boolean;
       clientSearchEnabled?: boolean;
       isLoading?: boolean;
     }
@@ -190,7 +189,7 @@ describe('SearchPage Logic', () => {
     });
 
     const result = render(<RouterProvider router={router} />);
-    return options?.returnRouter ? { ...result, router } : result;
+    return { ...result, router };
   };
 
   it('renders Gallery View when view=gallery param is present', async () => {
@@ -321,7 +320,6 @@ describe('SearchPage Logic', () => {
       );
 
     const { router } = renderWithRouter('/search?q=old', null, {
-      returnRouter: true,
       clientSearchEnabled: true,
     });
 
@@ -394,7 +392,7 @@ describe('SearchPage Logic', () => {
     const { router } = renderWithRouter(
       '/search?include_filters[pcdm_memberOf_sm][]=sanborns&view=gallery&per_page=20',
       null,
-      { returnRouter: true, clientSearchEnabled: true }
+      { clientSearchEnabled: true }
     );
     expect(
       await screen.findByText('Gallery Result Sanborn result')
@@ -467,9 +465,7 @@ describe('SearchPage Logic', () => {
 
   it('shows compact pagination beside the results summary and the note on the map', async () => {
     const results = createMockApiResponse(mockResults.slice(0, 20), 21, 1);
-    const { router } = renderWithRouter('/search?view=map', results, {
-      returnRouter: true,
-    });
+    const { router } = renderWithRouter('/search?view=map', results);
 
     const map = screen.getByTestId('map-results-map');
     const note = screen.getByRole('complementary', {
@@ -516,6 +512,50 @@ describe('SearchPage Logic', () => {
     });
   });
 
+  it('keeps the selected area and count when paging through overlapping results', async () => {
+    const params = new URLSearchParams({
+      view: 'map',
+      geo_label: 'Wyano',
+      'include_filters[geo][type]': 'bbox',
+      'include_filters[geo][relation]': 'intersects',
+      'include_filters[geo][top_left][lat]': '40.2172935',
+      'include_filters[geo][top_left][lon]': '-79.7172644',
+      'include_filters[geo][bottom_right][lat]': '40.1772935',
+      'include_filters[geo][bottom_right][lon]': '-79.6772644',
+    });
+    const { router } = renderWithRouter(
+      '/search?' + params,
+      createMockApiResponse(mockResults, 861, 1)
+    );
+    const note = '861 results overlap the Wyano search area.';
+    expect(screen.getByText(note)).toBeVisible();
+    await act(async () =>
+      screen.getAllByRole('button', { name: 'Next results page' })[0].click()
+    );
+    params.set('page', '2');
+    expect(router.state.location.search).toBe('?' + params.toString());
+    expect(screen.getByText(note)).toBeVisible();
+  });
+
+  it('describes within searches from coordinate-only links', () => {
+    const params = new URLSearchParams({
+      view: 'map',
+      'include_filters[geo][type]': 'bbox',
+      'include_filters[geo][relation]': 'within',
+      'include_filters[geo][top_left][lat]': '40.2172935',
+      'include_filters[geo][top_left][lon]': '-79.7172644',
+      'include_filters[geo][bottom_right][lat]': '40.1772935',
+      'include_filters[geo][bottom_right][lon]': '-79.6772644',
+    });
+    renderWithRouter(
+      '/search?' + params,
+      createMockApiResponse(mockResults, 1, 1)
+    );
+    expect(
+      screen.getByText('1 result is within the search area.')
+    ).toBeVisible();
+  });
+
   it('does not announce zero map results while a search is loading', () => {
     renderWithRouter('/search?q=roads&view=map', null, { isLoading: true });
 
@@ -534,9 +574,7 @@ describe('SearchPage Logic', () => {
     'shows compact pagination beside the results summary in %s view',
     async (view, viewLabel) => {
       const results = createMockApiResponse(mockResults.slice(0, 20), 21, 1);
-      const { router } = renderWithRouter(`/search?view=${view}`, results, {
-        returnRouter: true,
-      });
+      const { router } = renderWithRouter(`/search?view=${view}`, results);
 
       const resultsSummary = screen.getByTestId('results-summary-row');
       const [pagination, bottomPagination] = screen.getAllByRole('navigation', {
@@ -612,9 +650,7 @@ describe('SearchPage Logic', () => {
       '&include_filters%5Bgbl_resourceClass_sm%5D%5B%5D=Maps';
 
     const results = createMockApiResponse(mockResults.slice(0, 20));
-    const { router } = renderWithRouter(bboxAndMapsUrl, results, {
-      returnRouter: true,
-    });
+    const { router } = renderWithRouter(bboxAndMapsUrl, results);
 
     const mapsButton = screen.getByRole('button', {
       name: /Resource Class: Maps/i,
@@ -639,9 +675,7 @@ describe('SearchPage Logic', () => {
       '&include_filters%5Bdct_publisher_sm%5D%5B%5D=Wisconsin+Historical+Society';
 
     const results = createMockApiResponse(mockResults.slice(0, 20));
-    const { router } = renderWithRouter(yearRangeAndFacetsUrl, results, {
-      returnRouter: true,
-    });
+    const { router } = renderWithRouter(yearRangeAndFacetsUrl, results);
 
     expect(
       screen.getByRole('button', { name: /Year Range: 1920 - 1929/i })
@@ -678,9 +712,7 @@ describe('SearchPage Logic', () => {
       '/search?q=' + '&include_filters%5Bgbl_resourceClass_sm%5D%5B%5D=Maps';
 
     const results = createMockApiResponse(mockResults.slice(0, 20));
-    const { router } = renderWithRouter(filteredSearchUrl, results, {
-      returnRouter: true,
-    });
+    const { router } = renderWithRouter(filteredSearchUrl, results);
 
     await act(async () => {
       screen.getByRole('button', { name: /clear all/i }).click();

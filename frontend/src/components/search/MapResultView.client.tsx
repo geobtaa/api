@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { MapContainer, useMap } from '../../mapping/react';
 
 import type { GeoDocument } from '../../types/api';
@@ -16,7 +17,9 @@ import { BasemapSwitcherControl } from '../map/BasemapSwitcherControl';
 import { mapInteractionOptions } from '../../config/mapConfig';
 import { useMap as useMapContext } from '../../context/MapContext';
 
-interface MapResultViewProps {
+export interface MapResultViewProps {
+  searchBounds?: Bounds | null;
+  areaLabel?: string;
   results: GeoDocument[];
   highlightedResourceId?: string | null;
   /** GeoJSON string of the hovered result's locn_geometry — displayed on hover without pan/zoom */
@@ -34,11 +37,11 @@ function parseCentroid(centroid: string | undefined): [number, number] | null {
   const [a, b] = parts;
   if (Math.abs(a) <= 90 && Math.abs(b) <= 180) return [a, b];
   if (Math.abs(b) <= 90 && Math.abs(a) <= 180) return [b, a];
-  return [a, b]; // fallback: assume first is lat
+  return null;
 }
 
 /** Parse dcat_bbox to Leaflet bounds [[minLat, minLon], [maxLat, maxLon]]. */
-function parseBbox(bbox: string | undefined): Bounds | null {
+function parseBbox(bbox: unknown): Bounds | null {
   if (!bbox || typeof bbox !== 'string') return null;
   const s = bbox.trim();
 
@@ -179,31 +182,61 @@ const HighlightOverlayController: React.FC<{
   return null;
 };
 
-// Controller: fit map to union of result bboxes when results change
-const MapInitialFitController: React.FC<{
-  bounds: Bounds[];
-}> = ({ bounds }) => {
+function SearchBoundary({ bounds, label }: { bounds: Bounds; label: string }) {
+  const map = useMap();
+  const labelRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    const rectangle = L.rectangle(bounds, {
+      color: '#1e40af',
+      weight: 3,
+      opacity: 1,
+      fillOpacity: 0.05,
+    }).addTo(map);
+    const [[, west], [north, east]] = bounds;
+    const positionLabel = () => {
+      const label = labelRef.current;
+      if (!label) return;
+      const { x, y } = map.native.project([(west + east) / 2, north]);
+      // Keep the tag attached to small boxes near either edge of the map.
+      const width = map.getContainer().clientWidth;
+      const anchor = width ? Math.min(1, Math.max(0, x / width)) : 0.5;
+      label.style.transform = `translate(${x}px, ${y}px) translate(${-100 * anchor}%, -100%)`;
+    };
+    positionLabel();
+    map.on('move', positionLabel);
+    return () => {
+      map.off('move', positionLabel);
+      rectangle.remove();
+    };
+  }, [map, bounds]);
+
+  return createPortal(
+    <span
+      ref={labelRef}
+      className="pointer-events-none absolute left-0 top-0 max-w-[45%] truncate rounded-t bg-blue-800 px-2 py-1 text-xs font-semibold text-white"
+    >
+      {label}
+    </span>,
+    map.getContainer()
+  );
+}
+
+function MapInitialFitController({
+  bounds,
+}: {
+  bounds: MapTypes.LatLngBounds;
+}) {
   const map = useMap();
 
   useEffect(() => {
-    if (bounds.length === 0) return;
-    const valid = bounds.filter(
-      ([[minLat, minLon], [maxLat, maxLon]]) =>
-        !isNaN(minLat + minLon + maxLat + maxLon) &&
-        minLat >= -90 &&
-        maxLat <= 90 &&
-        minLon >= -180 &&
-        maxLon <= 180
-    );
-    if (valid.length === 0) return;
-    const group = L.featureGroup(valid.map((b) => L.rectangle(b)));
-    if (group.getBounds().isValid()) {
-      map.flyToBounds(group.getBounds(), { padding: [50, 50], duration: 0.5 });
+    if (bounds.isValid()) {
+      map.flyToBounds(bounds, { padding: [50, 50], duration: 0.5 });
     }
   }, [bounds, map]);
 
   return null;
-};
+}
 
 /** Create a numbered map pin icon with an upright result number. */
 function createNumberedPinIcon(resultNumber: number): MapTypes.DivIcon {
@@ -473,6 +506,8 @@ export const MapResultView: React.FC<MapResultViewProps> = ({
   highlightedResourceId,
   highlightedGeometry,
   resultStartIndex = 1,
+  searchBounds,
+  areaLabel = 'Search area',
 }) => {
   // Pin each result at its centroid (or geometry-derived centroid when dcat_centroid missing)
   const pins = useMemo(
@@ -502,9 +537,25 @@ export const MapResultView: React.FC<MapResultViewProps> = ({
     [results, resultStartIndex]
   );
 
-  // Fit map to union of result bboxes (not centroids) so full extent is visible
-  const allBounds = useMemo(() => {
-    const out: Bounds[] = [];
+  const viewBounds = useMemo(() => {
+    if (searchBounds) {
+      const view = L.latLngBounds(searchBounds);
+      // Page one opens on the selected place. Later pages may have all
+      // their centers outside it, even though the records overlap the area.
+      if (resultStartIndex > 1) {
+        const center = view.getCenter().lng;
+        for (const {
+          position: [lat, lon],
+        } of pins) {
+          const nearestLon = lon + 360 * Math.round((center - lon) / 360);
+          view.extend([lat, nearestLon]);
+        }
+      }
+      return view;
+    }
+
+    // Without a location filter, show the full footprints of the results.
+    const view = L.latLngBounds();
     for (const r of results) {
       const ogm = r.attributes?.ogm;
       let b = parseBbox(ogm?.dcat_bbox ?? ogm?.dcat_bbox_original);
@@ -534,12 +585,20 @@ export const MapResultView: React.FC<MapResultViewProps> = ({
           ];
         }
       }
-      if (b) out.push(b);
+      if (
+        b &&
+        b[0][0] >= -90 &&
+        b[1][0] <= 90 &&
+        b[0][1] >= -180 &&
+        b[1][1] <= 180
+      ) {
+        view.extend(b);
+      }
     }
-    return out;
-  }, [results]);
+    return view;
+  }, [results, pins, resultStartIndex, searchBounds]);
 
-  if (pins.length === 0) {
+  if (pins.length === 0 && !searchBounds) {
     return (
       <div className="flex h-64 items-center justify-center text-slate-500 bg-gray-50 dark:bg-slate-900">
         No mappable results found in this page.
@@ -548,7 +607,7 @@ export const MapResultView: React.FC<MapResultViewProps> = ({
   }
 
   return (
-    <div className="h-full w-full bg-slate-100 rounded-lg overflow-hidden relative z-0">
+    <div className="h-full min-h-0 w-full bg-slate-100 rounded-lg overflow-hidden relative z-0">
       <style>{`.numbered-pin-icon { background: transparent !important; border: none !important; }`}</style>
       <MapContainer
         collapsedAttribution
@@ -571,7 +630,10 @@ export const MapResultView: React.FC<MapResultViewProps> = ({
           highlightedResourceId={highlightedResourceId ?? null}
         />
 
-        <MapInitialFitController bounds={allBounds} />
+        {searchBounds && (
+          <SearchBoundary bounds={searchBounds} label={areaLabel} />
+        )}
+        <MapInitialFitController bounds={viewBounds} />
       </MapContainer>
     </div>
   );

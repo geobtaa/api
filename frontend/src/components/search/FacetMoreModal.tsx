@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { clearGeoFilter } from '../../utils/bbox';
 import {
   ChevronLeft,
   ChevronRight,
@@ -74,9 +75,7 @@ export function FacetMoreModal({
   // Handler to remove geo bbox filter (matches SearchConstraints)
   const handleRemoveGeoFilter = () => {
     const params = new URLSearchParams(searchParamsProp);
-    Array.from(params.keys())
-      .filter((key) => key.startsWith('include_filters[geo]'))
-      .forEach((key) => params.delete(key));
+    clearGeoFilter(params);
     params.delete('page');
     setSearchParams(params);
   };

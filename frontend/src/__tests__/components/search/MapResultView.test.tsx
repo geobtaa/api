@@ -26,6 +26,8 @@ const { mockOmsInstances } = vi.hoisted(() => ({
 
 const mockFlyToBounds = vi.fn();
 const mockMap = {
+  getContainer: () => document.body,
+  native: { project: vi.fn(() => ({ x: 120, y: 60 })) },
   flyToBounds: mockFlyToBounds,
   openPopup: vi.fn(),
   addLayer: vi.fn(),
@@ -454,6 +456,76 @@ describe('MapResultView', () => {
   });
 
   describe('map refit on results change', () => {
+    it.each([
+      ['Wyano', 40.1972935, -79.6972644],
+      ['Yukon', 40.2125709, -79.6828198],
+    ] as const)(
+      'keeps the %s filter visible when paging forward and back',
+      (name, lat, lon) => {
+        const area: [[number, number], [number, number]] = [
+          [lat - 0.02, lon - 0.02],
+          [lat + 0.02, lon + 0.02],
+        ];
+        const records: GeoDocument[] = [
+          {
+            id: 'county',
+            type: 'document',
+            attributes: {
+              ogm: {
+                id: 'county',
+                dct_title_s: 'County map',
+                dcat_centroid: '40.44,-80',
+                dcat_bbox: '-81,39,-79,41',
+              },
+            },
+          },
+        ];
+        const page = (start: number, highlight?: string) => (
+          <TestWrapper>
+            <MapResultView
+              results={records}
+              resultStartIndex={start}
+              searchBounds={area}
+              areaLabel={name + ' search area'}
+              highlightedResourceId={highlight}
+            />
+          </TestWrapper>
+        );
+        const { rerender } = render(page(1));
+        const fit = () => mockFlyToBounds.mock.lastCall?.[0].toArray();
+        const original = L.latLngBounds(area).toArray();
+        expect(fit()).toEqual(original);
+        expect(screen.getByText(name + ' search area')).toBeVisible();
+        const boundary = mockMap.addLayer.mock.calls[0][0];
+        expect(boundary.getBounds().toArray()).toEqual(original);
+        const remove = vi.spyOn(boundary, 'remove');
+
+        rerender(page(21));
+        expect(fit()).toEqual([
+          [-80, lat - 0.02],
+          [lon + 0.02, 40.44],
+        ]);
+        expect(boundary.getBounds().toArray()).toEqual(original);
+        rerender(page(21, 'county'));
+        expect(mockFlyToBounds).toHaveBeenCalledTimes(2);
+        rerender(page(1));
+        expect(fit()).toEqual(original);
+        expect(remove).not.toHaveBeenCalled();
+
+        rerender(
+          <TestWrapper>
+            <MapResultView results={records} />
+          </TestWrapper>
+        );
+        expect(remove).toHaveBeenCalledOnce();
+        expect(screen.queryByText(name + ' search area')).toBeNull();
+        expect(fit()).toEqual([
+          [-81, 39],
+          [-79, 41],
+        ]);
+      }
+    );
+
     it('refits map when search results change (e.g. facet filter applied)', async () => {
       const { rerender } = render(
         <TestWrapper>

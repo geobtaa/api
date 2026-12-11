@@ -1,5 +1,5 @@
 {
-  "version": "0.17.0",
+  "version": "0.17.1",
   "release_date": "2026-12-11",
-  "summary": "Geoportal keyword search now finds more catalog metadata, and year searches find resources whose coverage spans the requested year. The Geoportal labels licensed access and offers a retry page when navigation stalls. The GEOMG staff alpha adds tools for managing assets, sets, sources, and workflows."
+  "summary": "The Geoportal results map opens on the selected search area. As you page through results, the map keeps the labeled boundary in view alongside the new pins. Panning and zooming leave the search area and result count unchanged."
 }
