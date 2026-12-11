@@ -56,7 +56,7 @@ The frontend stack currently uses:
 
 Production builds register `/sw.js` after the page loads. Once installed, the
 worker tries the network when a visitor opens a public Geoportal page. If the
-request fails or no response headers arrive within eight seconds, the worker
+request fails or no response headers arrive within 15 seconds, the worker
 returns a branded retry page. The worker installs the BTAA logo and map artwork
 with its script so the page can render offline. **Try again** reloads the original URL.
 A server response that arrives within the deadline keeps its original status
