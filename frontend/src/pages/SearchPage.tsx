@@ -665,6 +665,15 @@ function SearchContent({
 
           <SearchConstraints
             facets={searchFacets}
+            extentStateLabels={
+              (
+                activeSearchResults?.included?.find(
+                  (item) => item.id === 'geo_extent_state'
+                )?.attributes as
+                  | { valueLabels?: Record<string, string> }
+                  | undefined
+              )?.valueLabels
+            }
             excludeFacets={searchExcludeFacets}
             query={query}
             advancedClauses={advancedQuery}

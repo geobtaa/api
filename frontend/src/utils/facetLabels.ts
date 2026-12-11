@@ -1,6 +1,8 @@
 // Labels keyed by field-named facet IDs (new API)
 export const FACET_LABELS: Record<string, string> = {
   dct_spatial_sm: 'Place',
+  geo_extent: 'Geographic extent',
+  geo_extent_state: 'Extent state',
   time_period: 'Time Period',
   gbl_resourceClass_sm: 'Resource Class',
   gbl_resourceType_sm: 'Resource Type',

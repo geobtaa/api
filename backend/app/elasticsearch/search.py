@@ -17,6 +17,7 @@ from sqlalchemy.sql import text
 from app.api.v1.shared import RELEVANCE_SORT
 from app.services.cache_service import ENDPOINT_CACHE, CacheService
 from app.services.distribution_repository import fetch_distribution_context_map
+from app.services.extent import facets as extent_facets
 from app.services.viewer_service import create_viewer_attributes  # Updated import
 from db.database import database
 from db.models import resources
@@ -63,7 +64,7 @@ BBOX_CONTAINMENT_WEIGHT = float(os.getenv("BBOX_CONTAINMENT_WEIGHT", "0.7"))
 BBOX_IOU_WEIGHT = float(os.getenv("BBOX_IOU_WEIGHT", "0.3"))
 BBOX_SPATIAL_BOOST_WEIGHT = float(os.getenv("BBOX_SPATIAL_BOOST_WEIGHT", "0.8"))
 SEARCH_FACET_CACHE_TTL = int(os.getenv("SEARCH_FACET_CACHE_TTL", "3600"))
-SEARCH_AGGREGATION_CACHE_VERSION = os.getenv("SEARCH_AGGREGATION_CACHE_VERSION", "v2")
+SEARCH_AGGREGATION_CACHE_VERSION = os.getenv("SEARCH_AGGREGATION_CACHE_VERSION", "v3-extent")
 SEARCH_TIMING_LOG_THRESHOLD_MS = float(os.getenv("SEARCH_TIMING_LOG_THRESHOLD_MS", "750"))
 SEARCH_FACET_CACHE_NAMESPACE = "search.facets"
 FACET_VALUES_CACHE_NAMESPACE = "search.facet_values"
@@ -224,7 +225,7 @@ def _build_exact_filter_clauses(
         return [{"term": {resolved_field: values}}]
     if not values:
         return []
-    if include_filter_operator == "and":
+    if include_filter_operator == "and" and field not in extent_facets.FIELDS:
         return [{"term": {resolved_field: value}} for value in values]
     return [{"terms": {resolved_field: values}}]
 
@@ -333,6 +334,9 @@ def get_facet_aggregation_config(facet_name: str) -> dict:
             "size": GEO_COUNTY_FACET_SIZE,
         },
     }
+
+    for field in extent_facets.FIELDS:
+        facet_configs[field] = {"field": field, "size": 51 if field.endswith("state") else 9}
 
     if facet_name not in facet_configs:
         raise ValueError(f"Invalid facet name: {facet_name}")
@@ -1390,6 +1394,7 @@ class SearchFacetSelection:
     cache_status: str = "disabled"
     cache_lookup_ms: float = 0.0
     cache_store_ms: float = 0.0
+    extent_state_labels: dict | None = None
 
 
 class FacetService:
@@ -1401,6 +1406,18 @@ class FacetService:
             allowed_aggs = {f.strip() for f in params.facets.split(",") if f.strip()}
 
         full_aggs = _build_search_aggregations()
+        (
+            params.index_name,
+            extent_ready,
+            extent_revision,
+            extent_labels,
+        ) = await extent_facets.readiness(
+            es, params.index_name, params.fq, params.include_filters, params.exclude_filters
+        )
+        if extent_ready:
+            full_aggs.update(
+                {field: extent_facets.aggregation(field) for field in extent_facets.FIELDS}
+            )
         selected_aggs = (
             {k: v for k, v in full_aggs.items() if k in allowed_aggs} if allowed_aggs else full_aggs
         )
@@ -1408,6 +1425,7 @@ class FacetService:
         selection = SearchFacetSelection(
             aggregations=selected_aggs,
             names=selected_agg_names,
+            extent_state_labels=extent_labels,
         )
 
         if not selected_aggs:
@@ -1425,6 +1443,7 @@ class FacetService:
             selected_aggs=selected_agg_names,
             include_non_public=params.include_non_public,
         )
+        selection.cache_key += ":extent:" + extent_revision
         if params.matching is not None:
             selection.cache_key += ":" + params.matching.cache_token
         facet_cache_lookup_start = time.perf_counter()
@@ -1438,6 +1457,15 @@ class FacetService:
         response_dict: dict,
         selection: SearchFacetSelection,
     ) -> None:
+        for field in extent_facets.FIELDS:
+            data = response_dict.get("aggregations", {}).get(field, {})
+            if "scope" in data:
+                response_dict["aggregations"][field] = data["scope"]["values"]
+
+        state_agg = response_dict.get("aggregations", {}).get("geo_extent_state")
+        if state_agg is not None:
+            state_agg["labels"] = selection.extent_state_labels or {}
+
         if selection.cached_aggregations is not None:
             response_dict["aggregations"] = selection.cached_aggregations
             return
@@ -1536,7 +1564,27 @@ class SearchQueryBuilder:
             "track_total_hits": True,
         }
         if self.facet_selection.cached_aggregations is None and self.facet_selection.aggregations:
-            search_query["aggs"] = self.facet_selection.aggregations
+            search_query["aggs"] = dict(self.facet_selection.aggregations)
+            for field in extent_facets.FIELDS.intersection(search_query["aggs"]):
+                narrowed = replace(
+                    self.params,
+                    fq={k: v for k, v in (self.params.fq or {}).items() if k != field},
+                    include_filters={
+                        k: v for k, v in (self.params.include_filters or {}).items() if k != field
+                    },
+                )
+                scope = SearchQueryBuilder(
+                    narrowed, self.search_criteria, SearchFacetSelection({}, ())
+                ).build()
+                search_query["aggs"][field] = {
+                    "global": {},
+                    "aggs": {
+                        "scope": {
+                            "filter": {"bool": scope.bool_query},
+                            "aggs": {"values": self.facet_selection.aggregations[field]},
+                        }
+                    },
+                }
 
         suggest = self._build_suggest()
         if suggest:
@@ -1998,8 +2046,8 @@ class SearchExecutor:
             "track_total_hits": True,
             "suggest": search_query.get("suggest"),
         }
-        if self.facet_selection.cached_aggregations is None and self.facet_selection.aggregations:
-            fallback_kwargs["aggs"] = self.facet_selection.aggregations
+        if search_query.get("aggs"):
+            fallback_kwargs["aggs"] = search_query["aggs"]
         if self.params.matching is not None:
             fallback_kwargs["source_includes"] = [
                 "id",
@@ -2177,7 +2225,15 @@ async def prepare_matching(params: SearchParams) -> None:
 
 
 async def aggregation_matching_query(
-    query, fq, include_filters, exclude_filters, adv_q, include_filter_operator, include_non_public
+    query,
+    fq,
+    include_filters,
+    exclude_filters,
+    adv_q,
+    include_filter_operator,
+    include_non_public,
+    *,
+    index_name=None,
 ):
     params = SearchParams.from_inputs(
         query=query,
@@ -2194,6 +2250,8 @@ async def aggregation_matching_query(
         include_filter_operator=include_filter_operator,
         include_non_public=include_non_public,
     )
+    if index_name is not None:
+        params.index_name = index_name
     await prepare_matching(params)
     plan = SearchQueryBuilder(params, params.criteria(), SearchFacetSelection({}, ())).build()
     return params, plan.bool_query
@@ -2617,6 +2675,9 @@ async def map_h3_aggregation(
     Returns {"resolution": int, "hexes": [[h3_str, count], ...], "globalCount": int}.
     """
     index_name = os.getenv("ELASTICSEARCH_INDEX", "btaa_geospatial_api")
+    index_name, _, _, _ = await extent_facets.readiness(
+        es, index_name, fq, include_filters, exclude_filters
+    )
     if resolution < 2 or resolution > 8:
         resolution = 5
     normalized_filter_operator = normalize_include_filter_operator(include_filter_operator)
@@ -2732,6 +2793,7 @@ async def map_h3_aggregation(
             adv_q,
             normalized_filter_operator,
             include_non_public,
+            index_name=index_name,
         )
         index_name = matching_params.index_name
         matching = matching_params.matching
@@ -3004,6 +3066,34 @@ def process_aggregations(aggregations, search_context: dict):
         if agg_name == "global_bucket_agg":
             continue
         buckets = agg_data.get("buckets", [])
+        if agg_name in extent_facets.FIELDS:
+            buckets = extent_facets.ordered_buckets(agg_name, buckets)
+            processed_facets.append(
+                {
+                    "type": "facet",
+                    "id": agg_name,
+                    "links": {
+                        "applyTemplate": generate_facet_apply_template(agg_name, search_context)
+                    },
+                    "attributes": {
+                        "label": "Geographic extent"
+                        if agg_name == "geo_extent"
+                        else "Extent state",
+                        "valueLabels": agg_data.get("labels", {}),
+                        "items": [
+                            {
+                                "attributes": {
+                                    "value": b["key"],
+                                    "hits": b["doc_count"],
+                                    "label": extent_facets.bucket_label(agg_name, b),
+                                }
+                            }
+                            for b in buckets
+                        ],
+                    },
+                }
+            )
+            continue
 
         # Special handling for time_period to enforce chronological order
         if agg_name == "time_period":
@@ -3112,6 +3202,19 @@ async def get_facet_values(
     index_name = os.getenv("ELASTICSEARCH_INDEX", "btaa_geospatial_api")
     overall_start = time.perf_counter()
 
+    index_name, extent_ready, extent_revision, _ = await extent_facets.readiness(
+        es,
+        index_name,
+        fq,
+        include_filters,
+        exclude_filters,
+        {facet_name: []} if facet_name in extent_facets.FIELDS else {},
+    )
+    original_fq, original_includes = fq, include_filters
+    if facet_name in extent_facets.FIELDS:
+        fq = {k: v for k, v in (fq or {}).items() if k != facet_name}
+        include_filters = {k: v for k, v in (include_filters or {}).items() if k != facet_name}
+
     # Get facet aggregation configuration
     facet_config = get_facet_aggregation_config(facet_name)
     agg_field = facet_config["field"]
@@ -3200,20 +3303,33 @@ async def get_facet_values(
     # Narrow the bucket list in Elasticsearch so autocomplete doesn't pull unrelated values.
     # Keyword-field regex matching is case-sensitive, so build an explicit case-insensitive
     # pattern rather than relying solely on the later client-side filtering step.
-    if q_facet:
+    if facet_name in extent_facets.FIELDS:
+        agg_config = extent_facets.aggregation(facet_name, size)
+
+    if q_facet and facet_name not in extent_facets.FIELDS:
         agg_config["terms"]["include"] = _build_case_insensitive_facet_regex(q_facet)
 
     matching = None
     if relevance_version() == "v2":
         matching_params, bool_query_dict = await aggregation_matching_query(
             query,
-            fq,
-            include_filters,
+            original_fq,
+            original_includes,
             exclude_filters,
             adv_q,
             normalized_filter_operator,
             include_non_public,
+            index_name=index_name,
         )
+        if facet_name in extent_facets.FIELDS:
+            matching_params = replace(matching_params, fq=fq, include_filters=include_filters)
+            bool_query_dict = (
+                SearchQueryBuilder(
+                    matching_params, matching_params.criteria(), SearchFacetSelection({}, ())
+                )
+                .build()
+                .bool_query
+            )
         index_name = matching_params.index_name
         matching = matching_params.matching
 
@@ -3236,6 +3352,7 @@ async def get_facet_values(
         size=size,
         include_non_public=include_non_public,
     )
+    cache_key += ":extent:" + extent_revision
     if matching is not None:
         cache_key += ":" + matching.cache_token
     cache_lookup_start = time.perf_counter()
@@ -3324,7 +3441,9 @@ def process_facet_response(
     if q_facet:
         q_facet_lower = q_facet.lower()
         filtered_buckets = [
-            bucket for bucket in buckets if q_facet_lower in str(bucket.get("key", "")).lower()
+            bucket
+            for bucket in buckets
+            if q_facet_lower in extent_facets.bucket_label(facet_name, bucket).lower()
         ]
 
     # Define time_period chronological order (most recent first)
@@ -3346,7 +3465,9 @@ def process_facet_response(
     ]
 
     # Special handling for time_period - default to chronological order
-    if facet_name == "time_period" and sort == "count_desc":
+    if facet_name in extent_facets.FIELDS and sort == "count_desc":
+        filtered_buckets = extent_facets.ordered_buckets(facet_name, filtered_buckets)
+    elif facet_name == "time_period" and sort == "count_desc":
         # Use chronological order for time_period by default
         bucket_dict = {bucket["key"]: bucket for bucket in filtered_buckets}
         filtered_buckets = []
@@ -3364,11 +3485,15 @@ def process_facet_response(
         )
     elif sort == "alpha_asc":
         filtered_buckets = sorted(
-            filtered_buckets, key=lambda x: str(x.get("key", "")).lower(), reverse=False
+            filtered_buckets,
+            key=lambda x: extent_facets.bucket_label(facet_name, x).lower(),
+            reverse=False,
         )
     elif sort == "alpha_desc":
         filtered_buckets = sorted(
-            filtered_buckets, key=lambda x: str(x.get("key", "")).lower(), reverse=True
+            filtered_buckets,
+            key=lambda x: extent_facets.bucket_label(facet_name, x).lower(),
+            reverse=True,
         )
     else:
         # Default to count_desc (or chronological for time_period)
@@ -3403,6 +3528,11 @@ def process_facet_response(
                     # Minimal payload: label is redundant (frontend can render String(value))
                     "value": facet_value,
                     "hits": doc_count,
+                    **(
+                        {"label": extent_facets.bucket_label(facet_name, bucket)}
+                        if facet_name in extent_facets.FIELDS
+                        else {}
+                    ),
                 },
             }
         )
