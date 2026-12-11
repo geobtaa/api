@@ -8,22 +8,17 @@ from sqlalchemy import text
 from .archive import validate_document
 from .contract import SOURCES, Visits, next_month
 from .pipeline import read_catalog
-from .storage import FIELDS, checksum, contribution, dimensions
+from .storage import checksum, contribution, dimensions, reporting_body_sql
 
 
 def export_readonly(conn, month: date, expected: dict, legacy=None):
     """Caller uses a repeatable-read READ ONLY transaction; no DDL or writes."""
-    fields = ",".join("'" + key + "'" for key in FIELDS)
     grouped, sketches, receipts = {}, {}, []
     observed = {}
     for source, timestamp in SOURCES.items():
         query = text(f"""SELECT r.id,b.body,md5(b.body::text) AS fingerprint
             FROM {source} r CROSS JOIN LATERAL (
-              SELECT coalesce(jsonb_object_agg(key,CASE WHEN key='properties'
-                THEN jsonb_build_object('constraints',value->'constraints') ELSE value END),
-                '{{}}'::jsonb) || jsonb_build_object('qgisAgent',
-                  position('qgis' in lower(coalesce(to_jsonb(r)->>'user_agent','')))>0) AS body
-                FROM jsonb_each(to_jsonb(r)) WHERE key IN ({fields})
+              {reporting_body_sql("to_jsonb(r)")}
             ) b WHERE partition_month=:month ORDER BY r.id""")
         observed[source] = 0
         result = conn.execution_options(stream_results=True).execute(query, {"month": month})
