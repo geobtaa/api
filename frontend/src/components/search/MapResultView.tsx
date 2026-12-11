@@ -1,18 +1,11 @@
 import React, { Suspense, useEffect, useState } from 'react';
-import type { GeoDocument } from '../../types/api';
+import type { MapResultViewProps } from './MapResultView.client';
 
 const MapResultViewClient = React.lazy(() =>
   import('./MapResultView.client').then((module) => ({
     default: module.MapResultView,
   }))
 );
-
-interface MapResultViewProps {
-  results: GeoDocument[];
-  highlightedResourceId?: string | null;
-  highlightedGeometry?: string | null;
-  resultStartIndex?: number;
-}
 
 export function MapResultView(props: MapResultViewProps) {
   const [mounted, setMounted] = useState(false);

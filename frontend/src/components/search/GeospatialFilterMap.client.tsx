@@ -10,7 +10,11 @@ import { HexLayerToggleControl } from '../map/HexLayerToggleControl';
 import { MapGeosearchControl } from '../map/MapGeosearchControl';
 import { attachBasemapSwitcher } from '../../config/basemaps';
 import { mapInteractionOptions } from '../../config/mapConfig';
-import { normalizeBboxSearchEnvelope } from '../../utils/bbox';
+import {
+  clearGeoFilter,
+  getSearchBounds,
+  normalizeBboxSearchEnvelope,
+} from '../../utils/bbox';
 import {
   getSavedHexLayerEnabled,
   saveHexLayerEnabled,
@@ -79,11 +83,6 @@ function boundsOfHexes(hexIndexes: string[]): MapTypes.LatLngBounds | null {
   return L.latLngBounds([minLat, minLng], [maxLat, maxLng]);
 }
 
-interface BBox {
-  topLeft: { lat: number; lon: number };
-  bottomRight: { lat: number; lon: number };
-}
-
 type BBoxRelationMode = 'intersects' | 'within';
 
 const BBOX_RECTANGLE_STYLE: MapTypes.PathOptions = {
@@ -129,34 +128,10 @@ export function GeospatialFilterMap({
     return 'intersects';
   }, [searchParams]);
 
-  // Parse bbox from URL params
-  const getBBoxFromParams = useCallback((): BBox | null => {
-    const type = searchParams.get('include_filters[geo][type]');
-    if (type !== 'bbox') return null;
-
-    const topLeftLat = searchParams.get('include_filters[geo][top_left][lat]');
-    const topLeftLon = searchParams.get('include_filters[geo][top_left][lon]');
-    const bottomRightLat = searchParams.get(
-      'include_filters[geo][bottom_right][lat]'
-    );
-    const bottomRightLon = searchParams.get(
-      'include_filters[geo][bottom_right][lon]'
-    );
-
-    if (topLeftLat && topLeftLon && bottomRightLat && bottomRightLon) {
-      return {
-        topLeft: {
-          lat: Number.parseFloat(topLeftLat),
-          lon: Number.parseFloat(topLeftLon),
-        },
-        bottomRight: {
-          lat: Number.parseFloat(bottomRightLat),
-          lon: Number.parseFloat(bottomRightLon),
-        },
-      };
-    }
-    return null;
-  }, [searchParams]);
+  const getBBoxFromParams = useCallback(
+    () => getSearchBounds(searchParams),
+    [searchParams]
+  );
   const getBBoxFromParamsRef = useRef(getBBoxFromParams);
 
   useEffect(() => {
@@ -191,10 +166,7 @@ export function GeospatialFilterMap({
       // Set initial view: if URL has a location bbox, fit to it; otherwise world
       const initialBbox = getBBoxFromParamsRef.current();
       if (initialBbox) {
-        const bounds = L.latLngBounds(
-          [initialBbox.bottomRight.lat, initialBbox.topLeft.lon],
-          [initialBbox.topLeft.lat, initialBbox.bottomRight.lon]
-        );
+        const bounds = L.latLngBounds(initialBbox);
         if (bounds.isValid()) {
           mapRef.current.fitBounds(bounds, { padding: [20, 20] });
           bboxRectangleRef.current = L.rectangle(
@@ -220,10 +192,7 @@ export function GeospatialFilterMap({
               // If we have a bbox in URL, re-fit so bounds are correct after layout
               const bbox = getBBoxFromParamsRef.current();
               if (bbox) {
-                const bounds = L.latLngBounds(
-                  [bbox.bottomRight.lat, bbox.topLeft.lon],
-                  [bbox.topLeft.lat, bbox.bottomRight.lon]
-                );
+                const bounds = L.latLngBounds(bbox);
                 if (bounds.isValid()) {
                   isUpdatingFromParamsRef.current = true;
                   mapRef.current.fitBounds(bounds, { padding: [20, 20] });
@@ -307,10 +276,7 @@ export function GeospatialFilterMap({
           // Reconstruct bounds from bbox
           // top_left is northwest (higher lat, lower lon)
           // bottom_right is southeast (lower lat, higher lon)
-          const bounds = L.latLngBounds(
-            [bbox.bottomRight.lat, bbox.topLeft.lon], // Southwest (south lat, west lon)
-            [bbox.topLeft.lat, bbox.bottomRight.lon] // Northeast (north lat, east lon)
-          );
+          const bounds = L.latLngBounds(bbox);
 
           if (bounds && bounds.isValid()) {
             // Remove existing rectangles if they exist
@@ -395,10 +361,7 @@ export function GeospatialFilterMap({
     const fitToBboxIfNeeded = () => {
       const bbox = getBBoxFromParamsRef.current();
       if (!bbox || !mapRef.current) return;
-      const bounds = L.latLngBounds(
-        [bbox.bottomRight.lat, bbox.topLeft.lon],
-        [bbox.topLeft.lat, bbox.bottomRight.lon]
-      );
+      const bounds = L.latLngBounds(bbox);
       if (!bounds.isValid()) return;
       const zoom = mapRef.current.getZoom();
       if (zoom <= 2) {
@@ -613,9 +576,7 @@ export function GeospatialFilterMap({
     const relation = getRelationFromParams();
 
     // Remove existing geo filters
-    Array.from(newParams.keys())
-      .filter((key) => key.startsWith('include_filters[geo]'))
-      .forEach((key) => newParams.delete(key));
+    clearGeoFilter(newParams);
 
     // Add new bbox filter from current map bounds
     const ne = bounds.getNorthEast();
@@ -689,9 +650,7 @@ export function GeospatialFilterMap({
     setShowSearchButton(false);
 
     const newParams = new URLSearchParams(searchParams);
-    Array.from(newParams.keys())
-      .filter((key) => key.startsWith('include_filters[geo]'))
-      .forEach((key) => newParams.delete(key));
+    clearGeoFilter(newParams);
     newParams.delete('page');
     setSearchParams(newParams);
   };

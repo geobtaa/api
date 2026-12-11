@@ -236,6 +236,7 @@ describe('SearchField', () => {
       expect(params.get('include_filters[geo][type]')).toBe('bbox');
       expect(params.get('include_filters[geo][relation]')).toBe('intersects');
       expect(params.get('include_filters[geo][top_left][lat]')).toBe('43.1947');
+      expect(params.get('geo_label')).toBe('Milwaukee');
       expect(params.get('include_filters[geo][top_left][lon]')).toBe(
         '-88.0716'
       );

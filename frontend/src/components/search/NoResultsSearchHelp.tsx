@@ -73,6 +73,7 @@ function buildPlaceSearchHref(
   const params = buildBaseSearchParams(currentParams);
 
   params.set('q', '');
+  params.set('geo_label', attrs.name || attrs.display_name || '');
   params.set('include_filters[geo][type]', 'bbox');
   params.set('include_filters[geo][field]', 'dcat_bbox');
   params.set('include_filters[geo][relation]', 'intersects');
