@@ -76,6 +76,10 @@ proxy:
   ssl: true
   host: <%= ENV['KAMAL_HOST'] %>
   app_port: 8000
+  # kamal-proxy is the public edge. Keep it replacing caller-supplied
+  # X-Forwarded-* headers with the observed client address; per-IP quotas and
+  # API key IP allowlists depend on it (see geobtaa/api#583).
+  forward_headers: false
   healthcheck:
     path: /api/docs
 

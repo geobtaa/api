@@ -141,6 +141,44 @@ class TestRateLimitMiddleware:
 
         assert ip_address is None
 
+    @staticmethod
+    def _proxied_request(visitor: str, spoofed: str | None) -> Request:
+        """Request as uvicorn sees it behind kamal-proxy and the in-container nginx."""
+        prefix = f"{spoofed}, " if spoofed else ""
+        return Request(
+            {
+                "type": "http",
+                "method": "GET",
+                "path": "/api/v1/search",
+                "headers": [
+                    (b"x-forwarded-for", f"{prefix}{visitor}, 172.18.0.5".encode()),
+                ],
+                "client": ("127.0.0.1", 0),
+            }
+        )
+
+    @pytest.mark.parametrize("spoofed", [None, "203.0.113.1", "203.0.113.1, 10.0.0.1"])
+    def test_anonymous_identifier_ignores_caller_supplied_forwarded_for(self, middleware, spoofed):
+        """One visitor stays in one bucket whatever X-Forwarded-For it sends (#583)."""
+        request = self._proxied_request("198.51.100.7", spoofed)
+
+        assert middleware._get_identifier(request, {}) == "198.51.100.7"
+
+    @pytest.mark.parametrize("spoofed", [None, "203.0.113.1", "203.0.113.1, 10.0.0.1"])
+    def test_registered_origin_buckets_are_per_trusted_visitor_ip(self, middleware, spoofed):
+        """Registered origins get one bucket per real visitor IP (#583)."""
+        tier_info = {"registered_origin": "https://example.edu", "key_hash": "origin-hash"}
+
+        first = middleware._get_identifier(
+            self._proxied_request("198.51.100.7", spoofed), tier_info
+        )
+        second = middleware._get_identifier(
+            self._proxied_request("198.51.100.8", spoofed), tier_info
+        )
+
+        assert first == "origin-hash:198.51.100.7"
+        assert second == "origin-hash:198.51.100.8"
+
     @pytest.mark.parametrize(
         ("path", "expected"),
         [
