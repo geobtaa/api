@@ -20,7 +20,8 @@ self.addEventListener("activate", (event) => {
 // return JSON, images or downloads even when opened directly in a tab.
 const PUBLIC_PAGE =
   /^\/(?:about|bookmarks|feedback|help|map|mirador|ogm-viewer|search|(?:catalog|resources)\/[^/]+)?\/?$/;
-const NAVIGATION_TIMEOUT_MS = 8000;
+// Generous enough that a slow but healthy server render is not mistaken for an outage.
+const NAVIGATION_TIMEOUT_MS = 15000;
 
 function unreachablePage() {
   return new Response(

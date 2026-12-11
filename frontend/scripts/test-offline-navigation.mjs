@@ -7,7 +7,7 @@ import { chromium } from '@playwright/test';
 
 test(
   'a returning visitor can recover from failed and stalled navigations',
-  { timeout: 45000 },
+  { timeout: 75000 },
   async (t) => {
     const scripts = new Map();
     for (const name of ['sw.js', 'registerSW.js', 'offline-brand.js']) {
@@ -70,7 +70,7 @@ test(
     const target = origin + '/resources/example?view=map#details';
     for (const failure of ['failed', 'stalled']) {
       connection = failure;
-      const response = await page.goto(target, { timeout: 12000 });
+      const response = await page.goto(target, { timeout: 20000 });
       assert.equal(response.status(), 503);
       assert.equal(response.fromServiceWorker(), true);
       assert.equal(
