@@ -238,3 +238,16 @@ def test_streamed_input_replays_identical_evidence_and_rejects_tampering(tmp_pat
     path.rename(changed)
     with pytest.raises(ValueError, match="reconcile"):
         read_verified_input(changed)
+
+
+def test_verified_input_equality_compares_documents_independently_of_provenance():
+    from app.services.analytics_reporting.verified_input import VerifiedInput
+
+    document = {"month": "2026-09-01"}
+    left = VerifiedInput(document, "digest-a", {"source": 1})
+    right = VerifiedInput(document, "digest-b", {"source": 2})
+    assert left == right == document
+    assert document == left
+    assert not (left != right)
+    assert left != {}
+    assert left != object()

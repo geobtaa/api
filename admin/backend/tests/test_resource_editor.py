@@ -3,17 +3,17 @@ from dataclasses import replace
 from uuid import uuid4
 
 import pytest
-import test_resources
 from sqlalchemy import event, func, select, text, update
 from test_managing_sets import create, headers
 from test_resources import BASE, preview
+from test_resources import api as resource_api
 
 from app.activity import activity
 from app.resources.models import distributions, evidence, resources
 from app.sets.models import commands, sets
 from app.url_ids import encode_id
 
-api = test_resources.api
+api = resource_api
 pytestmark = pytest.mark.integration
 
 

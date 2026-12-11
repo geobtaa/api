@@ -7,11 +7,11 @@ from urllib.error import HTTPError, URLError
 
 import httpx2
 import pytest
-import test_resources
 from test_api import make_settings
 from test_managing_sets import create, headers
 from test_resource_sources import setup
 from test_resources import BASE, preview
+from test_resources import api as resource_api
 from test_sources_api import UnavailableDatabase
 
 from app.auth import Actor
@@ -22,7 +22,7 @@ spec = importlib.util.spec_from_file_location(
 )
 linker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(linker)
-api = test_resources.api
+api = resource_api
 PERMISSIONS = {"resources:read", "resources:associate", "sets:read", "sources:read"}
 
 

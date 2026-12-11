@@ -7,19 +7,19 @@ from dataclasses import replace
 from uuid import uuid4
 
 import pytest
-import test_resources
 from sqlalchemy import func, select, update
 from test_managing_sets import create, headers
 from test_resource_csv import document, resource_upload
 from test_resource_editor import seed
 from test_resources import BASE
+from test_resources import api as resource_api
 
 from app.activity import activity
 from app.resources.distribution_csv import COLUMNS
 from app.resources.models import distributions, resources
 from app.sources import service as source_service
 
-api = test_resources.api
+api = resource_api
 pytestmark = pytest.mark.integration
 RESOURCE = BASE + "/csv"
 SOURCE = "/api/v1/admin/sources/csv"

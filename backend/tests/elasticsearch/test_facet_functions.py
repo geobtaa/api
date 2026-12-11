@@ -21,6 +21,17 @@ from app.elasticsearch.search import (
 )
 
 
+def test_facet_bucket_equality_compares_values_independently_of_matching_metadata():
+    buckets = [{"key": "Maps", "doc_count": 2}]
+    left = search_module.FacetBuckets(buckets, matching={"query": "maps"})
+    right = search_module.FacetBuckets(buckets, matching={"query": "atlases"})
+    assert left == right == buckets
+    assert buckets == left
+    assert not (left != right)
+    assert left != []
+    assert left != object()
+
+
 class TestGetFacetAggregationConfig:
     """Test get_facet_aggregation_config function."""
 

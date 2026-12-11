@@ -27,6 +27,10 @@ class VerifiedInput(dict):
         self.digest = digest
         self.source_counts = source_counts
 
+    def __eq__(self, other):
+        # Verification provenance does not change the report document's value.
+        return super().__eq__(other)
+
 
 class DigestReader:
     def __init__(self, stream):
@@ -87,10 +91,10 @@ def report_fields(reader, month, scratch):
             if first[0] != "start_array":
                 raise ValueError("Invalid archive receipts")
             depth = 1
-            for event, _ in events:
-                if event in ("start_array", "start_map"):
+            for receipt_event, _ in events:
+                if receipt_event in ("start_array", "start_map"):
                     depth += 1
-                elif event in ("end_array", "end_map"):
+                elif receipt_event in ("end_array", "end_map"):
                     depth -= 1
                 if not depth:
                     break

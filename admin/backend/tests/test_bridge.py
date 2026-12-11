@@ -3,17 +3,17 @@ from dataclasses import replace
 from uuid import uuid4
 
 import pytest
-import test_resources
 from sqlalchemy import func, select
-from test_managing_sets import BASE as SET_BASE
 from test_managing_sets import create, headers
 from test_resources import BASE
+from test_resources import api as resource_api
+from test_sets import BASE as SET_BASE
 
 from app.resources.association_models import resource_assets, resource_data_dictionary_entries
 from app.resources.bridge import adapt
 from app.resources.models import evidence, imports, resources
 
-api = test_resources.api
+api = resource_api
 pytestmark = pytest.mark.integration
 
 
