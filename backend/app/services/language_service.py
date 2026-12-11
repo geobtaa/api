@@ -167,6 +167,11 @@ LANGUAGE_LABELS_BY_CODE: dict[str, str] = {
     "zu": "Zulu",
     "zul": "Zulu",
 }
+LANGUAGE_CODES = frozenset(LANGUAGE_LABELS_BY_CODE)
+_CODES_BY_LABEL: dict[str, list[str]] = {}
+for _code, _label in LANGUAGE_LABELS_BY_CODE.items():
+    _CODES_BY_LABEL.setdefault(_label, []).append(_code)
+
 LANGUAGE_LABELS_BY_CODE.update(
     {label.casefold(): label for label in set(LANGUAGE_LABELS_BY_CODE.values())}
 )
@@ -195,6 +200,19 @@ def normalize_language_values(value: Any) -> list[str]:
         labels.append(label)
 
     return labels
+
+
+def language_search_values(record: dict[str, Any]) -> list[str]:
+    """Search both supplied code/label lists, independent of facet label precedence."""
+    values = [
+        text
+        for field in ("dct_language_sm", "b1g_language_sm")
+        for text in _language_values(record.get(field))
+    ]
+    labels = normalize_language_values(values)
+    # Harvested records can already contain just the canonical display label.
+    codes = [code for label in labels for code in _CODES_BY_LABEL.get(label, ())]
+    return list(dict.fromkeys([*values, *labels, *codes]))
 
 
 def derive_b1g_language_values(record: dict[str, Any]) -> list[str]:

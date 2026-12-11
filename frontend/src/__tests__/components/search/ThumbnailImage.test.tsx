@@ -38,28 +38,37 @@ describe('ThumbnailImage', () => {
     vi.useRealTimers();
   });
 
-  it('replaces a successfully loaded pending SVG without a page refresh', async () => {
-    fetchMock.mockResolvedValueOnce(pending()).mockResolvedValueOnce(ready());
-    const { unmount } = render(
-      <ThumbnailImage
-        resourceId="map"
-        src="/resources/map/thumbnail"
-        alt="map"
-      />
-    );
-    await flush();
-    expect(screen.getByAltText('map')).toHaveAttribute('src', 'blob:pending');
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(2000);
-    });
-    expect(screen.getByAltText('map')).toHaveAttribute('src', 'blob:ready');
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(30000);
-    });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    unmount();
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:ready');
-  });
+  it.each(['response header', 'S3 redirect'])(
+    'replaces a pending SVG identified by %s',
+    async (mode) => {
+      const initial = mode === 'S3 redirect' ? ready() : pending();
+      if (mode === 'S3 redirect') {
+        Object.defineProperty(initial, 'url', {
+          value: 'https://images.example.test/visuals/pending/ab/image',
+        });
+      }
+      fetchMock.mockResolvedValueOnce(initial).mockResolvedValueOnce(ready());
+      const { unmount } = render(
+        <ThumbnailImage
+          resourceId="map"
+          src="/resources/map/thumbnail"
+          alt="map"
+        />
+      );
+      await flush();
+      expect(screen.getByAltText('map')).toHaveAttribute('src', 'blob:pending');
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(screen.getByAltText('map')).toHaveAttribute('src', 'blob:ready');
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30000);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      unmount();
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:ready');
+    }
+  );
 
   it('updates a real gallery card in place when capture finishes', async () => {
     fetchMock.mockResolvedValueOnce(pending()).mockResolvedValueOnce(ready());

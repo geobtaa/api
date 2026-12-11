@@ -1,5 +1,5 @@
 {
-  "version": "0.16.2",
-  "release_date": "2026-11-30",
-  "summary": "OGM Viewer now opens PMTiles previews around their data footprint, including layers that cross the date line. This release also improves verified browser session reliability and caching for public images."
+  "version": "0.17.0",
+  "release_date": "2026-12-11",
+  "summary": "Geoportal keyword search now finds more catalog metadata, and year searches find resources whose coverage spans the requested year. The Geoportal labels licensed access and offers a retry page when navigation stalls. The GEOMG staff alpha adds tools for managing assets, sets, sources, and workflows."
 }

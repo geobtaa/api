@@ -13,8 +13,9 @@ from functools import wraps
 from fastapi import HTTPException
 
 from app.services.cache_service import CacheService
+from app.services.language_service import LANGUAGE_CODES
 
-from .relevance_fields import SEARCH_FIELD_WEIGHTS
+from .relevance_fields import KEYWORD_METADATA_FIELD, LANGUAGE_TERMS_FIELD, SEARCH_FIELD_WEIGHTS
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +80,32 @@ def is_ordinary_query(query: str | None, search_fields=None, adv_q=None) -> bool
     return True
 
 
+def year_overlap_query(lower: int, upper: int) -> dict:
+    interval = {"gte": lower, "lte": upper}
+    return {
+        "bool": {
+            "should": [
+                {"range": {"gbl_indexYear_im": interval}},
+                # Coverage admits a record without adding to its relevance score.
+                {"bool": {"filter": {"range": {"coverage_year_range": interval}}}},
+            ],
+            "minimum_should_match": 1,
+        }
+    }
+
+
+def with_keyword_year_overlap(query: str, text_clause: dict) -> dict:
+    year = query.strip()
+    if not re.fullmatch(r"[0-9]{4}", year):
+        return text_clause
+    value = int(year)
+    clauses = [text_clause, year_overlap_query(value, value)]
+    if relevance_version() == "legacy":
+        # v2 already searches the analyzed copy of the recorded date values.
+        clauses.append({"term": {KEYWORD_METADATA_FIELD: year}})
+    return {"bool": {"should": clauses, "minimum_should_match": 1}}
+
+
 def candidate_query(query: str, *, partial: bool = False) -> dict:
     combined = {
         "query": query,
@@ -88,7 +115,12 @@ def candidate_query(query: str, *, partial: bool = False) -> dict:
     }
     if partial:
         combined["minimum_should_match"] = "2<75%"
-    return {"combined_fields": combined}
+    candidate = {"combined_fields": combined}
+    code = query.strip().casefold()
+    if code in LANGUAGE_CODES:
+        # Codes such as "it" and "no" are stop words in the English text analyzer.
+        return {"bool": {"should": [candidate, {"term": {LANGUAGE_TERMS_FIELD: code}}]}}
+    return with_keyword_year_overlap(query, candidate)
 
 
 def text_query(query: str, literal_query: dict, *, partial: bool = False) -> dict:

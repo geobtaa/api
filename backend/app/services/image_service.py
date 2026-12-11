@@ -25,7 +25,11 @@ from app.services.thumbnail_state_service import (
     infer_source_type,
     safe_record_thumbnail_state_sync,
 )
-from app.services.visual_asset_cache import cache_visual_asset, get_durable_visual_asset
+from app.services.visual_asset_cache import (
+    cache_visual_asset,
+    get_durable_visual_asset,
+    has_durable_visual_asset,
+)
 
 # Load environment variables from .env file
 try:
@@ -556,7 +560,7 @@ class ImageService:
                 return True
         except Exception as e:
             self.logger.error(f"Error checking cached image: {e}")
-        return get_durable_visual_asset(image_hash) is not None
+        return has_durable_visual_asset(image_hash)
 
     def _get_bbox_for_wms(self) -> Optional[str]:
         """Parse dcat_bbox to WMS 1.3.0 BBOX string (minx,miny,maxx,maxy) for EPSG:4326."""
@@ -913,7 +917,7 @@ class ImageService:
                 return True
         except Exception as e:
             self.logger.error(f"Error checking cached image: {e}")
-        return await asyncio.to_thread(get_durable_visual_asset, image_hash) is not None
+        return await asyncio.to_thread(has_durable_visual_asset, image_hash)
 
     def is_pmtiles_skip_cached(self, image_hash: str) -> bool:
         """

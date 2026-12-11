@@ -17,6 +17,8 @@ from elasticsearch import AsyncElasticsearch
 from elasticsearch.helpers import async_bulk
 
 from app.elasticsearch.suggest import build_suggest_inputs
+from app.services.license_search import license_search_labels
+from app.services.temporal_normalization import coverage_year_ranges
 from db.database import database
 from db.models import resources
 
@@ -145,6 +147,8 @@ async def main():
                     logger.info(f"Processing resource {i + 1:,}/{total:,}")
 
                 doc = dict(row)
+                if coverage := coverage_year_ranges(doc.get("gbl_dateRange_drsim")):
+                    doc["coverage_year_range"] = coverage
 
                 # Fix array fields: normalize strings to arrays AND fix character-split arrays
                 array_fields = [
@@ -174,6 +178,8 @@ async def main():
 
                 # Add autocomplete suggestions
                 doc["suggest"] = build_suggest_field(doc)
+                if labels := license_search_labels(doc.get("dct_license_sm")):
+                    doc["license_search_labels"] = labels
 
                 # Add spatial facets
                 spatial_facets = await get_spatial_facets(doc["id"])

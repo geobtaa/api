@@ -1,0 +1,13 @@
+env:
+  clear:
+    KAMAL_DEST: dev2
+    GEOMG_V2_ENABLED: "<%= ENV.fetch('GEOMG_V2_ENABLED', 'true') == 'true' %>"
+
+servers:
+  web:
+    options:
+      memory: 1g
+  projector:
+    options:
+      memory: 768m
+      volume: geomg_dev2_api_identity:/run/secrets/geomg:ro

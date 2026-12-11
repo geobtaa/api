@@ -20,6 +20,9 @@ servers:
       - lib-geoportal-prd-web-01.oit.umn.edu
     cmd: bash -lc "/app/scripts/start_web_singlehost.sh"
     options:
+      volume:
+        - /var/lib/btaa-geospatial-api/analytics-dashboard/delivery:/var/lib/analytics-dashboard/delivery:ro
+        - /var/lib/btaa-geospatial-api/analytics-dashboard/crawler-spool:/var/spool/frontend-crawlers
       cpus: 8
       memory: 6144m
 
@@ -38,6 +41,16 @@ servers:
     options:
       cpus: 1.75
       memory: 2048m
+      user: root
+
+  dashboard:
+    hosts:
+      - lib-geoportal-prd-web-01.oit.umn.edu
+    cmd: bash -lc '/app/scripts/start_cron.sh /app/config/dashboard-crontab'
+    options:
+      volume: /var/lib/btaa-geospatial-api/analytics-dashboard:/var/lib/analytics-dashboard
+      cpus: 1
+      memory: 6144m
       user: root
 
 proxy:
@@ -65,6 +78,7 @@ env:
     RESOURCE_REPRESENTATION_CACHE_VERSION: "0.16.0"
     LOG_LEVEL: INFO
     APP_REVISION: "<%= ENV.fetch('APP_REVISION') { ENV.fetch('KAMAL_VERSION') { `git rev-parse --verify HEAD`.strip } } %>"
+    ANALYTICS_DASHBOARD_ROOT: /var/lib/analytics-dashboard
     KAMAL_DEST: prd
     APPSIGNAL_ACTIVE: "true"
     APPSIGNAL_APP_ENV: production

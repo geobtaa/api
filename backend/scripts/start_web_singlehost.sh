@@ -32,6 +32,14 @@ if [ "${WEB_INTERNAL_UVICORN_WORKERS}" != "0" ]; then
   INTERNAL_UVICORN_PID=$!
 fi
 
+# Enable the sibling GEOMG route only on the isolated alpha frontend.
+mkdir -p /etc/nginx/geomg
+if [[ "${KAMAL_DEST:-}" == dev2 && "${GEOMG_V2_ENABLED:-}" == true ]]; then
+  cp /etc/nginx/geomg-admin.route /etc/nginx/geomg/admin.conf
+else
+  printf '%s\n' 'location = /admin { return 404; }' 'location ^~ /admin/ { return 404; }' > /etc/nginx/geomg/admin.conf
+fi
+
 echo "[start_web_singlehost] configuring nginx SSR upstream for ${WEB_SSR_WORKERS} worker(s)"
 {
   echo "upstream ssr_backend {"
@@ -117,4 +125,10 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 echo "[start_web_singlehost] starting nginx (public) on 0.0.0.0:8000"
+if [ -d /var/spool/frontend-crawlers ]; then
+  chown root:www-data /var/spool/frontend-crawlers
+  chmod 0770 /var/spool/frontend-crawlers
+  /opt/venv/bin/python3 /app/scripts/frontend_crawlers.py nginx /etc/nginx
+  export TZ=UTC
+fi
 exec nginx -g 'daemon off;'

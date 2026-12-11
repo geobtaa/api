@@ -25,6 +25,15 @@ services:
     image: ewlarson/btaa-geospatial-api:local
     container_name: btaa-geospatial-api-app
     environment:
+      - VISUAL_ASSET_DURABLE_STORE
+      - VISUAL_ASSET_BUCKET
+      - VISUAL_ASSET_S3_ENDPOINT
+      - VISUAL_ASSET_S3_BROWSER_ENDPOINT
+      - VISUAL_ASSET_PUBLIC_BASE
+      - AWS_DEFAULT_REGION
+      - AWS_ACCESS_KEY_ID
+      - AWS_SECRET_ACCESS_KEY
+      - AWS_SESSION_TOKEN
       - DATABASE_URL=postgresql+asyncpg://postgres:${POSTGRES_PASSWORD}@paradedb:5432/btaa_geospatial_api
       - DB_POOL_MIN=${DB_POOL_MIN:-1}
       - DB_POOL_MAX=${DB_POOL_MAX:-10}
@@ -235,6 +244,15 @@ services:
     # -E enables task events so Flower can show task progress.
     command: bash -lc "cd /app/backend && celery -A app.tasks.worker worker -E --loglevel=INFO --concurrency=${CELERY_WORKER_CONCURRENCY:-2} --prefetch-multiplier=1"
     environment:
+      - VISUAL_ASSET_DURABLE_STORE
+      - VISUAL_ASSET_BUCKET
+      - VISUAL_ASSET_S3_ENDPOINT
+      - VISUAL_ASSET_S3_BROWSER_ENDPOINT
+      - VISUAL_ASSET_PUBLIC_BASE
+      - AWS_DEFAULT_REGION
+      - AWS_ACCESS_KEY_ID
+      - AWS_SECRET_ACCESS_KEY
+      - AWS_SESSION_TOKEN
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD}

@@ -1,6 +1,6 @@
-import { useAnalyticsData } from './AnalyticsData';
+import { useAnalyticsData, useReportingPeriods } from './AnalyticsData';
 import { chartTheme } from './chartTheme';
-import { publishedMonths, monthLabel } from '../../config/analyticsPeriods';
+import { monthLabel } from '../../config/analyticsPeriods';
 
 import { AnalyticsTable } from './AnalyticsTable';
 import { Activity, BarChart3 } from 'lucide-react';
@@ -41,6 +41,7 @@ const dailyMetrics = {
 };
 export function MonthlyComparison() {
   const analytics = useAnalyticsData();
+  const { publishedMonths } = useReportingPeriods();
   const monthlySnapshots = analytics['september2026'].monthlySnapshots;
   const JULY_2026_SUMMARY = analytics['july2026'].JULY_2026_SUMMARY;
   const julyDailyActivity = analytics['july2026'].dailyActivity;

@@ -1,18 +1,18 @@
 import { publicImageUrl } from '../utils/publicImages';
 import { RecordAccessPatterns } from '../components/analytics/RecordAccessPatterns';
-import manifest from '../../private-analytics-reports/manifest.json';
 import { CampusBrief } from '../components/analytics/CampusBrief';
 import { previousCalendarMonth } from '../utils/analyticsFindings';
 import { MemberPerformanceReport } from '../components/analytics/MemberPerformanceReport';
-import { useAnalyticsData } from '../components/analytics/AnalyticsData';
+import {
+  useAnalyticsData,
+  useReportingPeriods,
+} from '../components/analytics/AnalyticsData';
 
 import { chartTheme } from '../components/analytics/chartTheme';
 import { MetricHeading } from '../components/analytics/MetricHeading';
 import { Users } from 'lucide-react';
 import { ReportPanelHeader } from '../components/analytics/ReportPanelHeader';
 import {
-  selectedSnapshotPeriod,
-  latestMonth,
   monthDays as daysInMonth,
   periodRange as monthlyRange,
   monthLabel,
@@ -42,6 +42,7 @@ import { ProviderReport } from '../components/analytics/ProviderReport';
 import { ReportSources } from '../components/analytics/ReportSources';
 
 import { FACET_LABELS } from '../utils/facetLabels';
+import { CrawlerTrafficReport } from '../components/analytics/CrawlerTrafficReport';
 import { ClientUsageReport } from '../components/analytics/ClientUsageReport';
 
 import {
@@ -100,6 +101,8 @@ function formatCompact(value: number) {
 
 export function AnalyticsPage() {
   const analytics = useAnalyticsData();
+  const periods = useReportingPeriods();
+  const { selectedSnapshotPeriod, latestMonth, manifest } = periods;
   const collectionViews = analytics['collectionViewsCurrent.json'].default;
   const monthlySnapshots = analytics['september2026'].monthlySnapshots;
   const reliabilityEndpoints =
@@ -139,9 +142,11 @@ export function AnalyticsPage() {
 
   const [searchParams, setSearchParams] = useSearchParams();
   const { pathname } = useLocation();
-  const report = selectedAnalyticsReport(searchParams, pathname);
+  const report = selectedAnalyticsReport(searchParams, pathname, periods);
   const isAllTime = searchParams.get('month') === 'all';
-  const reportMonth = isAllTime ? 'All time' : analyticsMonth(searchParams);
+  const reportMonth = isAllTime
+    ? 'All time'
+    : analyticsMonth(searchParams, periods);
   const selectedPeriod = selectedSnapshotPeriod(searchParams.get('month'));
   const activeMonth = isAllTime ? latestMonth : selectedPeriod;
   const selectedSnapshot =
@@ -1894,6 +1899,11 @@ export function AnalyticsPage() {
                 className="analytics-section analytics-platform-section"
               >
                 <div className="analytics-platform-grid">
+                  {analytics.frontendCrawlerTraffic?.[selectedPeriod] && (
+                    <CrawlerTrafficReport
+                      days={analytics.frontendCrawlerTraffic[selectedPeriod]}
+                    />
+                  )}
                   <article
                     className="analytics-panel analytics-reliability-card"
                     data-nav-label="Reliability summary"

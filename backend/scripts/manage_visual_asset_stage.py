@@ -237,6 +237,10 @@ def _ensure_assets_trigger(conn) -> None:
             CREATE OR REPLACE FUNCTION update_generated_visual_assets_updated_at()
             RETURNS TRIGGER AS $$
             BEGIN
+                IF NEW.body IS NOT NULL AND (NEW.body IS DISTINCT FROM OLD.body
+                        OR NEW.content_type IS DISTINCT FROM OLD.content_type) THEN
+                    NEW.object_key := NULL;
+                END IF;
                 NEW.updated_at = NOW();
                 RETURN NEW;
             END;
@@ -278,7 +282,9 @@ def prepare_stage(engine, names: StageNames) -> None:
                     asset_hash VARCHAR(64) PRIMARY KEY,
                     asset_kind VARCHAR(64) NOT NULL,
                     content_type VARCHAR(255) NOT NULL,
-                    body BYTEA NOT NULL,
+                    body BYTEA,
+                    object_key TEXT,
+                    CHECK (body IS NOT NULL OR object_key IS NOT NULL),
                     byte_size INTEGER NOT NULL,
                     created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW(),
                     updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
@@ -411,6 +417,29 @@ def cutover_stage(
                     public.{_qident(names.stage_assets)}
                 IN ACCESS EXCLUSIVE MODE;
                 """
+            )
+        )
+        # The legacy stream omits object locations. Never swap away authoritative
+        # pointers on a catalog that has already begun migrating.
+        has_column = conn.scalar(
+            text(
+                "SELECT EXISTS(SELECT FROM information_schema.columns "
+                "WHERE table_schema='public' AND table_name=:name AND column_name='object_key')"
+            ),
+            {"name": names.live_assets},
+        )
+        has_objects = has_column and conn.scalar(
+            text(
+                f"SELECT EXISTS(SELECT FROM public.{_qident(names.live_assets)} "
+                "WHERE object_key IS NOT NULL)"
+            )
+        )
+        if has_objects:
+            raise RuntimeError("Legacy visual stage cutover is disabled after S3 adoption")
+        conn.execute(
+            text(
+                f"ALTER TABLE public.{_qident(names.stage_assets)} "
+                "ADD COLUMN IF NOT EXISTS object_key text, ALTER COLUMN body DROP NOT NULL"
             )
         )
         stats = _validate_stage(

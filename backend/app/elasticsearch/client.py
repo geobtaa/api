@@ -27,23 +27,44 @@ logger = logging.getLogger(__name__)
 logger.setLevel(logging.DEBUG)
 
 
-def _mapping_entries(mapping_response: dict, requested_index: str) -> list[dict]:
-    """Return mapping entries for an index or alias response."""
-    direct_entry = mapping_response.get(requested_index)
-    if direct_entry is not None:
-        return [direct_entry]
-    return [entry for entry in mapping_response.values() if isinstance(entry, dict)]
+async def ensure_index_fields(client, index_name, mappings=None):
+    """Install additive mappings before a writer can infer incompatible field types."""
+    from .mappings import INDEX_MAPPING
+    from .relevance_fields import KEYWORD_METADATA_FIELD, KEYWORD_METADATA_SOURCES
+
+    if mappings is None:
+        mappings = await client.indices.get_mapping(index=index_name)
+
+    canonical = INDEX_MAPPING["mappings"]["properties"]
+    for concrete_index, entry in mappings.items():
+        existing = entry["mappings"].get("properties", {})
+        missing = {
+            name: canonical[name]
+            for name in ("ogm_repo", "coverage_year_range")
+            if name not in existing
+        }
+        # On existing v2 indices, rewriting source documents only populates
+        # metadata search if copy_to and the field's text subfields are installed.
+        if KEYWORD_METADATA_FIELD in existing:
+            for name in KEYWORD_METADATA_SOURCES:
+                field = existing.get(name, {})
+                targets = field.get("copy_to", [])
+                if isinstance(targets, str):
+                    targets = [targets]
+                required = canonical[name]
+                if (
+                    KEYWORD_METADATA_FIELD not in targets
+                    or required.get("fields", {}).keys() - field.get("fields", {}).keys()
+                ):
+                    missing[name] = {
+                        **required,
+                        "copy_to": list(dict.fromkeys([*targets, KEYWORD_METADATA_FIELD])),
+                    }
+        if missing:
+            await client.indices.put_mapping(index=concrete_index, properties=missing)
 
 
-def _mapping_has_field(mapping_response: dict, requested_index: str, field_name: str) -> bool:
-    for entry in _mapping_entries(mapping_response, requested_index):
-        properties = (entry.get("mappings", {}) or {}).get("properties", {}) or {}
-        if field_name in properties:
-            return True
-    return False
-
-
-async def init_elasticsearch():
+async def init_elasticsearch(*, for_source_reindex: bool = False):
     """Initialize Elasticsearch index and mappings."""
     from .mappings import INDEX_MAPPING
 
@@ -64,6 +85,7 @@ async def init_elasticsearch():
                     mappings=INDEX_MAPPING["mappings"],
                     settings=INDEX_MAPPING["settings"],
                 )
+                return
             except BadRequestError as e:
                 # Race-safe: another process may create the index between exists() and create().
                 error_type = ""
@@ -80,19 +102,14 @@ async def init_elasticsearch():
                     raise
         else:
             logger.info(f"Index {index_name} already exists")
-            # Ensure newly-added fields exist in mappings (non-destructive).
-            try:
-                current = await es.indices.get_mapping(index=index_name)
-                if not _mapping_has_field(current, index_name, "ogm_repo"):
-                    logger.info("Adding missing mapping field: ogm_repo")
-                    await es.indices.put_mapping(
-                        index=index_name,
-                        properties={
-                            "ogm_repo": INDEX_MAPPING["mappings"]["properties"]["ogm_repo"]
-                        },
-                    )
-            except Exception as e:
-                logger.warning(f"Could not ensure mappings for {index_name}: {e}")
+        if for_source_reindex:
+            # A completed source pass marks v2 ready. Apply the entire schema
+            # before writing, including when another process created the index.
+            await es.indices.put_mapping(
+                index=index_name, properties=INDEX_MAPPING["mappings"]["properties"]
+            )
+        else:
+            await ensure_index_fields(es, index_name)
 
     except Exception as e:
         logger.error(f"Elasticsearch initialization error: {str(e)}", exc_info=True)

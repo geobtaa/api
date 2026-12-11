@@ -1,0 +1,23 @@
+env:
+  clear:
+    GEOMG_V2_ENABLED: "<%= ENV.fetch('GEOMG_V2_ENABLED', 'true') == 'true' %>"
+    APP_ENV: dev2
+
+servers:
+  web:
+    options:
+      memory: 512m
+<% if ENV["GEOMG_ASSET_ENV_FILE"] && !ENV["GEOMG_ASSET_ENV_FILE"].empty? %>
+      env-file: <%= ENV.fetch("GEOMG_ASSET_ENV_FILE").to_json %>
+<% end %>
+<% if ENV["GEOMG_JOB_WORKER_ENV_FILE"] && !ENV["GEOMG_JOB_WORKER_ENV_FILE"].empty? %>
+  worker:
+    hosts:
+      - <%= ENV.fetch("KAMAL_HOST") %>
+    proxy: false
+    cmd: python -m app.jobs.worker
+    options:
+      memory: 256m
+      no-healthcheck: true
+      env-file: <%= ENV.fetch("GEOMG_JOB_WORKER_ENV_FILE").to_json %>
+<% end %>

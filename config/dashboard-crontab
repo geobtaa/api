@@ -1,0 +1,11 @@
+SHELL=/bin/bash
+PATH=/opt/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+BASH_ENV=/app/scripts/cron_env.sh
+CRON_TZ=America/Chicago
+TZ=America/Chicago
+
+# Publish on the first. Later checks catch up after downtime or a failed validation.
+20 6 * * * /opt/venv/bin/python3 /app/backend/scripts/publish_dashboard_month.py >> /proc/1/fd/1 2>> /proc/1/fd/2
+
+# Preserve daily UTC frontend counts independently of monthly publication.
+7 * * * * /opt/venv/bin/python3 /app/backend/scripts/frontend_crawlers.py rollup "$ANALYTICS_DASHBOARD_ROOT" >> /proc/1/fd/1 2>> /proc/1/fd/2

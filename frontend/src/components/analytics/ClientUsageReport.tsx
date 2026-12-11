@@ -1,10 +1,6 @@
-import { useAnalyticsData } from './AnalyticsData';
+import { useAnalyticsData, useReportingPeriods } from './AnalyticsData';
 
-import {
-  monthLabel,
-  periodRange,
-  allTimeRange,
-} from '../../config/analyticsPeriods';
+import { monthLabel, periodRange } from '../../config/analyticsPeriods';
 
 import { AnalyticsTable } from './AnalyticsTable';
 import { Activity, KeyRound, Network, Server, Users } from 'lucide-react';
@@ -14,6 +10,7 @@ const number = new Intl.NumberFormat('en-US');
 
 export function ClientUsageReport({ month }: { month: string }) {
   const analytics = useAnalyticsData();
+  const { allTimeRange } = useReportingPeriods();
   const monthly = analytics['monthlySnapshots.json'].default;
   const allTime = analytics['allTimeCurrent.json'].default;
   const clientSnapshots = analytics['clients2026'].clientSnapshots;

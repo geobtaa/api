@@ -8,6 +8,7 @@ from .contract import SOURCES
 from .public_export import public_report
 from .reports import build_report
 from .storage import checksum
+from .verified_input import VerifiedInput
 
 ADDITIVE = ("requests", "searches", "views", "downloads", "sourceClicks", "impressions")
 DEFINITIONS = {
@@ -64,14 +65,19 @@ def build_evidence(report, documents=None):
         if len({d["month"] for d in documents}) != len(documents):
             raise ValueError("Supply exactly one archive revision per month")
         for document in documents:
-            validate_document(document)
+            if not isinstance(document, VerifiedInput):
+                validate_document(document)
         regenerated = public_report(
             build_report(report["period"], date.fromisoformat(report["endExclusive"]), documents)
         )
         if regenerated != report:
             raise ValueError("Preserved inputs do not reproduce this report revision")
         for document in sorted(documents, key=lambda d: d["month"]):
-            observed = Counter(row["source"] for row in document["receipts"])
+            observed = (
+                document.source_counts
+                if isinstance(document, VerifiedInput)
+                else Counter(row["source"] for row in document["receipts"])
+            )
             sources = []
             for source in sorted(SOURCES):
                 expected = document["coverage"].get("sources", {}).get(source)
@@ -98,7 +104,9 @@ def build_evidence(report, documents=None):
             inputs.append(
                 {
                     "month": date.fromisoformat(document["month"]).strftime("%Y-%m"),
-                    "archiveChecksum": checksum(document),
+                    "archiveChecksum": document.digest
+                    if isinstance(document, VerifiedInput)
+                    else checksum(document),
                     "scope": "report-period"
                     if report["start"] <= document["month"] < report["endExclusive"]
                     else "comparison-only",

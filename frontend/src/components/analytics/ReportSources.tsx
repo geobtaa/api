@@ -1,10 +1,8 @@
 import { ReportProvenance } from './ReportProvenance';
-import { useAnalyticsData } from './AnalyticsData';
+import { useAnalyticsData, useReportingPeriods } from './AnalyticsData';
 import { BookOpen } from 'lucide-react';
 import { ReportPanelHeader } from './ReportPanelHeader';
-import { comparisonLabel } from '../../config/analyticsPeriods';
 
-import manifest from '../../../private-analytics-reports/manifest.json';
 import type { AnalyticsReport } from '../../config/analyticsReports';
 
 const definitions: Record<
@@ -81,6 +79,7 @@ export function ReportSources({
   snapshotPeriod?: string;
 }) {
   const analytics = useAnalyticsData();
+  const { comparisonLabel, manifest } = useReportingPeriods();
   const outcomes = analytics['outcomes'].outcomes;
 
   const info = definitions[report];

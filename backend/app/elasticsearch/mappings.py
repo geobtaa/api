@@ -1,4 +1,9 @@
-from .relevance_fields import SEARCH_FIELD_WEIGHTS
+from .relevance_fields import (
+    KEYWORD_METADATA_FIELD,
+    KEYWORD_METADATA_SOURCES,
+    LANGUAGE_TERMS_FIELD,
+    SEARCH_FIELD_WEIGHTS,
+)
 
 INDEX_MAPPING = {
     "mappings": {
@@ -29,6 +34,7 @@ INDEX_MAPPING = {
                 "fields": {"keyword": {"type": "keyword", "ignore_above": 8191}},
             },
             "gbl_indexYear_im": {"type": "integer"},
+            "coverage_year_range": {"type": "integer_range"},
             "time_period": {"type": "keyword"},
             "dct_language_sm": {
                 "type": "text",
@@ -69,16 +75,6 @@ INDEX_MAPPING = {
                 "type": "text",
                 # NOTE: descriptions can be extremely long; ensure oversized terms are dropped
                 # rather than rejecting the entire document.
-                "fields": {
-                    "keyword": {
-                        "type": "keyword",
-                        "normalizer": "lowercase",
-                        "ignore_above": 8191,
-                    }
-                },
-            },
-            "gbl_displaynote_sm": {
-                "type": "text",
                 "fields": {
                     "keyword": {
                         "type": "keyword",
@@ -180,7 +176,10 @@ INDEX_MAPPING = {
             "b1g_creatorID_sm": {"type": "keyword"},
             "b1g_dct_conformsTo_sm": {"type": "keyword"},
             "b1g_dcat_spatialResolutionInMeters_sm": {"type": "keyword"},
-            "b1g_geodcat_spatialResolutionAsText_sm": {"type": "keyword"},
+            "b1g_geodcat_spatialResolutionAsText_sm": {
+                "type": "keyword",
+                "fields": {"text": {"type": "text"}},
+            },
             "b1g_dct_provenanceStatement_sm": {"type": "keyword"},
             "b1g_adminTags_sm": {"type": "keyword", "ignore_above": 256},
             "summary": {
@@ -236,9 +235,23 @@ INDEX_MAPPING["mappings"]["_meta"] = {
     "search_relevance": "v2",
     "search_relevance_ready": False,
 }
-INDEX_MAPPING["mappings"]["properties"]["collection_titles"] = {"type": "text"}
+_properties = INDEX_MAPPING["mappings"]["properties"]
+_properties["collection_titles"] = {"type": "text"}
+_properties[KEYWORD_METADATA_FIELD] = {"type": "text"}
+_properties[LANGUAGE_TERMS_FIELD] = {
+    "type": "keyword",
+    "normalizer": "lowercase",
+    "ignore_above": 8191,
+    "copy_to": KEYWORD_METADATA_FIELD,
+}
+for _field in KEYWORD_METADATA_SOURCES:
+    # Fields formerly mapped dynamically as strings retain their keyword facet.
+    _properties.setdefault(
+        _field, {"type": "text", "fields": {"keyword": {"type": "keyword", "ignore_above": 256}}}
+    )["copy_to"] = KEYWORD_METADATA_FIELD
+
 for _field in SEARCH_FIELD_WEIGHTS:
-    INDEX_MAPPING["mappings"]["properties"][_field].setdefault("fields", {})["search_en"] = {
+    _properties[_field].setdefault("fields", {})["search_en"] = {
         "type": "text",
         "analyzer": "catalog_english",
         "search_analyzer": "catalog_english",

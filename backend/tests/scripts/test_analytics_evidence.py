@@ -214,3 +214,40 @@ def test_snapshot_export_installs_reproducible_evidence_and_detects_tampering(tm
     path.write_text("{}")
     with pytest.raises(ValueError, match="differs from reproducible"):
         export_evidence(output, check=True, archives=[source])
+
+
+def test_streamed_input_replays_identical_evidence_and_rejects_tampering(tmp_path):
+    import gzip
+
+    from app.services.analytics_reporting.storage import canonical
+    from app.services.analytics_reporting.verified_input import read_verified_input
+
+    document = archive()
+    path = tmp_path / f"2026-09-{checksum(document)}.json.gz"
+    path.write_bytes(gzip.compress(canonical(document)))
+    verified = read_verified_input(path, tmp_path)
+    assert "receipts" not in verified
+    assert list(verified["daily"]) == document["daily"]
+    original = public_report(build_report("2026-09", date(2026, 10, 1), [document]))
+    assert build_evidence(original, [verified]) == build_evidence(original, [document])
+    document["receipts"][0]["contribution"]["count"] += 1
+    path.write_bytes(gzip.compress(canonical(document)))
+    with pytest.raises(ValueError, match="checksum"):
+        read_verified_input(path)
+    changed = path.with_name(f"2026-09-{checksum(document)}.json.gz")
+    path.rename(changed)
+    with pytest.raises(ValueError, match="reconcile"):
+        read_verified_input(changed)
+
+
+def test_verified_input_equality_compares_documents_independently_of_provenance():
+    from app.services.analytics_reporting.verified_input import VerifiedInput
+
+    document = {"month": "2026-09-01"}
+    left = VerifiedInput(document, "digest-a", {"source": 1})
+    right = VerifiedInput(document, "digest-b", {"source": 2})
+    assert left == right == document
+    assert document == left
+    assert not (left != right)
+    assert left != {}
+    assert left != object()
