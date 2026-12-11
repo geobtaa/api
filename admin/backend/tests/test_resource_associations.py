@@ -1,13 +1,13 @@
 from dataclasses import replace
 
 import pytest
-import test_resources
 from alembic import command
 from conftest import alembic_config
 from sqlalchemy import delete, func, insert, inspect, select
 from sqlalchemy.exc import IntegrityError
 from test_resource_editor import seed
 from test_resources import BASE
+from test_resources import api as resource_api
 
 from app.resources.association_models import (
     FAMILIES,
@@ -21,7 +21,7 @@ from app.resources.association_models import (
 from app.resources.models import resources
 from app.url_ids import encode_id
 
-api = test_resources.api
+api = resource_api
 pytestmark = pytest.mark.integration
 
 

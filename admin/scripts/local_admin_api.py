@@ -67,3 +67,4 @@ class Api:
                 if attempt == 3:
                     raise ApiError("GEOMG API connection failed after retries") from None
             time.sleep(2**attempt)
+        raise ApiError("GEOMG API retries exhausted")

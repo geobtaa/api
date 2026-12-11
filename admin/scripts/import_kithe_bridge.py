@@ -43,6 +43,8 @@ def request(url, *, token=None, body=None, key=None):
         print(json.dumps({'event':'retry', 'attempt':attempt+1, 'stage':'source' if token else 'local'}), flush=True)
         time.sleep(min(2 ** attempt, 16))
 
+    raise RuntimeError("Request retries exhausted")
+
 
 def atomic(path, value):
     temp = path.with_suffix('.tmp')

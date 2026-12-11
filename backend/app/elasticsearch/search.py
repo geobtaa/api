@@ -2206,6 +2206,10 @@ class FacetBuckets(list):
         super().__init__(values)
         self.matching = matching
 
+    def __eq__(self, other):
+        # Matching metadata describes the query, not the bucket values.
+        return super().__eq__(other)
+
 
 @generation_scope
 async def search_resources(

@@ -22,7 +22,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 
 from app.activity import activity
 from app.persistence import metadata
-from app.workflows import models as workflow_models  # noqa: F401
+from app.workflows import models as workflow_models
 
 jobs = Table(
     "jobs",
@@ -49,15 +49,16 @@ jobs = Table(
     UniqueConstraint("set_id", "job_id", name="job_set_identity"),
     ForeignKeyConstraint(
         ["set_id", "workflow_id"],
-        ["workflows.set_id", "workflows.workflow_id"],
+        [workflow_models.workflows.c.set_id, workflow_models.workflows.c.workflow_id],
         name="job_set_workflow",
     ),
     ForeignKeyConstraint(
-        ["lifecycle_id", "workflow_id"], ["workflows.lifecycle_id", "workflows.workflow_id"]
+        ["lifecycle_id", "workflow_id"],
+        [workflow_models.workflows.c.lifecycle_id, workflow_models.workflows.c.workflow_id],
     ),
     ForeignKeyConstraint(
         ["workflow_id", "workflow_version_id"],
-        ["workflow_versions.workflow_id", "workflow_versions.version_id"],
+        [workflow_models.versions.c.workflow_id, workflow_models.versions.c.version_id],
     ),
     CheckConstraint(
         "(workflow_id IS NULL) = (workflow_version_id IS NULL)", name="job_workflow_pair"

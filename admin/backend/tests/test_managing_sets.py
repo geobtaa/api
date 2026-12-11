@@ -4,7 +4,6 @@ from dataclasses import replace
 from uuid import uuid4
 
 from sqlalchemy.dialects.postgresql import insert
-from test_sets import BASE as BASE
 from test_sets import EDITOR as SET_EDITOR
 from test_sets import api as api
 

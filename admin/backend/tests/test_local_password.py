@@ -4,9 +4,9 @@ from uuid import uuid4
 
 import httpx2
 import pytest
-import test_managing_sets
 from sqlalchemy import func, select, update
 from test_api import make_settings
+from test_managing_sets import api as managing_sets_api
 from test_managing_sets import create, headers
 
 from app.domain import DomainError
@@ -16,7 +16,7 @@ from app.identity.models import accounts, local_credentials
 from app.main import create_app
 from app.resources.models import resources
 
-set_api_fixture = test_managing_sets.api
+set_api_fixture = managing_sets_api
 ROOT = "/api/v1/admin"
 LOCAL = ROOT + "/identity/local"
 H = {"X-GEOMG-Request": "1"}

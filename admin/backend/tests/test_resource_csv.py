@@ -5,11 +5,11 @@ from dataclasses import replace
 from uuid import uuid4
 
 import pytest
-import test_resources
 from sqlalchemy import func, select, text
 from test_managing_sets import EDITOR, headers
 from test_resource_editor import seed
 from test_resources import BASE
+from test_resources import api as resource_api
 
 from app.resources import csv_format
 from app.resources.csv_io import CsvRequest, columns, parse
@@ -17,7 +17,7 @@ from app.resources.models import resources
 from app.sets.models import commands
 from app.url_ids import encode_id
 
-api = test_resources.api
+api = resource_api
 pytestmark = pytest.mark.integration
 
 

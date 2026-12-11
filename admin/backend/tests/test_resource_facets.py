@@ -6,13 +6,13 @@ from dataclasses import replace
 
 import asyncpg
 import pytest
-import test_resources
 from test_managing_sets import headers
 from test_resource_csv import document, preview
 from test_resource_editor import seed
 from test_resources import BASE
+from test_resources import api as resource_api
 
-api = test_resources.api
+api = resource_api
 pytestmark = pytest.mark.integration
 
 

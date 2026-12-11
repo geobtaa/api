@@ -7,17 +7,17 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-import test_resources
 from sqlalchemy import select
 from test_managing_sets import create, headers
 from test_resource_sources import setup
 from test_resources import BASE, preview
+from test_resources import api as resource_api
 from test_source_linking import LocalApi, candidate, linker
 
 from app.activity import activity
 from app.resources.models import evidence, resources
 
-api = test_resources.api
+api = resource_api
 sys.modules.setdefault("local_admin_api", linker)
 spec = importlib.util.spec_from_file_location(
     "link_resource_sets", Path(__file__).parents[2] / "scripts/link_resource_sets.py"

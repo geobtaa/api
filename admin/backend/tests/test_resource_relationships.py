@@ -1,14 +1,14 @@
 from dataclasses import replace
 
 import pytest
-import test_resources
 from test_managing_sets import create, headers
 from test_resource_editor import patch, seed
 from test_resources import BASE, preview
+from test_resources import api as resource_api
 
 from app.url_ids import encode_id
 
-api = test_resources.api
+api = resource_api
 pytestmark = pytest.mark.integration
 
 
