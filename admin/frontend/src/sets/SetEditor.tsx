@@ -84,7 +84,11 @@ export function SetPage({
                         {item.title}
                       </h1>
                       {contract.can_delete && (
-                        <CatalogDeletion kind="sets" ids={[item.set_id]} />
+                        <CatalogDeletion
+                          kind="sets"
+                          ids={[item.set_id]}
+                          title={item.title}
+                        />
                       )}
                       <SetActions
                         item={item}

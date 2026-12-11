@@ -536,7 +536,11 @@ function ResourceRecord({ id }: { id: string }) {
             )
           )}
           {item.can_delete && (
-            <CatalogDeletion kind="resources" ids={[item.id]} />
+            <CatalogDeletion
+              kind="resources"
+              ids={[item.id]}
+              title={String(item.metadata.dct_title_s || item.id)}
+            />
           )}
           {item.can_associate && (
             <Link className={ui.secondary} to={`${resourcePath(item.id)}/set`}>
