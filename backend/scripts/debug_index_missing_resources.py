@@ -31,6 +31,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app.elasticsearch.client import ensure_index_fields, es
+from app.elasticsearch.collection_context import advance_search_revision
 from app.elasticsearch.index import process_resource
 from db.database import database
 from db.models import resources
@@ -137,12 +138,17 @@ async def _index_one(index_name: str, resource_id: str) -> Tuple[bool, Optional[
     if not row:
         return False, "missing_in_db"
 
-    processed = await process_resource(dict(row))
+    from app.services.extent.service import extent_release, prepare_index
+
+    index_name, release = await prepare_index(es, index_name)
+    with extent_release(release):
+        processed = await process_resource(dict(row))
     if not processed or not processed.get("id"):
         return False, "process_resource_returned_empty"
 
     try:
         await es.index(index=index_name, id=processed["id"], document=processed, refresh="wait_for")
+        await advance_search_revision(es, index_name)
         return True, None
     except Exception as e:
         return False, f"{type(e).__name__}: {e}"

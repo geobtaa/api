@@ -1,3 +1,15 @@
+export const EXTENT_LABELS: Record<string, string> = {
+  local: 'Local',
+  county_wide: 'County-wide',
+  regional: 'Regional',
+  statewide: 'Statewide',
+  multi_state: 'Multi-state',
+  national: 'National',
+  international: 'International',
+  global: 'Global',
+  unknown: 'Unknown',
+};
+
 import type { FacetValue } from '../types/api';
 
 /**
@@ -12,6 +24,8 @@ export function getFacetValueDisplayLabel(
   facetId?: string
 ): string {
   const value = item.attributes?.value ?? item.id;
+  if (facetId === 'geo_extent')
+    return EXTENT_LABELS[String(value)] || String(value);
   const hits = item.attributes?.hits;
   const label = item.attributes?.label;
 

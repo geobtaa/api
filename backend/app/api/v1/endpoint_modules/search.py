@@ -805,7 +805,8 @@ async def search(
         DEFAULT_INCLUDE_FILTER_OPERATOR,
         description=(
             "How repeated values within one include filter are combined. "
-            "Use 'and' for drill-down faceting; default 'or' preserves API compatibility."
+            "Use 'and' for drill-down faceting; default 'or' preserves API compatibility. "
+            "Geographic extent and extent-state selections always use OR within each field."
         ),
     ),
     include_non_public: bool = Query(
@@ -813,7 +814,13 @@ async def search(
         description="Include unpublished and suppressed records in Elasticsearch-backed results",
     ),
 ):
-    """Search resources."""
+    """Search resources.
+
+    Geographic extent filters use `include_filters[geo_extent][]=statewide` and
+    `include_filters[geo_extent_state][]=<Overture division ID>`. Repeated values
+    in either field combine with OR; different fields combine with AND. The same
+    fields support `exclude_filters` and legacy `fq` syntax.
+    """
 
     import time
 
@@ -932,7 +939,8 @@ async def search_post(
     Supported keys:
       - q, page, per_page, sort, search_field, fields, facets, meta
       - include_filters, exclude_filters, fq (object of field->values)
-      - include_filter_operator ("and" for drill-down, "or" by default)
+      - include_filter_operator ("and" for drill-down, "or" by default;
+        geo_extent and geo_extent_state always use OR within a field)
       - adv_q (array of query clauses with op, f, q)
       - include_non_public (boolean; default false)
     """

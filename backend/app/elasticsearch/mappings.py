@@ -196,6 +196,17 @@ INDEX_MAPPING = {
             "geo_global": {"type": "boolean"},
             "geo_country": {"type": "keyword"},
             "geo_region": {"type": "keyword"},
+            "geo_extent": {"type": "keyword"},
+            "geo_extent_state": {"type": "keyword"},
+            "extent_release": {"type": "keyword"},
+            "extent_classifier_version": {"type": "keyword"},
+            "geo_extent_state_labels": {
+                "type": "nested",
+                "properties": {
+                    "id": {"type": "keyword"},
+                    "name": {"type": "keyword"},
+                },
+            },
             "geo_county": {"type": "keyword"},
             # H3 pyramid for hex map (res 2–8)
             "h3_res2": {"type": "keyword"},

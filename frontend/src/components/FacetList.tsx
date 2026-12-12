@@ -22,6 +22,7 @@ export interface JsonApiFacet {
   };
   attributes: {
     label: string;
+    valueLabels?: Record<string, string>;
     items:
       | Array<{
           attributes: {
@@ -48,6 +49,7 @@ interface FacetListProps {
 export const DEFAULT_OPEN_FACET_IDS = new Set<string>([
   'geo', // Location (map filter)
   'dct_spatial_sm', // Place
+  'geo_extent',
   'gbl_resourceClass_sm', // Resource Class
   'gbl_resourceType_sm', // Resource Type
   'year_histogram', // Timeline likely always open
@@ -188,6 +190,12 @@ export function FacetList({
     setSearchParams(newParams);
   };
 
+  const extentSelection = [
+    ...searchParams.getAll('include_filters[geo_extent][]'),
+    ...searchParams.getAll('fq[geo_extent][]'),
+  ];
+  const statewideOnly =
+    extentSelection.length === 1 && extentSelection[0] === 'statewide';
   const safeFacets = facets || [];
 
   // Filter facets to only show those with items and convert to the expected format
@@ -365,7 +373,10 @@ export function FacetList({
             );
           }
 
-          const facetLabel = FACET_LABELS[facet.id] || facet.label;
+          const facetLabel =
+            facet.id === 'geo_extent_state' && statewideOnly
+              ? 'Statewide in'
+              : FACET_LABELS[facet.id] || facet.label;
           const limit = facet.id === 'dct_spatial_sm' ? 5 : 10;
           const displayItems = facet.items.slice(0, limit);
           const hasMore = facet.items.length > limit;
@@ -412,6 +423,12 @@ export function FacetList({
               </summary>
 
               <div className="pt-1">
+                {facet.id === 'geo_extent' && (
+                  <p className="text-xs text-gray-500 mb-2">
+                    Estimated from cataloged geographic bounds. Detailed state
+                    and county categories currently cover the United States.
+                  </p>
+                )}
                 <ul className="space-y-1">
                   {displayItems.map((item) => {
                     const isActive = isFacetActive(facet.rawId, item.value);

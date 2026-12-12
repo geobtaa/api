@@ -1,3 +1,4 @@
+import os
 from typing import Optional
 
 from fastapi import HTTPException, Query, Request
@@ -5,6 +6,9 @@ from sqlalchemy.sql import select
 
 from app.api.schemas import ResourceSpatialFacetsResponse
 from app.api.v1.utils import create_response
+from app.elasticsearch.client import es
+from app.services.extent.facets import readiness
+from app.services.extent.service import enrich_resource, index_metadata
 from app.services.spatial_facet_service import SpatialFacetService
 from db.models import resources
 
@@ -52,6 +56,14 @@ async def get_resource_spatial_facets(
                 "id": id,
                 "spatial_facets": attributes,
             }
+            extent_index, extent_ready, _, _ = await readiness(
+                es, os.getenv("ELASTICSEARCH_INDEX", "btaa_geospatial_api")
+            )
+            if extent_ready:
+                _, extent_meta = await index_metadata(es, extent_index)
+                response_payload["extent"] = await enrich_resource(
+                    resource_dict, extent_meta["extent_release"], persist=False
+                )
 
             return create_response(response_payload, callback)
 

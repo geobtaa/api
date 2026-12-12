@@ -32,6 +32,12 @@ from dotenv import load_dotenv
 from app.elasticsearch.client import es, init_elasticsearch
 from app.elasticsearch.collection_context import advance_search_revision, collection_titles_for_rows
 from app.elasticsearch.index import process_resource
+from app.services.extent.service import (
+    extent_release,
+    prepare_index,
+    rebuild_release,
+    validate_index,
+)
 from db.database import database
 
 load_dotenv()
@@ -230,6 +236,8 @@ async def main():
     try:
         await database.connect()
 
+        requested_release = await rebuild_release(es, index_name)
+
         # Optionally drop index first, then ensure mappings exist
         drop_first = _env_bool("DROP_INDEX", False)
         try:
@@ -245,6 +253,8 @@ async def main():
             )
             raise
 
+        index_name, release = await prepare_index(es, index_name, requested_release)
+
         # Phase 1: stream DB and index
         async for id_batch in _db_id_stream(published_only, use_b1g_pub_state, batch_size):
             rows = await _db_rows_for_ids(id_batch)
@@ -255,7 +265,8 @@ async def main():
                     continue
                 total_attempted += 1
                 try:
-                    doc = await process_resource(row, collection_titles=context[rid])
+                    with extent_release(release):
+                        doc = await process_resource(row, collection_titles=context[rid])
                 except Exception as e:
                     total_errors += 1
                     try:
@@ -316,7 +327,8 @@ async def main():
                 if not row:
                     continue
                 try:
-                    doc = await process_resource(row, collection_titles=context[rid])
+                    with extent_release(release):
+                        doc = await process_resource(row, collection_titles=context[rid])
                 except Exception as e:
                     try:
                         flog.info(
@@ -364,9 +376,10 @@ async def main():
         es_count = (await es.count(index=index_name)).get("count", 0)
 
         logger.info("=" * 70)
-        await advance_search_revision(
-            es, index_name, ready=(not total_errors and int(db_count) == int(es_count))
-        )
+        complete = not total_errors and int(db_count) == int(es_count)
+        if complete:
+            await validate_index(es, index_name)
+        await advance_search_revision(es, index_name, ready=complete)
         logger.info("Resilient reindex complete")
         logger.info(
             json.dumps(
