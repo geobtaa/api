@@ -37,7 +37,10 @@ const record = { id: 'map/1', dct_title_s: 'Historic map' };
 function ok(data: unknown) {
   return { ok: true, json: async () => data };
 }
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 it('searches and pages through saved Resources', async () => {
   const fetch = vi.fn(async (url: string) =>
@@ -248,6 +251,38 @@ it('retains Set scope through search, paging, detail links, and explicit clearin
     screen.queryByRole('button', { name: 'Clear Set filter' })
   ).not.toBeInTheDocument();
 });
+it.each([
+  ['draft', '/', 'https://portal.example.org/', 'https://portal.example.org'],
+  ['published', '/admin/', '', ''],
+  ['unpublished', '/', '', 'https://geo.btaa.org'],
+])(
+  'links directly to the Geoportal for a %s Resource without edit permissions',
+  async (publication_state, adminBase, portalBase, expectedBase) => {
+    vi.stubEnv('BASE_URL', adminBase);
+    vi.stubEnv('VITE_GEOPORTAL_BASE_URL', portalBase);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.includes('/admin/assets?')) return ok({ items: [], total: 0 });
+        if (url.includes('/contracts/resources'))
+          return ok({ ...editorContract, can_update: false });
+        return ok({ ...resource, publication_state, editable: false });
+      })
+    );
+    render(
+      <MemoryRouter initialEntries={['/resources/~bWFwLzE']}>
+        <Routes>
+          <Route path="/resources/:resourceId" element={<ResourceDetail />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    const link = await screen.findByRole('link', { name: /View in Geoportal/ });
+    expect(link).toHaveAttribute('href', `${expectedBase}/resources/map%2F1`);
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  }
+);
+
 it('returns from detail to the same filtered Resource page', async () => {
   vi.stubGlobal(
     'fetch',

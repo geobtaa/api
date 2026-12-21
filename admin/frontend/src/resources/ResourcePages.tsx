@@ -607,6 +607,14 @@ export function ResourceDetail() {
     </main>
   );
 }
+function geoportalResourceUrl(id: string) {
+  // A mounted GEOMG shares the Geoportal's origin. A standalone copy owns /resources.
+  const base =
+    import.meta.env.VITE_GEOPORTAL_BASE_URL ||
+    (import.meta.env.BASE_URL === '/' ? 'https://geo.btaa.org' : '');
+  return `${base.replace(/\/+$/, '')}/resources/${encodeURIComponent(id)}`;
+}
+
 function ResourceRecord({ id }: { id: string }) {
   const [item, setItem] = useState<ResourceDetailData | null>(null);
   const [error, setError] = useState(false);
@@ -633,7 +641,19 @@ function ResourceRecord({ id }: { id: string }) {
           <h1 className="mb-2 [overflow-wrap:anywhere]">
             {String(item.metadata.dct_title_s)}
           </h1>
-          <p className={`${ui.code} !m-0`}>{item.id}</p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <span className={`${ui.code} !m-0`}>{item.id}</span>
+            <a
+              className="inline-flex items-center gap-1 text-sm font-medium text-active hover:text-active-hover hover:underline"
+              href={geoportalResourceUrl(item.id)}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              View in Geoportal
+              <span aria-hidden="true">↗</span>
+              <span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          </div>
         </div>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-3 text-sm">
           {item.set_deleted ? (

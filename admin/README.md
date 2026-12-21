@@ -17,6 +17,8 @@ State changes apply immediately. Only Published appears in ordinary
 Geoportal search and the sitemap. Draft and Unpublished Resources remain
 available by direct link and exact import ID. These pages request no indexing.
 **Updating the Geoportal** indicates a pending search and detail refresh.
+Choose **View in Geoportal** beside the Resource ID to open the saved page
+in a new tab in any publication state.
 
 Source and Set pages show the publication counts of their managed Resources.
 On the Resources page, check multiple rows or use **Select all … matches**
@@ -127,6 +129,10 @@ current entry before trying again.
 From this directory, copy `.env.example` to `.env` and run `docker compose up --build`. The UI listens on port 3000 and the API on port 8000. Run `make backend-migrate` against the local GEOMG development database to initialize the administrative tables. Local PostgreSQL, Python 3.14 with uv, and Node.js 24 are used for development and testing.
 
 Run `make install`, `make check`, and `npm --prefix frontend run build` to install dependencies, check the app and build the UI. Backend integration tests use a disposable PostgreSQL database. Run `make fixtures-check` to verify the Geoportal test corpus.
+
+For a separate local Geoportal, set `VITE_GEOPORTAL_BASE_URL` to its frontend
+URL when starting Vite or building GEOMG. By default, a mounted GEOMG links to
+the same site's Geoportal and a standalone GEOMG links to the public Geoportal.
 
 Work and Jobs are hidden in the default staff UI. Set `VITE_SHOW_WORK_MANAGEMENT=true` when starting Vite or building the frontend to preview them locally. The GEOMG v2 release flag still controls access to the deployed staff app.
 
