@@ -33,6 +33,17 @@ field. They can also unpublish those records before correcting them.
 See [Resource publication](../docs/backend/geomg_publication.md) for eligibility,
 required fields and the staff API.
 
+## Bulk metadata edits
+
+Select Resources, choose **Bulk Actions → Edit metadata**, and add one or
+more fields. For a list such as Subjects or Index years, choose **Replace all
+values**, **Append values**, **Remove matching values**, or **Clear all values**.
+Use **Preview changes** to review each Resource before confirming. Published
+Resources stay published and their changes appear on the Geoportal.
+
+See [Bulk metadata edits](../docs/backend/geomg_publication.md#bulk-metadata-edits)
+for matching rules, permissions, and reversals.
+
 ## Source catalog
 
 Staff can create a Source with a title before it has any Sets or Resources.

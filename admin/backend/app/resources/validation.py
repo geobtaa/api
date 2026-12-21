@@ -54,6 +54,14 @@ def object_pairs(pairs):
     return result
 
 
+def validate_array(column, value):
+    item_type = int if isinstance(column.type.item_type, Integer) else str
+    if not isinstance(value, list) or any(type(item) is not item_type for item in value):
+        raise ValueError(f"expected an array of {item_type.__name__} values")
+    if item_type is int and any(not -(2**31) <= item < 2**31 for item in value):
+        raise ValueError("integer array values must fit PostgreSQL's 32-bit range")
+
+
 def normalize(record, *, publication_required=None, publication_labels=None):
     errors, warnings, values, distributions = [], [], {}, []
     identifier = record.get("id")
@@ -116,13 +124,7 @@ def normalize(record, *, publication_required=None, publication_labels=None):
             if value is None:
                 raise ValueError("null is not an explicit clear command; omit absent fields")
             if isinstance(column.type, ARRAY):
-                item_type = int if isinstance(column.type.item_type, Integer) else str
-                if not isinstance(value, list) or any(
-                    type(item) is not item_type for item in value
-                ):
-                    raise ValueError(f"expected an array of {item_type.__name__} values")
-                if item_type is int and any(not -(2**31) <= item < 2**31 for item in value):
-                    raise ValueError("integer array values must fit PostgreSQL's 32-bit range")
+                validate_array(column, value)
             elif isinstance(column.type, Boolean):
                 if type(value) is not bool:
                     raise ValueError("expected a boolean")

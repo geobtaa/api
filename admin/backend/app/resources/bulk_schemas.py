@@ -9,9 +9,17 @@ from app.resources.editor import LABELS
 
 
 class BulkEdit(BaseModel):
+    """Choose one operation per field. Lists use exact, case-sensitive matches."""
+
     model_config = ConfigDict(extra="forbid")
     selection_id: UUID
     values: dict[str, Any] = Field(default_factory=dict, max_length=100)
+    append_values: dict[str, list[Any]] = Field(
+        default_factory=dict, max_length=100, description="Append missing list values in order."
+    )
+    remove_values: dict[str, list[Any]] = Field(
+        default_factory=dict, max_length=100, description="Remove all exact matches from each list."
+    )
     clear_fields: list[str] = Field(default_factory=list, max_length=100)
 
     @model_validator(mode="after")
@@ -21,7 +29,11 @@ class BulkEdit(BaseModel):
             raise ValueError("Edit requests must be at most 1 MB")
         if any("\x00" in value for value in self.clear_fields):
             raise ValueError("Fields cannot contain null characters")
-        for value in self.values.values():
+        for value in (
+            *self.values.values(),
+            *self.append_values.values(),
+            *self.remove_values.values(),
+        ):
             entries = value if isinstance(value, list) else [value]
             if any(isinstance(v, str) and "\x00" in v for v in entries):
                 raise ValueError("Metadata cannot contain null characters")
@@ -66,6 +78,7 @@ class FieldChange(BaseModel):
 
 class BulkItem(BaseModel):
     resource_id: str
+    publication_state: str | None
     before_version: int
     after_version: int | None
     status: Literal["ready", "changed", "unchanged", "conflict", "read_only", "active_job"]

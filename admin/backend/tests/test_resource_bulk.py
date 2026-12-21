@@ -11,7 +11,7 @@ from test_managing_sets import headers
 
 from app.activity import activity
 from app.resources.bulk_models import executions, items
-from app.resources.models import resources
+from app.resources.models import projection_requests, resources
 
 pytestmark = pytest.mark.integration
 BASE = "/api/v1/admin/resource-bulk-actions"
@@ -224,3 +224,186 @@ async def test_bulk_clear_unassigned_draft_and_skip_protected_resources(api, dat
                 )
             )
         ).one() == (3, "Legacy value")
+
+
+PUBLISHER = replace(STAFF, permissions=STAFF.permissions | {"resources:edit-published"})
+
+
+async def test_bulk_list_edits_preserve_per_resource_values_and_revert(api, database_engine):
+    client, actor = api
+    selection = (await start(api, database_engine))["selection_id"]
+    actor[0] = PUBLISHER
+    async with database_engine.begin() as conn:
+        await conn.execute(
+            update(resources)
+            .where(resources.c.id == "resource-0")
+            .values(
+                publication_state="published",
+                dct_subject_sm=["Local", "Water"],
+                dct_publisher_sm=["Old", "Keep", "old", "Old"],
+                gbl_indexYear_im=[1999, 2000],
+            )
+        )
+        await conn.execute(
+            update(resources)
+            .where(resources.c.id == "resource-2")
+            .values(dct_subject_sm=["Water", "Lakes"], gbl_indexYear_im=[2000, 2001])
+        )
+    path = await preview(
+        client,
+        {
+            "selection_id": selection,
+            "append_values": {
+                "dct_subject_sm": ["Water", "Lakes", "Lakes"],
+                "gbl_indexYear_im": [2000, 2001],
+            },
+            "remove_values": {"dct_publisher_sm": ["Old", "Absent"]},
+        },
+    )
+    plan = (await client.get(path)).json()
+    assert plan["totals"] == {"ready": 2, "unchanged": 1}
+    first, second, _ = plan["items"]
+    assert first["publication_state"] == "published"
+    assert first["changes"]["dct_subject_sm"]["after"] == ["Local", "Water", "Lakes"]
+    assert first["changes"]["dct_publisher_sm"]["after"] == ["Keep", "old"]
+    assert first["changes"]["gbl_indexYear_im"]["after"] == [1999, 2000, 2001]
+    assert second["changes"]["dct_subject_sm"] == {"before": None, "after": ["Water", "Lakes"]}
+    assert "dct_publisher_sm" not in second["changes"]
+    assert (await apply(client, path)).status_code == 200
+    async with database_engine.connect() as conn:
+        assert (
+            await conn.execute(
+                select(
+                    resources.c.publication_state,
+                    resources.c.dct_publisher_sm,
+                    resources.c.lock_version,
+                ).where(resources.c.id == "resource-0")
+            )
+        ).one() == ("published", ["Keep", "old"], 2)
+        assert (
+            await conn.execute(
+                select(projection_requests.c.resource_id).order_by(
+                    projection_requests.c.resource_id
+                )
+            )
+        ).scalars().all() == ["resource-0", "resource-1"]
+    undo = (await client.post(path + "/reversions", headers=headers())).json()
+    assert (await apply(client, BASE + "/" + undo["id"])).status_code == 200
+    async with database_engine.connect() as conn:
+        assert (
+            await conn.execute(
+                select(
+                    resources.c.dct_subject_sm,
+                    resources.c.dct_publisher_sm,
+                    resources.c.gbl_indexYear_im,
+                ).where(resources.c.id == "resource-0")
+            )
+        ).one() == (["Local", "Water"], ["Old", "Keep", "old", "Old"], [1999, 2000])
+        assert (
+            await conn.scalar(
+                select(resources.c.dct_subject_sm).where(resources.c.id == "resource-1")
+            )
+            is None
+        )
+        assert (
+            await conn.scalar(
+                select(resources.c.lock_version).where(resources.c.id == "resource-2")
+            )
+            == 1
+        )
+
+
+async def test_published_bulk_permission_and_required_fields(api, database_engine):
+    client, actor = api
+    selection = (await start(api, database_engine, count=4))["selection_id"]
+    async with database_engine.begin() as conn:
+        await conn.execute(
+            update(resources).values(publication_state="published", dct_license_sm=["A"])
+        )
+        await conn.execute(
+            update(resources)
+            .where(resources.c.id == "resource-1")
+            .values(dct_license_sm=["A", "B"])
+        )
+        await conn.execute(
+            update(resources).where(resources.c.id == "resource-2").values(gbl_suppressed_b=True)
+        )
+        await conn.execute(
+            update(resources)
+            .where(resources.c.id == "resource-3")
+            .values(publication_state="unpublished")
+        )
+    payload = {"selection_id": selection, "remove_values": {"dct_license_sm": ["A"]}}
+    path = await preview(client, payload)
+    assert (await client.get(path)).json()["totals"] == {"read_only": 4}
+    actor[0] = PUBLISHER
+    path = await preview(client, payload)
+    assert (await client.get(path)).json()["totals"] == {"read_only": 3, "ready": 1}
+    actor[0] = STAFF
+    assert (await apply(client, path)).status_code == 200
+    assert (await client.get(path)).json()["totals"] == {"read_only": 4}
+    actor[0] = PUBLISHER
+    path = await preview(client, {"selection_id": selection, "clear_fields": ["dct_license_sm"]})
+    assert (await client.get(path)).json()["totals"] == {"read_only": 4}
+    path = await preview(
+        client, {"selection_id": selection, "values": {"schema_provider_s": "New"}}
+    )
+    assert (await apply(client, path)).status_code == 200
+    assert (await client.get(path)).json()["totals"] == {"read_only": 2, "changed": 2}
+    # Reverting must not strip a newly supplied publication requirement.
+    undo = (await client.post(path + "/reversions", headers=headers())).json()
+    assert (await client.get(BASE + "/" + undo["id"])).json()["totals"] == {"read_only": 2}
+
+
+async def test_invalid_bulk_list_operations(api, database_engine):
+    client, _ = api
+    selection = (await start(api, database_engine, count=1))["selection_id"]
+    for invalid in [
+        {"append_values": {"schema_provider_s": ["A"]}},
+        {"remove_values": {"lock_version": [1]}},
+        {"append_values": {"dct_subject_sm": []}},
+        {"remove_values": {"dct_subject_sm": [" "]}},
+        {"remove_values": {"dct_subject_sm": [{}]}},
+        {"append_values": {"dct_subject_sm": ["bad\x00value"]}},
+        {"remove_values": {"gbl_indexYear_im": [True]}},
+        {"append_values": {"gbl_indexYear_im": [2**31]}},
+        {"remove_values": {"gbl_indexYear_im": ["2000"]}},
+        {"values": {"dct_subject_sm": ["A"]}, "append_values": {"dct_subject_sm": ["B"]}},
+        {"clear_fields": ["dct_subject_sm"], "remove_values": {"dct_subject_sm": ["B"]}},
+        {"append_values": {"dct_subject_sm": ["A"]}, "remove_values": {"dct_subject_sm": ["B"]}},
+    ]:
+        response = await client.post(
+            BASE, json={"selection_id": selection, **invalid}, headers=headers()
+        )
+        assert response.status_code == 422, invalid
+
+
+async def test_published_list_rechecks_versions_and_revert_permission(api, database_engine):
+    client, actor = api
+    selection = (await start(api, database_engine, count=2))["selection_id"]
+    actor[0] = PUBLISHER
+    async with database_engine.begin() as conn:
+        await conn.execute(
+            update(resources).values(publication_state="published", gbl_indexYear_im=[1998, 1999])
+        )
+    path = await preview(
+        client, {"selection_id": selection, "remove_values": {"gbl_indexYear_im": [1999]}}
+    )
+    async with database_engine.begin() as conn:
+        await conn.execute(
+            update(resources)
+            .where(resources.c.id == "resource-0")
+            .values(lock_version=2, gbl_indexYear_im=[2025])
+        )
+    assert (await apply(client, path)).status_code == 200
+    assert (await client.get(path)).json()["totals"] == {"conflict": 1, "changed": 1}
+    undo = (await client.post(path + "/reversions", headers=headers())).json()
+    undo_path = BASE + "/" + undo["id"]
+    assert (await client.get(undo_path)).json()["totals"] == {"ready": 1}
+    actor[0] = STAFF
+    assert (await apply(client, undo_path)).status_code == 200
+    assert (await client.get(undo_path)).json()["totals"] == {"read_only": 1}
+    async with database_engine.connect() as conn:
+        assert (
+            await conn.execute(select(resources.c.gbl_indexYear_im).order_by(resources.c.id))
+        ).scalars().all() == [[2025], [1998]]

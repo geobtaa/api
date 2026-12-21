@@ -1,9 +1,10 @@
-"""Scoped, preview-first metadata replacements with append-only reversal evidence."""
+"""Scoped, preview-first metadata edits with append-only reversal evidence."""
 
 from collections import defaultdict
 from uuid import uuid4, uuid5
 
-from sqlalchemy import bindparam, func, insert, select, update
+from pydantic import ValidationError
+from sqlalchemy import ARRAY, bindparam, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.activity import activity
@@ -19,6 +20,7 @@ from app.resources.schemas import ResourceUpdate
 from app.resources.search import resource_visible
 from app.resources.selection_models import selection_items
 from app.resources.service import digest
+from app.resources.validation import validate_array
 from app.sets.models import sets
 
 CHUNK = 250
@@ -80,6 +82,8 @@ def current_rows(source, actor, columns=(), *, lock=False):
             resources.c.set_id.label("current_set"),
             resources.c.lock_version,
             resources.c.publication_state,
+            resources.c.gbl_suppressed_b,
+            sets.c.deleted_at.label("set_deleted_at"),
             sets.c.status.label("set_status"),
             active_job.label("active_job"),
             resource_visible(actor).label("can_read"),
@@ -95,35 +99,85 @@ def current_rows(source, actor, columns=(), *, lock=False):
     return query.with_for_update(of=resources) if lock else query
 
 
-def ineligible(row):
+def ineligible(row, actor):
     if not row["can_read"]:
         raise DomainError(404, "not_found", "Selection unavailable under current access")
     if row["expected"] != row["lock_version"] or row["set_id"] != row["current_set"]:
         return "conflict"
-    if row["publication_state"] != "draft" or row["set_status"] == "retired":
+    if row["set_status"] == "retired" or row["set_deleted_at"] is not None:
+        return "read_only"
+    if row["publication_state"] == "published":
+        if (
+            "resources:edit-published" not in actor.permissions
+            or not row["set_id"]
+            or row["gbl_suppressed_b"]
+        ):
+            return "read_only"
+    elif row["publication_state"] != "draft":
         return "read_only"
     if row["active_job"]:
         return "active_job"
     return None
 
 
-def edit_patch(command):
-    fields = sorted(set(command.values) | set(command.clear_fields))
-    if not fields or set(fields) - editor.EDITABLE:
+def edit_fields(command):
+    operations = (
+        command.values,
+        command.clear_fields,
+        command.append_values,
+        command.remove_values,
+    )
+    fields = set().union(*operations)
+    if not fields or fields - editor.EDITABLE:
         raise DomainError(422, "invalid_fields", "Choose one or more editable metadata fields")
-    if set(command.values) & set(command.clear_fields):
-        raise DomainError(422, "ambiguous_clear", "Choose either replace or clear for each field")
+    if len(fields) != sum(map(len, operations)):
+        raise DomainError(422, "ambiguous_clear", "Choose only one operation per field")
     if "dct_title_s" in command.clear_fields:
         raise DomainError(422, "required_field", "Title cannot be cleared")
-    patch = ResourceUpdate(lock_version=1, values=command.values, clear_fields=command.clear_fields)
-    return fields, patch
+    # Validate operands before applying them. A bad removal could otherwise be a silent no-op.
+    operands = command.append_values | command.remove_values
+    for name, entries in operands.items():
+        if not isinstance(resources.c[name].type, ARRAY):
+            raise DomainError(422, "invalid_fields", f"{editor.LABELS[name]} is not a list")
+        if not entries or any(isinstance(v, str) and not v.strip() for v in entries):
+            raise DomainError(
+                422, "validation_error", f"Supply nonblank values for {editor.LABELS[name]}"
+            )
+        try:
+            validate_array(resources.c[name], entries)
+        except ValueError as exc:
+            raise DomainError(422, "validation_error", f"{editor.LABELS[name]}: {exc}") from exc
+    return sorted(fields)
 
 
-def preview_item(row, patch):
-    status = ineligible(row)
+def replacements(row, command):
+    values = dict(command.values)
+    for name, entries in command.append_values.items():
+        current = row[name] or []
+        existing = set(current)
+        additions = [v for v in dict.fromkeys(entries) if v not in existing]
+        if additions:
+            values[name] = current + additions
+    for name, entries in command.remove_values.items():
+        removed = set(entries)
+        current = row[name] or []
+        remaining = [v for v in current if v not in removed]
+        if remaining != current:
+            values[name] = remaining
+    try:
+        return ResourceUpdate(
+            lock_version=row["expected"], values=values, clear_fields=command.clear_fields
+        )
+    except ValidationError as exc:
+        # A small append can push a large existing list over the editor's request limit.
+        raise DomainError(422, "validation_error", str(exc.errors()[0]["msg"])) from exc
+
+
+def preview_item(row, command, actor):
+    status = ineligible(row, actor)
     changes = {}
     if status is None:
-        if patch is None:
+        if command is None:
             # Revert the exact stored version, including legacy values and null vs empty lists.
             changes = {
                 name: {"before": diff["after"], "after": diff["before"]}
@@ -133,8 +187,9 @@ def preview_item(row, patch):
             try:
                 values, _ = editor.prepare_changes(
                     {**row, "id": row["resource_id"]},
-                    patch.model_copy(update={"lock_version": row["expected"]}),
+                    replacements(row, command),
                     [],
+                    published=row["publication_state"] == "published",
                 )
                 changes = {
                     name: {"before": row[name], "after": value} for name, value in values.items()
@@ -143,6 +198,12 @@ def preview_item(row, patch):
                 if exc.code != "no_changes":
                     raise
         status = "ready" if changes else "unchanged"
+        if row["publication_state"] == "published" and editor.removed_publication_fields(
+            {k: v["before"] for k, v in changes.items()},
+            {k: v["after"] for k, v in changes.items()},
+        ):
+            # Also protect required values when reversing an edit to an incomplete legacy record.
+            status, changes = "read_only", {}
     return dict(
         resource_id=row["resource_id"],
         set_id=row["set_id"],
@@ -157,14 +218,18 @@ async def preview(engine, actor, key, *, command=None, reverts=None):
     async with engine.begin() as conn:
         if reverts is None:
             selection_id = command.selection_id
-            fields, patch = edit_patch(command)
+            fields = edit_fields(command)
             query = members(selection_id)
+            # Keep existing replacement-only idempotency receipts valid.
             payload = command.model_dump(mode="json")
+            for key_name in ("append_values", "remove_values"):
+                if not payload[key_name]:
+                    del payload[key_name]
         else:
             original = await accessible(conn, actor, reverts)
             if original["reverts"] or not original["applied_at"]:
                 raise DomainError(409, "not_reversible", "Choose a confirmed edit to revert")
-            selection_id, fields, patch = original["selection_id"], original["fields"], None
+            selection_id, fields = original["selection_id"], original["fields"]
             query = reversible_members(reverts)
             payload = {"reverts": str(reverts)}
         selection = await selections.readable(conn, actor, selection_id)
@@ -201,12 +266,12 @@ async def preview(engine, actor, key, *, command=None, reverts=None):
                     409, "idempotency_conflict", "Request key already used for another preview"
                 )
             return {"id": previous["id"]}
-        columns = sorted(set(fields) | {"dct_title_s"}) if patch else []
+        columns = sorted(set(fields) | {"dct_title_s"}) if command else []
         stream = await conn.stream(current_rows(query.subquery(), actor, columns))
         async for chunk in stream.mappings().partitions(CHUNK):
             await conn.execute(
                 insert(items),
-                [dict(action_id=action_id, **preview_item(row, patch)) for row in chunk],
+                [dict(action_id=action_id, **preview_item(row, command, actor)) for row in chunk],
             )
         await selections.readable(conn, actor, selection_id)
         return {"id": action_id}
@@ -216,7 +281,7 @@ async def write_chunk(conn, action, chunk, actor, software_version):
     groups = defaultdict(list)
     events, outcomes = [], []
     for row in chunk:
-        status = ineligible(row) or row["status"]
+        status = ineligible(row, actor) or row["status"]
         version = None
         if status == "ready":
             status, version = "changed", row["expected"] + 1
@@ -327,12 +392,13 @@ async def detail(engine, actor, action_id, offset, limit):
             query = (
                 select(
                     items.c.resource_id,
+                    resources.c.publication_state,
                     items.c.before_version,
                     results.c.after_version,
                     state.label("status"),
                     items.c.changes,
                 )
-                .select_from(base)
+                .select_from(base.join(resources, resources.c.id == items.c.resource_id))
                 .where(items.c.action_id == action_id)
                 .order_by(items.c.resource_id)
             )
