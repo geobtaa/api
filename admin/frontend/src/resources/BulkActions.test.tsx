@@ -138,7 +138,7 @@ it('snapshots the filtered results, previews multiple fields, confirms, and reve
     target: { value: 'New provider' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Preview changes' }));
-  expect(await screen.findByRole('alert')).toHaveFocus();
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveFocus());
   fireEvent.click(screen.getByRole('button', { name: 'Preview changes' }));
   expect(
     await screen.findByRole('heading', { name: 'Preview bulk edit' })

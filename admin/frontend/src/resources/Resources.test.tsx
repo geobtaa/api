@@ -252,28 +252,32 @@ it('retains Set scope through search, paging, detail links, and explicit clearin
 it('returns from detail to the same filtered Resource page', async () => {
   vi.stubGlobal(
     'fetch',
-    vi
-      .fn()
-      .mockResolvedValue(
-        ok({ ...resource, source_record: record, import_warnings: [] })
-      )
+    vi.fn(async (url: string) => {
+      if (url.includes('/admin/assets?'))
+        return ok({ items: [], total: 0, offset: 0, limit: 5 });
+      if (url.endsWith('/contracts/resources')) return ok(editorContract);
+      return ok({ ...resource, source_record: record, import_warnings: [] });
+    })
   );
   render(
-    <MemoryRouter
-      initialEntries={[
-        '/resources/~bWFwLzE?set_id=source-1&q=Historic&offset=25',
-      ]}
-    >
-      <Routes>
-        <Route path="/resources/:resourceId" element={<ResourceDetail />} />
-      </Routes>
-    </MemoryRouter>
+    <RouterProvider
+      router={createMemoryRouter(
+        [{ path: '/resources/:resourceId', element: <ResourceDetail /> }],
+        {
+          initialEntries: [
+            '/resources/~bWFwLzE?set_id=source-1&q=Historic&offset=25',
+          ],
+        }
+      )}
+    />
   );
+  await screen.findByRole('heading', { name: 'Historic map' });
+  await screen.findByRole('tab', { name: 'Description' });
+  await screen.findByText('0 attached files');
   expect(screen.getByRole('link', { name: '← Resources' })).toHaveAttribute(
     'href',
     '/resources?set_id=source-1&q=Historic&offset=25'
   );
-  await screen.findByRole('heading', { name: 'Historic map' });
 });
 it('keeps the filter visible if its Set label cannot load', async () => {
   vi.stubGlobal(
