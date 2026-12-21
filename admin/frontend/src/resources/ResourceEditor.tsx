@@ -102,7 +102,10 @@ function EditorForm({
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [clears, setClears] = useState<string[]>([]);
   const [links, setLinks] = useState<Distribution[] | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [operation, setOperation] = useState<
+    'metadata' | 'publication' | 'reload' | null
+  >(null);
+  const busy = operation !== null;
   const [error, setError] = useState<ApiError | null>(null);
   const [saved, setSaved] = useState<'metadata' | 'publication' | null>(null);
   const [latest, setLatest] = useState<ResourceDetailData | null>(null);
@@ -192,6 +195,7 @@ function EditorForm({
     );
   }
   function saveStatus() {
+    if (operation === 'reload') return 'Loading latest version…';
     if (busy) return 'Saving…';
     if (dirty) return 'Unsaved changes';
     if (saved === 'publication')
@@ -221,7 +225,7 @@ function EditorForm({
   async function changePublication(target: PublicationState) {
     if (!base.publication_targets?.includes(target) || dirty || busy || latest)
       return;
-    setBusy(true);
+    setOperation('publication');
     setError(null);
     setSaved(null);
     try {
@@ -237,13 +241,13 @@ function EditorForm({
           : new ApiError('Could not change publication.')
       );
     } finally {
-      setBusy(false);
+      setOperation(null);
     }
   }
   async function save(event: React.FormEvent) {
     event.preventDefault();
     if (!editable) return;
-    setBusy(true);
+    setOperation('metadata');
     setError(null);
     setSaved(null);
     const body = JSON.stringify({
@@ -298,11 +302,11 @@ function EditorForm({
           : new ApiError('Could not save. Your draft is preserved.')
       );
     } finally {
-      setBusy(false);
+      setOperation(null);
     }
   }
   async function loadLatest() {
-    setBusy(true);
+    setOperation('reload');
     try {
       const current = await request<ResourceDetailData>(
         resourceApiPath(item.id)
@@ -322,7 +326,7 @@ function EditorForm({
         )
       );
     } finally {
-      setBusy(false);
+      setOperation(null);
     }
   }
   function adoptLatest(keepDraft: boolean) {
@@ -347,6 +351,7 @@ function EditorForm({
       <ResourcePublication
         item={base}
         dirty={dirty}
+        saving={operation === 'publication'}
         disabled={busy || !!latest || error?.code === 'stale_version'}
         change={changePublication}
       />

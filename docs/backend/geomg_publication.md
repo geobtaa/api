@@ -8,14 +8,16 @@ individual Resource permissions when one row is checked. Results and facet
 counts refresh after saving. A Resource that no longer matches the filters
 disappears from the list.
 
-The Resource editor shows the saved publication state above the metadata tabs.
-Save edits before changing the state. Each action applies immediately to the
-version on screen. If another editor saved a newer version, load it and review
+The **Publication state** dropdown above the metadata tabs shows the saved
+state. Save metadata edits before choosing **Draft**, **Published** or
+**Unpublished**. Each choice applies immediately to the version on screen.
+Staff without permission see the saved state and the reason it cannot change.
+If another editor saved a newer version, load it and review
 the Resource before trying again.
 
 | State | Action | Public effect |
 | --- | --- | --- |
-| Draft | Move to draft | Return to work in progress and remove any public result and page. |
+| Draft | Set as Draft | Return to work in progress and remove any public result and page. |
 | Published | Publish | Make metadata available in Geoportal search and on the Resource page. |
 | Unpublished | Unpublish | Withdraw the search result and public page. Keep the Resource in GEOMG. |
 

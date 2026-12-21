@@ -11,8 +11,8 @@ After a verified full reindex, operators can set `GEOMG_PROJECTION_BASELINE_END`
 ## Resource publication
 
 Check a search result and open **Bulk Actions**. Under **Publication State**,
-choose **Publish**, **Unpublish** or **Set as Draft**. You can also use the
-actions in the Resource editor.
+choose **Publish**, **Unpublish** or **Set as Draft**. In the Resource editor, choose
+a state from the **Publication state** dropdown above the metadata tabs.
 State changes apply immediately. Only Published appears on the Geoportal.
 **Updating the Geoportal** indicates a pending search and detail refresh.
 

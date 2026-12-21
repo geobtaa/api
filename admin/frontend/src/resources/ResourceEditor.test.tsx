@@ -491,20 +491,36 @@ it.each([
   }
 );
 
+function publicationSelect() {
+  return screen.getByRole('combobox', { name: 'Publication state' });
+}
+
+function chooseState(value: string) {
+  fireEvent.change(publicationSelect(), { target: { value } });
+}
+
 it('changes the saved publication state immediately without a dialog', async () => {
   const { fetch, saved } = setup({ canPublish: true });
   await ready();
-  const publish = screen.getByRole('button', { name: 'Publish' });
-  fireEvent.click(publish);
+  expect(publicationSelect()).toHaveDisplayValue('Draft');
+  expect(
+    within(publicationSelect())
+      .getAllByRole('option')
+      .map((option) => option.textContent)
+  ).toEqual(['Draft', 'Published', 'Unpublished']);
+  chooseState('published');
+  expect(publicationSelect()).toBeDisabled();
+  expect(screen.getByText('Saving publication state…')).toBeVisible();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(await screen.findByText('Resource published.')).toBeVisible();
   expect(screen.getByText('Updating the Geoportal…')).toBeVisible();
   expect(
     screen.getByRole('button', { name: 'Preview published changes' })
   ).toBeDisabled();
-  fireEvent.click(screen.getByRole('button', { name: 'Unpublish' }));
+  expect(publicationSelect()).toHaveDisplayValue('Published');
+  chooseState('unpublished');
   expect(await screen.findByText('Removed from the Geoportal')).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled();
+  expect(publicationSelect()).toHaveDisplayValue('Unpublished');
   expect(screen.getByLabelText('Title (required)')).toBeEnabled();
   expect(saved).toHaveBeenLastCalledWith(
     expect.objectContaining({
@@ -512,7 +528,7 @@ it('changes the saved publication state immediately without a dialog', async () 
       lock_version: 3,
     })
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Move to draft' }));
+  chooseState('draft');
   expect(await screen.findByText('Resource moved to draft.')).toBeVisible();
   const changes = fetch.mock.calls.filter(([url]) =>
     url.endsWith('/publication')
@@ -537,11 +553,11 @@ it('changes the saved publication state immediately without a dialog', async () 
 it('keeps unsaved metadata out of publication and recovers from a stale version', async () => {
   const { fetch } = setup({ canPublish: true });
   await ready();
-  const publish = screen.getByRole('button', { name: 'Publish' });
+  const select = publicationSelect();
   fireEvent.change(screen.getByLabelText('Title (required)'), {
     target: { value: 'New title' },
   });
-  expect(publish).toBeDisabled();
+  expect(select).toBeDisabled();
   expect(screen.getByText('Save your changes first.')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await screen.findByText('Saved version 2.');
@@ -552,11 +568,11 @@ it('keeps unsaved metadata out of publication and recovers from a stale version'
       detail: { code: 'stale_version', message: 'Resource changed' },
     }),
   } as Response);
-  fireEvent.click(publish);
+  chooseState('published');
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'Resource changed'
   );
-  expect(publish).toBeDisabled();
+  expect(select).toBeDisabled();
   fetch.mockResolvedValueOnce(
     ok({
       ...initial,
@@ -566,9 +582,10 @@ it('keeps unsaved metadata out of publication and recovers from a stale version'
     })
   );
   fireEvent.click(screen.getByRole('button', { name: 'Load latest version' }));
-  expect(
-    await screen.findByRole('button', { name: 'Unpublish' })
-  ).toBeEnabled();
+  await waitFor(() =>
+    expect(publicationSelect()).toHaveDisplayValue('Published')
+  );
+  expect(publicationSelect()).toBeEnabled();
 });
 
 it('hides publication actions if the server offers no transition', async () => {
@@ -576,19 +593,18 @@ it('hides publication actions if the server offers no transition', async () => {
   await ready();
   expect(screen.getByText(/need published-edit permission/)).toBeVisible();
   expect(
-    screen.queryByRole('button', { name: /^(un)?publish$/i })
+    screen.queryByRole('combobox', { name: 'Publication state' })
   ).not.toBeInTheDocument();
 });
 
 it('retries the same unpublish request and waits for verified removal', async () => {
   const { fetch } = setup({ canPublish: true, published: true });
   await ready();
-  const withdraw = () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Unpublish' }));
-  };
+  const withdraw = () => chooseState('unpublished');
   fetch.mockRejectedValueOnce(new Error('offline'));
   withdraw();
   expect(await screen.findByRole('alert')).toHaveTextContent('retry');
+  expect(publicationSelect()).toHaveDisplayValue('Published');
   const withdrawn = {
     ...initial,
     publication_state: 'unpublished',
