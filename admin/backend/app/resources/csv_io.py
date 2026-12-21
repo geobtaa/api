@@ -587,13 +587,33 @@ def columns(actor, format="technical"):
     return ["_csv_encoding", "id", "set_id", "lock_version", *names, "distributions"]
 
 
-async def export(engine, actor, q="", set_id=None, ids=None, filters=None, format="technical"):
+async def export(
+    connection,
+    actor,
+    q="",
+    set_id=None,
+    ids=None,
+    filters=None,
+    format="technical",
+    *,
+    selection_id=None,
+):
+    from app.resources import selections
     from app.resources.copy_export import query, stream
+    from app.resources.selection_models import selection_items
 
-    async for chunk in stream(
-        engine, query(actor, columns(actor, format), q, set_id, filters, ids)
-    ):
-        yield chunk
+    statement = query(actor, columns(actor, format), q, set_id, filters, ids)
+    if selection_id is not None:
+        if q or set_id or ids is not None or filters:
+            raise DomainError(
+                422, "ambiguous_selection", "Use a saved selection or search criteria, not both"
+            )
+        await selections.readable(connection, actor, selection_id)
+        members = select(selection_items.c.resource_id).where(
+            selection_items.c.selection_id == selection_id
+        )
+        statement = statement.where(resources.c.id.in_(members))
+    return stream(connection, statement)
 
 
 async def apply_rows(

@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from pydantic import AfterValidator
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.api.contracts import CSV_RESPONSE
 from app.api.dependencies import Database, RequestKey, mutation_header
@@ -272,6 +273,13 @@ async def csv_template(actor: Reader, format: Literal["technical", "geomg"] = "t
     )
 
 
+async def csv_connection(database: Database):
+    # The first selection read opens a snapshot shared with COPY. Closing rolls it
+    # back, even when a cancelled download has invalidated the connection.
+    async with database.connect() as connection:
+        yield await connection.execution_options(isolation_level="REPEATABLE READ")
+
+
 @router.get(
     "/csv/export",
     response_class=Response,
@@ -292,19 +300,32 @@ async def csv_template(actor: Reader, format: Literal["technical", "geomg"] = "t
 )
 async def csv_export(
     actor: Reader,
-    database: Database,
+    connection: Annotated[AsyncConnection, Depends(csv_connection)],
     q: Annotated[str, Query(max_length=200)] = "",
     set_id: SetID | None = None,
     filters: Annotated[str, Query(description=search.FILTER_DESCRIPTION)] = "{}",
     ids: Annotated[list[str] | None, Query()] = None,
+    selection_id: Annotated[
+        UUID | None,
+        Query(
+            description="Export current values for a saved selection instead of a search or IDs."
+        ),
+    ] = None,
     format: Literal["technical", "geomg"] = "technical",
 ):
     """Stream scoped Resources. GEOMG format uses readable headers and pipe-separated lists."""
     from fastapi.responses import StreamingResponse
 
     return StreamingResponse(
-        csv_io.export(
-            database, actor, q.strip(), set_id, ids, search.parse_filters(filters), format
+        await csv_io.export(
+            connection,
+            actor,
+            q.strip(),
+            set_id,
+            ids,
+            search.parse_filters(filters),
+            format,
+            selection_id=selection_id,
         ),
         media_type="text/csv",
         headers={

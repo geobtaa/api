@@ -92,13 +92,26 @@ export function SaveSelection({
 
   const count = allMatches?.total ?? selected.length;
   const csv = new URLSearchParams({ format: 'geomg' });
-  selected.forEach((id) => csv.append('ids', id));
-  if (filters) csv.set('filters', filters);
-  if (q) csv.set('q', q);
-  if (setId) csv.set('set_id', setId);
+  if (allMatches) {
+    csv.set('selection_id', allMatches.selection_id);
+  } else {
+    selected.forEach((id) => csv.append('ids', id));
+    if (filters) csv.set('filters', filters);
+    if (q) csv.set('q', q);
+    if (setId) csv.set('set_id', setId);
+  }
   return (
     <>
-      {count > 0 && (
+      {canSelect && paged && !allMatches && (
+        <ActionButton
+          className={ui.textAction}
+          disabled={busy}
+          onClick={() => void selectMatches()}
+        >
+          {busy ? 'Selecting…' : `Select all ${total.toLocaleString()} matches`}
+        </ActionButton>
+      )}
+      {count > 0 && !busy && (
         <>
           <BulkActionsMenu
             single={single}
@@ -106,11 +119,7 @@ export function SaveSelection({
             canPublishGroup={canPublishGroup}
             canSelect={canSelect}
             bulk={bulk}
-            exportUrl={
-              selected.length
-                ? appUrl('/api/v1/admin/resources/csv/export?' + csv)
-                : undefined
-            }
+            exportUrl={appUrl('/api/v1/admin/resources/csv/export?' + csv)}
             onDelete={onDelete && selected.length ? onDelete : undefined}
             selected={selected}
             getSelection={() =>
@@ -129,15 +138,6 @@ export function SaveSelection({
             </span>
           </ActionButton>
         </>
-      )}
-      {canSelect && paged && !allMatches && (
-        <ActionButton
-          className={ui.textAction}
-          disabled={busy}
-          onClick={() => void selectMatches()}
-        >
-          {busy ? 'Selecting…' : `Select all ${total.toLocaleString()} matches`}
-        </ActionButton>
       )}
       {error && (
         <span role="alert" className="text-danger">

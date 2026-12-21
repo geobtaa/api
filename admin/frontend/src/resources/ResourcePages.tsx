@@ -319,38 +319,6 @@ function ResourceResults({
       >
         {page.items.length > 0 && (
           <>
-            <label className="flex min-h-9 cursor-pointer items-center gap-3 font-medium">
-              <TextInput
-                ref={(node) => {
-                  if (node)
-                    node.indeterminate =
-                      count > 0 && !allMatches && count < page.items.length;
-                }}
-                aria-label={
-                  allMatches
-                    ? 'Clear selection across pages'
-                    : 'Select all Resources on this page'
-                }
-                type="checkbox"
-                checked={!!allMatches || selected.length === page.items.length}
-                onChange={(event) =>
-                  selectRows(
-                    event.target.checked
-                      ? page.items.map((item) => item.id)
-                      : []
-                  )
-                }
-              />
-              <span role="status">
-                {allMatches
-                  ? `All ${count.toLocaleString()} selected`
-                  : count
-                    ? `${count.toLocaleString()} selected`
-                    : paged
-                      ? 'Select page'
-                      : 'Select all'}
-              </span>
-            </label>
             <SaveSelection
               key={JSON.stringify([
                 revision,
@@ -391,6 +359,38 @@ function ResourceResults({
               bulk={page.can_select && page.can_bulk_edit}
               selected={selected}
             />
+            <label className="flex min-h-9 cursor-pointer items-center gap-3 font-medium">
+              <TextInput
+                ref={(node) => {
+                  if (node)
+                    node.indeterminate =
+                      count > 0 && !allMatches && count < page.items.length;
+                }}
+                aria-label={
+                  allMatches
+                    ? 'Clear selection across pages'
+                    : 'Select all Resources on this page'
+                }
+                type="checkbox"
+                checked={!!allMatches || selected.length === page.items.length}
+                onChange={(event) =>
+                  selectRows(
+                    event.target.checked
+                      ? page.items.map((item) => item.id)
+                      : []
+                  )
+                }
+              />
+              <span role="status">
+                {allMatches
+                  ? `All ${count.toLocaleString()} selected`
+                  : count
+                    ? `${count.toLocaleString()} selected`
+                    : paged
+                      ? 'Select page'
+                      : 'Select all'}
+              </span>
+            </label>
           </>
         )}
         <div

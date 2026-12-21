@@ -2,6 +2,7 @@ import asyncio
 import csv
 import io
 import json
+from contextlib import asynccontextmanager
 from dataclasses import replace
 
 import asyncpg
@@ -147,14 +148,20 @@ async def test_invalid_facets_rejected_consistently(api, filters):
 async def test_copy_producer_failure_and_early_disconnect(database_engine):
     from sqlalchemy import text
 
+    from app.api.v1.resources import csv_connection
     from app.resources.copy_export import stream
 
-    # Producer failure reaches the consumer and releases its connection.
-    with pytest.raises(asyncpg.UndefinedColumnError):
-        _ = [chunk async for chunk in stream(database_engine, text("SELECT missing_column"))]
-    generator = stream(database_engine, text("SELECT i FROM generate_series(1,1000000) i"))
-    assert await anext(generator)
-    await asyncio.wait_for(generator.aclose(), timeout=5)
+    export_connection = asynccontextmanager(csv_connection)
+    async with export_connection(database_engine) as connection:
+        with pytest.raises(asyncpg.UndefinedColumnError):
+            _ = [chunk async for chunk in stream(connection, text("SELECT missing_column"))]
+    async with export_connection(database_engine) as connection:
+        # Start a transaction as a selection access check would before disconnecting.
+        assert await connection.scalar(text("SHOW transaction_isolation")) == "repeatable read"
+        generator = stream(connection, text("SELECT i FROM generate_series(1,1000000) i"))
+        assert await anext(generator)
+        await asyncio.wait_for(generator.aclose(), timeout=5)
+        assert connection.invalidated
     async with database_engine.connect() as connection:
         assert await connection.scalar(text("SELECT 1")) == 1
 

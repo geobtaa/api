@@ -50,8 +50,8 @@ matching IDs and versions across every page. Check the selected count beside
 **Bulk Actions** before choosing a publication action. There is no confirmation
 dialog. Use **Clear** to start a new selection.
 
-**Bulk Actions** also includes metadata editing and selection review. Checked
-rows can be exported as CSV or deleted after a separate deletion review.
+**Bulk Actions** also includes metadata editing, CSV export and selection review.
+Checked rows can be deleted after a separate deletion review.
 **Bulk edit history** in the page header lists metadata edit previews,
 confirmed edits and reversals. Publication changes appear in Activity.
 
@@ -118,6 +118,20 @@ an Activity entry and a Geoportal refresh request in the same transaction.
 
 Create a search selection with `POST /api/v1/admin/resources/selections`
 using the current query, Set and filters. Include `ids` for selected rows.
+
+## Export selected Resources
+
+Choose **Select all … matches** to include every page, or check individual
+rows to export a subset. Choose **Bulk Actions → Export selected CSV**.
+The all-matches export uses the IDs saved when you selected the results and
+the current metadata for those Resources. **Export filtered CSV** runs the
+current search again, so its results can change after you select Resources.
+
+For a saved selection, use
+`GET /api/v1/admin/resources/csv/export?selection_id={selection_id}&format=geomg`.
+Only the staff member who created the selection can export it. If any member
+is no longer accessible, the download returns 404. Combining a selection ID
+with search criteria or explicit IDs returns 422.
 
 ## Bulk metadata edits
 
