@@ -10,15 +10,16 @@ After a verified full reindex, operators can set `GEOMG_PROJECTION_BASELINE_END`
 
 ## Resource publication
 
-Choose **Draft**, **Published** or **Unpublished** directly from a search
-result's state dropdown or use the actions in the Resource editor.
+Check a search result and open **Bulk Actions**. Under **Publication State**,
+choose **Publish**, **Unpublish** or **Set as Draft**. You can also use the
+actions in the Resource editor.
 State changes apply immediately. Only Published appears on the Geoportal.
 **Updating the Geoportal** indicates a pending search and detail refresh.
 
 Source and Set pages show the publication counts of their managed Resources.
-On the Resources page, filter by **Publication state** and use **Publication
-for all matches** across pages, or check individual rows to change just those
-Resources. Choose a target and use the button showing the affected count.
+On the Resources page, check multiple rows or use **Select all matching
+Resources** to target the full search across pages. The Bulk Actions menu
+shows the scope of the change.
 
 Publishing checks required descriptive metadata. Staff may correct published
 legacy records with missing fields if they preserve every populated required

@@ -32,3 +32,39 @@ export function usePublicationChange() {
     });
   };
 }
+
+export type PublicationSummary = {
+  counts: Partial<Record<PublicationState, number>>;
+  excluded: number;
+  revision: string;
+};
+type Result = { target: PublicationState; changed: number };
+
+export function useGroupPublicationChange() {
+  const receipt = useRef<{ url: string; body: string; key: string } | null>(
+    null
+  );
+  return async (url: string, revision: string, target: PublicationState) => {
+    const body = JSON.stringify({ target, revision });
+    if (receipt.current?.body !== body || receipt.current.url !== url)
+      receipt.current = { url, body, key: crypto.randomUUID() };
+    const result = await request<Result>(url, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-GEOMG-Request': '1',
+        'Idempotency-Key': receipt.current.key,
+      },
+      body,
+    });
+    const message =
+      result.changed.toLocaleString() +
+      (result.changed === 1 ? ' Resource' : ' Resources') +
+      (result.target === 'draft'
+        ? ' moved to draft.'
+        : ' ' + result.target + '.') +
+      ' Geoportal refresh queued.';
+    receipt.current = null;
+    return message;
+  };
+}

@@ -1,15 +1,8 @@
-import { useState } from 'react';
-import { ApiError } from '../api';
-import type { Resource } from './ResourcePages';
 import { ActionButton } from '../ui/controls';
 import { ui } from '../ui/styles';
 import type { ResourceDetailData } from './ResourceEditor';
 
-import {
-  publicationActions,
-  usePublicationChange,
-  type PublicationState,
-} from './publication';
+import { publicationActions, type PublicationState } from './publication';
 
 const projectionMessages = {
   pending: 'Updating the Geoportal…',
@@ -62,87 +55,26 @@ export function ResourcePublication({
   );
 }
 
-export function ResultPublication({
-  item,
-  onSaved,
-  reload,
+export function PublicationBadge({
+  state,
+  blocker,
 }: {
-  item: Resource;
-  onSaved: (saved: Resource) => void;
-  reload: () => void;
+  state: string;
+  blocker?: string | null;
 }) {
-  const savePublication = usePublicationChange();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<ApiError | null>(null);
-  const targets = item.publication_targets;
-  const stale = error?.code === 'stale_version';
+  if (!state) return null;
   const color =
-    item.publication_state === 'published'
-      ? 'bg-success-soft text-success'
-      : 'bg-surface-muted text-text-secondary';
-  if (!targets?.length)
-    return (
-      <span
-        title={item.publication_blocker ?? undefined}
-        className={`shrink-0 rounded px-2 py-0.5 text-xs font-semibold ${color}`}
-      >
-        {item.publication_state}
-      </span>
-    );
-  async function change(target: PublicationState) {
-    if (busy || !targets?.includes(target)) return;
-    setError(null);
-    setBusy(true);
-    try {
-      onSaved(await savePublication(item, target));
-    } catch (e) {
-      setError(
-        e instanceof ApiError
-          ? e
-          : new ApiError('Could not change publication.')
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
+    state === 'published'
+      ? 'bg-success'
+      : state === 'unpublished'
+        ? 'bg-danger'
+        : 'bg-text-secondary';
   return (
-    <>
-      <select
-        aria-label={`Publication state for ${item.metadata.dct_title_s} (${item.id})`}
-        className={`form-select ml-auto shrink-0 cursor-pointer rounded-md border-border py-1 pr-8 pl-2 text-xs font-semibold hover:border-active focus:ring-active disabled:cursor-wait disabled:opacity-60 ${color}`}
-        disabled={busy || stale}
-        value={item.publication_state}
-        onChange={(event) =>
-          void change(event.target.value as PublicationState)
-        }
-      >
-        {[...targets, item.publication_state].sort().map((state) => (
-          <option key={state} value={state}>
-            {busy && state === item.publication_state
-              ? 'Saving…'
-              : state[0].toUpperCase() + state.slice(1)}
-          </option>
-        ))}
-      </select>
-      {error && (
-        <div
-          role="alert"
-          className="basis-full text-sm text-danger [overflow-wrap:anywhere]"
-        >
-          {error.message}
-          {stale && (
-            <ActionButton
-              className={ui.textAction}
-              onClick={() => {
-                setError(null);
-                reload();
-              }}
-            >
-              Refresh results
-            </ActionButton>
-          )}
-        </div>
-      )}
-    </>
+    <span
+      title={blocker ?? undefined}
+      className={`shrink-0 rounded px-2 py-0.5 text-xs font-semibold text-white ${color}`}
+    >
+      {state.charAt(0).toUpperCase() + state.slice(1)}
+    </span>
   );
 }

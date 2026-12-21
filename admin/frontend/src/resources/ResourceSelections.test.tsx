@@ -5,9 +5,14 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
+import { useState } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ResourceSelectionPage, SaveSelection } from './ResourceSelections';
+import {
+  ResourceSelectionPage,
+  SaveSelection,
+  type SavedSelection,
+} from './ResourceSelections';
 
 import * as features from '../config/features';
 
@@ -17,6 +22,30 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+function SelectionToolbar({
+  selected = [],
+  total = 1005,
+  onPublished = vi.fn(),
+}: {
+  selected?: string[];
+  total?: number;
+  onPublished?: (message: string) => void;
+}) {
+  const [saved, save] = useState<SavedSelection | null>(null);
+  return (
+    <SaveSelection
+      allMatches={saved}
+      selectAll={save}
+      q="County"
+      setId="scope"
+      filters='{"provider":["University"]}'
+      total={total}
+      selected={selected}
+      canPublishGroup
+      onPublished={onPublished}
+    />
+  );
+}
 it('saves all matching predicates with an idempotent retry', async () => {
   const fetch = vi
     .fn()
@@ -25,12 +54,7 @@ it('saves all matching predicates with an idempotent retry', async () => {
   vi.stubGlobal('fetch', fetch);
   render(
     <MemoryRouter>
-      <SaveSelection
-        q="County"
-        setId="scope"
-        filters='{"provider":["University"]}'
-        total={1005}
-      />
+      <SelectionToolbar />
     </MemoryRouter>
   );
   fireEvent.click(
@@ -154,7 +178,7 @@ it('submits the saved selection with a stable key after a lost response', async 
 });
 
 it.each([
-  { selected: [], label: 'all 31 matches', total: 31 },
+  { selected: [], label: 'All 31 matches', total: 31 },
   { selected: ['two', 'one'], label: '2 selected', total: 2 },
 ])(
   'applies publication to $label with the current search constraints',
@@ -174,32 +198,33 @@ it.each([
     const onPublished = vi.fn();
     render(
       <MemoryRouter>
-        <SaveSelection
-          q="County"
-          setId="scope"
-          filters='{"provider":["University"]}'
+        <SelectionToolbar
           total={31}
           selected={selected}
           onPublished={onPublished}
         />
       </MemoryRouter>
     );
+    if (!selected.length) {
+      expect(
+        screen.queryByRole('button', { name: 'Bulk Actions' })
+      ).not.toBeInTheDocument();
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Select all 31 matching Resources' })
+      );
+    }
     fireEvent.click(
-      screen.getByRole('button', { name: 'Publication for ' + label })
+      await screen.findByRole('button', { name: 'Bulk Actions' })
     );
-    const selector = await screen.findByRole('combobox', {
-      name: 'New publication state',
-    });
+    const publish = await screen.findByRole('button', { name: 'Publish' });
+    expect(screen.getByText(label, { exact: false })).toBeVisible();
     expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
       q: 'County',
       set_id: 'scope',
       filters: { provider: ['University'] },
       ...(selected.length && { ids: ['one', 'two'] }),
     });
-    fireEvent.change(selector, { target: { value: 'published' } });
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Publish (' + (total - 1) + ')' })
-    );
+    fireEvent.click(publish);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     await waitFor(() => expect(onPublished).toHaveBeenCalledOnce());
     expect(fetch.mock.calls[2][0]).toBe(

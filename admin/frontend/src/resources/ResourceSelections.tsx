@@ -1,4 +1,5 @@
-import { GroupPublication } from './GroupPublication';
+import { BulkPublicationMenu } from './BulkPublicationMenu';
+import type { Resource } from './ResourcePages';
 import { showWorkManagement } from '../config/features';
 import { resourcePath } from '../urlIds';
 import { ui } from '../ui/styles';
@@ -8,7 +9,13 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { request } from '../sets/api';
 
 const base = '/api/v1/admin/resources/selections';
+export type SavedSelection = { selection_id: string; total: number };
+
 export function SaveSelection({
+  allMatches,
+  selectAll,
+  single,
+  canPublishGroup,
   q,
   setId,
   filters,
@@ -17,59 +24,53 @@ export function SaveSelection({
   selected = [],
   onPublished,
 }: {
+  allMatches: SavedSelection | null;
+  selectAll: (value: SavedSelection | null) => void;
+  single?: Resource;
+  canPublishGroup?: boolean;
   q: string;
   setId: string;
   filters: string;
   total: number;
   bulk?: boolean;
   selected?: string[];
-  onPublished?: (text: string) => void;
+  onPublished: (text: string) => void;
 }) {
   const navigate = useNavigate();
   const retry = useRef<{ body: string; key: string } | null>(null);
-  const [publication, setPublication] = useState<{
-    selection_id: string;
-    total: number;
-  } | null>(null);
-  const [saved, setSaved] = useState<{
-    selection_id: string;
-    total: number;
-  } | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  async function snapshot(
-    action: 'save' | 'edit-all' | 'edit-selected' | 'publication'
-  ) {
+  async function saveSelection(checked: boolean) {
+    const body = JSON.stringify({
+      q,
+      set_id: setId || null,
+      filters: filters ? JSON.parse(filters) : {},
+      ...(checked && {
+        ids: [...selected].sort(),
+      }),
+    });
+    if (retry.current?.body !== body)
+      retry.current = { body, key: crypto.randomUUID() };
+    const selection = await request<SavedSelection>(base, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-GEOMG-Request': '1',
+        'Idempotency-Key': retry.current.key,
+      },
+      body,
+    });
+    retry.current = null;
+    return selection;
+  }
+
+  async function snapshot(action: 'save' | 'edit-all' | 'edit-selected') {
     if (action === 'edit-selected' && !selected.length) return;
     setBusy(true);
     setError('');
     try {
-      const body = JSON.stringify({
-        q,
-        set_id: setId || null,
-        filters: filters ? JSON.parse(filters) : {},
-        ...((action === 'edit-selected' ||
-          (action === 'publication' && selected.length > 0)) && {
-          ids: [...selected].sort(),
-        }),
-      });
-      if (retry.current?.body !== body)
-        retry.current = { body, key: crypto.randomUUID() };
-      const selection = await request<{ selection_id: string; total: number }>(
-        base,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-GEOMG-Request': '1',
-            'Idempotency-Key': retry.current.key,
-          },
-          body,
-        }
-      );
-      retry.current = null;
-      if (action === 'publication') setPublication(selection);
-      else if (action === 'save') setSaved(selection);
+      const selection = await saveSelection(action === 'edit-selected');
+      if (action === 'save') selectAll(selection);
       else
         navigate(`/resources/selections/${selection.selection_id}/bulk-edit`);
     } catch (failure) {
@@ -83,6 +84,24 @@ export function SaveSelection({
       className="mb-4 flex flex-wrap items-center gap-2"
       aria-label="Select matching Resources"
     >
+      {single?.publication_targets?.length ||
+      (canPublishGroup && (selected.length > 1 || allMatches?.total)) ? (
+        <BulkPublicationMenu
+          single={single}
+          count={allMatches?.total ?? selected.length}
+          allMatches={!!allMatches}
+          getSelection={() =>
+            allMatches ? Promise.resolve(allMatches) : saveSelection(true)
+          }
+          onPublished={onPublished}
+        />
+      ) : (
+        single?.publication_blocker && (
+          <span className="text-text-secondary">
+            {single.publication_blocker}
+          </span>
+        )
+      )}
       {bulk && (
         <ActionButton
           className={selected.length ? ui.secondary : ui.primary}
@@ -101,26 +120,18 @@ export function SaveSelection({
           Edit {selected.length.toLocaleString()} selected
         </ActionButton>
       )}
-      {onPublished && !publication && (
-        <ActionButton
-          disabled={busy}
-          onClick={() => void snapshot('publication')}
-        >
-          Publication for{' '}
-          {selected.length
-            ? selected.length.toLocaleString() + ' selected'
-            : 'all ' +
-              total.toLocaleString() +
-              (total === 1 ? ' match' : ' matches')}
-        </ActionButton>
-      )}
-      {saved ? (
-        <p role="status">
-          {saved.total} Resource versions selected.{' '}
-          <Link to={`/resources/selections/${saved.selection_id}`}>
+      {allMatches ? (
+        <>
+          <Link to={`/resources/selections/${allMatches.selection_id}`}>
             Review saved selection
           </Link>
-        </p>
+          <ActionButton
+            className={ui.textAction}
+            onClick={() => selectAll(null)}
+          >
+            Clear selection
+          </ActionButton>
+        </>
       ) : (
         <ActionButton
           className={ui.secondary}
@@ -131,17 +142,6 @@ export function SaveSelection({
             ? 'Saving selection…'
             : `Select all ${total} matching Resources`}
         </ActionButton>
-      )}
-      {publication && (
-        <GroupPublication
-          url={base + '/' + publication.selection_id + '/publication'}
-          scope={
-            publication.total.toLocaleString() +
-            (selected.length ? ' selected' : ' matching Resources')
-          }
-          onChanged={onPublished}
-          onClose={() => setPublication(null)}
-        />
       )}
       {error && <p role="alert">{error}</p>}
     </section>

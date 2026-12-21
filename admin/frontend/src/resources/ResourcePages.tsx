@@ -6,9 +6,9 @@ import { resourcePath, resourceApiPath, decodeId } from '../urlIds';
 import { ui } from '../ui/styles';
 import { TextInput, ActionButton } from '../ui/controls';
 import { useEffect, useState } from 'react';
-import { SaveSelection } from './ResourceSelections';
+import { SaveSelection, type SavedSelection } from './ResourceSelections';
 import { ValidateSelection } from '../jobs/Jobs';
-import { ResultPublication } from './ResourcePublication';
+import { PublicationBadge } from './ResourcePublication';
 import type { PublicationState } from './publication';
 import { ResourceThumbnail } from './ResourceThumbnail';
 import { ResourceFacets } from './ResourceFacets';
@@ -154,14 +154,9 @@ export function ResourceList() {
           <ResourceResults
             key={`${setId}:${q}:${offset}:${filters}`}
             revision={revision}
-            onRowChange={() => {
-              setMessage('');
-              setRevision((v) => v + 1);
-            }}
             onPublished={(text) => {
               setMessage(text);
               setRevision((v) => v + 1);
-              if (offset) setParams({ ...scope, q });
             }}
             q={q}
             filters={filters}
@@ -210,10 +205,8 @@ function ResourceResults({
   changePage,
   onPublished,
   revision,
-  onRowChange,
 }: {
   revision: number;
-  onRowChange: () => void;
   q: string;
   filters: string;
   setId: string;
@@ -222,6 +215,11 @@ function ResourceResults({
   onPublished: (text: string) => void;
 }) {
   const [selected, setSelected] = useState<string[]>([]);
+  const [allMatches, setAllMatches] = useState<SavedSelection | null>(null);
+  function selectRows(ids: string[]) {
+    setAllMatches(null);
+    setSelected(ids);
+  }
   const [page, setPage] = useState<Page | null>(null);
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -269,8 +267,10 @@ function ResourceResults({
     <>
       <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm [&>section]:mb-0 [&>section_p]:m-0 [&_button]:px-3 [&_button]:py-1.5 [&_button]:text-sm">
         <p role="status" className="m-0 whitespace-nowrap">
-          {page.total.toLocaleString()} Resources · {selected.length} selected
-          on page
+          {page.total.toLocaleString()} Resources ·{' '}
+          {allMatches
+            ? `${allMatches.total.toLocaleString()} selected across pages`
+            : `${selected.length} selected on page`}
         </p>
         {page.can_create && (
           <Link
@@ -282,15 +282,22 @@ function ResourceResults({
         )}
         {page.can_select && page.total > 0 && (
           <SaveSelection
-            key={JSON.stringify([revision, selected])}
-            onPublished={
-              page.can_publish
-                ? (message) => {
-                    setSelected([]);
-                    onPublished(message);
-                  }
+            key={JSON.stringify([revision, selected, allMatches?.selection_id])}
+            allMatches={allMatches}
+            selectAll={(selection) => {
+              setSelected([]);
+              setAllMatches(selection);
+            }}
+            single={
+              selected.length === 1
+                ? page.items.find((item) => item.id === selected[0])
                 : undefined
             }
+            canPublishGroup={page.can_publish}
+            onPublished={(message) => {
+              selectRows([]);
+              onPublished(message);
+            }}
             q={q}
             setId={setId}
             filters={filters}
@@ -357,7 +364,7 @@ function ResourceResults({
                   page.items.length > 0 && selected.length === page.items.length
                 }
                 onChange={(event) =>
-                  setSelected(
+                  selectRows(
                     event.target.checked
                       ? page.items.map((item) => item.id)
                       : []
@@ -400,7 +407,7 @@ function ResourceResults({
                     type="checkbox"
                     checked={selected.includes(item.id)}
                     onChange={(event) =>
-                      setSelected(
+                      selectRows(
                         event.target.checked
                           ? [...selected, item.id]
                           : selected.filter((id) => id !== item.id)
@@ -409,32 +416,20 @@ function ResourceResults({
                   />
                   <ResourceThumbnail key={item.id} id={item.id} />
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5 sm:min-h-24">
-                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                    <div className="flex items-baseline gap-2">
                       <span className="shrink-0 text-xs text-text-muted tabular-nums">
                         {(offset + index + 1).toLocaleString()}.
                       </span>
                       <Link
-                        className="min-w-0 flex-1 basis-28 text-base font-semibold leading-snug text-active [overflow-wrap:anywhere] hover:underline sm:truncate"
+                        className="min-w-0 text-base font-semibold leading-snug text-active [overflow-wrap:anywhere] hover:underline sm:truncate"
                         title={String(metadata.dct_title_s)}
                         to={`${resourcePath(item.id)}${browseParams.size ? `?${browseParams}` : ''}`}
                       >
                         {String(metadata.dct_title_s)}
                       </Link>
-                      <ResultPublication
-                        item={item}
-                        reload={onRowChange}
-                        onSaved={(saved) => {
-                          setPage(
-                            (current) =>
-                              current && {
-                                ...current,
-                                items: current.items.map((row) =>
-                                  row.id === saved.id ? saved : row
-                                ),
-                              }
-                          );
-                          onRowChange();
-                        }}
+                      <PublicationBadge
+                        state={item.publication_state}
+                        blocker={item.publication_blocker}
                       />
                     </div>
                     {context.length > 0 && (

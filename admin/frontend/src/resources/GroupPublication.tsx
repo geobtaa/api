@@ -1,37 +1,33 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { request } from '../api';
 import { ActionButton, SelectControl } from '../ui/controls';
 import { ui } from '../ui/styles';
-import { publicationActions, type PublicationState } from './publication';
-
-type Summary = {
-  counts: Partial<Record<PublicationState, number>>;
-  excluded: number;
-  revision: string;
-};
-type Result = { target: PublicationState; changed: number };
+import {
+  useGroupPublicationChange,
+  type PublicationSummary,
+  publicationActions,
+  type PublicationState,
+} from './publication';
 
 export function GroupPublication({
   url,
   scope,
   onChanged,
-  onClose,
 }: {
   url: string;
   scope: string;
   onChanged?: (message: string) => void;
-  onClose?: () => void;
 }) {
-  const [summary, setSummary] = useState<Summary | null>(null);
+  const [summary, setSummary] = useState<PublicationSummary | null>(null);
   const [target, setTarget] = useState<PublicationState | ''>('');
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(0);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
-  const receipt = useRef<{ body: string; key: string } | null>(null);
+  const saveGroup = useGroupPublicationChange();
   useEffect(() => {
     let active = true;
-    request<Summary>(url)
+    request<PublicationSummary>(url)
       .then((result) => {
         if (active) setSummary(result);
       })
@@ -55,33 +51,14 @@ export function GroupPublication({
   const affected = target ? total - (counts[target] ?? 0) : 0;
   async function change() {
     if (!summary || !target || !affected || busy) return;
-    const body = JSON.stringify({ target, revision: summary.revision });
-    if (receipt.current?.body !== body)
-      receipt.current = { body, key: crypto.randomUUID() };
     setBusy(true);
     setStatus('');
     setError('');
     try {
-      const result = await request<Result>(url, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-GEOMG-Request': '1',
-          'Idempotency-Key': receipt.current.key,
-        },
-        body,
-      });
-      const message =
-        result.changed.toLocaleString() +
-        (result.changed === 1 ? ' Resource' : ' Resources') +
-        (result.target === 'draft'
-          ? ' moved to draft.'
-          : ' ' + result.target + '.') +
-        ' Geoportal refresh queued.';
-      receipt.current = null;
+      const message = await saveGroup(url, summary.revision, target);
       setStatus(message);
       onChanged?.(message);
-      if (!onClose) refresh();
+      refresh();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -154,19 +131,13 @@ export function GroupPublication({
               )}
             </>
           )}
-          {onClose ? (
-            <ActionButton disabled={busy} onClick={onClose}>
-              Close
-            </ActionButton>
-          ) : (
-            <ActionButton
-              className={ui.textAction}
-              disabled={busy}
-              onClick={refresh}
-            >
-              Refresh counts
-            </ActionButton>
-          )}
+          <ActionButton
+            className={ui.textAction}
+            disabled={busy}
+            onClick={refresh}
+          >
+            Refresh counts
+          </ActionButton>
         </div>
       </div>
       {status && (

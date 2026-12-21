@@ -1,10 +1,12 @@
 # GEOMG Resource publication
 
-On the Resources page, use the state dropdown next to a title to change
-just that Resource. Checked rows do not affect the action. A read-only badge
-appears when no change is available. The results and facet counts refresh
-after saving, so a Resource that no longer matches the filters disappears
-from the list.
+On the Resources page, each result has a badge showing its saved state.
+Draft is gray, Published is green and Unpublished is red. Check a result,
+open **Bulk Actions** and choose **Publish**, **Unpublish** or **Set as Draft**
+under **Publication State**. The action saves immediately and uses the
+individual Resource permissions when one row is checked. Results and facet
+counts refresh after saving. A Resource that no longer matches the filters
+disappears from the list.
 
 The Resource editor shows the saved publication state above the metadata tabs.
 Save edits before changing the state. Each action applies immediately to the
@@ -31,11 +33,11 @@ covers its current Resources. A Source covers the Resources managed by its
 current Sets. The action leaves Source and Set status unchanged and has no
 effect on future additions.
 
-On the Resources page, search or filter by **Publication state**. With no
-boxes checked, **Publication for all matches** saves all matching IDs and
-versions across pages. Check rows to target only the selected Resources.
-Choose the new state, then click the action showing the number of changes.
-There is no confirmation dialog.
+On the Resources page, search or filter by **Publication state**. Check
+multiple rows or use **Select page** to target the current page. To include
+all pages, choose **Select all matching Resources**. GEOMG saves the matching
+IDs and versions. Check the scope in **Bulk Actions** before choosing a
+publication action. There is no confirmation dialog.
 
 Group changes require the Resource permissions above plus
 `resources:bulk-update`, `sets:read` and `sources:read`. Source actions require

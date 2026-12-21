@@ -296,7 +296,12 @@ it('keeps the filter visible if its Set label cannot load', async () => {
   expect(screen.getByRole('link', { name: 'source-1' })).toBeInTheDocument();
 });
 
-const changeState = { name: 'Publication state for Historic map (map/1)' };
+const bulkActions = { name: 'Bulk Actions' };
+function chooseAction(name: string) {
+  fireEvent.click(screen.getByRole('button', bulkActions));
+  fireEvent.click(screen.getByRole('button', { name }));
+}
+
 const draft = {
   ...resource,
   publication_targets: ['published', 'unpublished'],
@@ -308,7 +313,7 @@ const live = {
   publication_targets: ['draft', 'unpublished'],
 };
 
-it('changes only the chosen row in place, keeping the current page and other checked rows', async () => {
+it('shows colored badges and applies a Bulk Actions command to only the checked row without bulk permission', async () => {
   let item = draft;
   const other = {
     ...resource,
@@ -338,16 +343,38 @@ it('changes only the chosen row in place, keeping the current page and other che
       <ResourceList />
     </MemoryRouter>
   );
-  const state = await screen.findByRole('combobox', changeState);
-  expect(state).toHaveValue('draft');
-  expect(screen.getByTitle('Suppressed')).toHaveTextContent('draft');
-  expect(screen.getAllByRole('combobox')).toHaveLength(1);
+  expect((await screen.findAllByText('Draft'))[0]).toHaveClass(
+    'bg-text-secondary'
+  );
+  expect(screen.getByTitle('Suppressed')).toHaveTextContent('Draft');
+  expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', bulkActions)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/2' }));
-  fireEvent.change(state, { target: { value: 'published' } });
-  expect(state).toBeDisabled();
-  await waitFor(() => expect(state).toHaveValue('published'));
+  expect(screen.queryByRole('button', bulkActions)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/2' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/1' }));
+  const menu = screen.getByRole('button', bulkActions);
+  fireEvent.click(menu);
+  const commands = within(
+    screen.getByRole('group', { name: 'Publication State' })
+  );
+  expect(commands.getAllByRole('button').map((b) => b.textContent)).toEqual([
+    'Publish',
+    'Unpublish',
+    'Set as Draft',
+  ]);
+  expect(commands.getByRole('button', { name: 'Set as Draft' })).toBeDisabled();
+  fireEvent.keyDown(menu, { key: 'Escape' });
+  expect(
+    screen.queryByRole('group', { name: 'Publication State' })
+  ).not.toBeInTheDocument();
+  chooseAction('Publish');
+  expect(await screen.findByText('Published')).toHaveClass('bg-success');
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  expect(screen.getByRole('checkbox', { name: 'Select map/2' })).toBeChecked();
+  expect(
+    screen.getByRole('checkbox', { name: 'Select map/1' })
+  ).not.toBeChecked();
+  expect(screen.queryByRole('button', bulkActions)).not.toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Historic map' })).toHaveAttribute(
     'href',
     '/resources/~bWFwLzE?q=map&offset=25'
@@ -378,7 +405,13 @@ it('refreshes filtered results after changing publication and drops rows that no
         rows = [];
         return ok({ ...draft, lock_version: 3 });
       }
-      return ok({ items: rows, total: rows.length, offset: 0, limit: 25 });
+      return ok({
+        can_select: true,
+        items: rows,
+        total: rows.length,
+        offset: 0,
+        limit: 25,
+      });
     })
   );
   render(
@@ -391,9 +424,10 @@ it('refreshes filtered results after changing publication and drops rows that no
       <ResourceList />
     </MemoryRouter>
   );
-  const select = await screen.findByRole('combobox', changeState);
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/1' }));
-  fireEvent.change(select, { target: { value: 'draft' } });
+  fireEvent.click(
+    await screen.findByRole('checkbox', { name: 'Select map/1' })
+  );
+  chooseAction('Set as Draft');
   expect(await screen.findByText(/No Resources match/)).toBeVisible();
   expect(screen.getByText('0 Resources · 0 selected on page')).toBeVisible();
 });
@@ -411,7 +445,13 @@ it('keeps the saved state on a failed row update and reloads a stale version', a
         { status: 409 }
       );
     }
-    return ok({ items: [item], total: 1, offset: 0, limit: 25 });
+    return ok({
+      can_select: true,
+      items: [item],
+      total: 1,
+      offset: 0,
+      limit: 25,
+    });
   });
   vi.stubGlobal('fetch', fetch);
   render(
@@ -419,19 +459,21 @@ it('keeps the saved state on a failed row update and reloads a stale version', a
       <ResourceList />
     </MemoryRouter>
   );
-  const select = await screen.findByRole('combobox', changeState);
+  fireEvent.click(
+    await screen.findByRole('checkbox', { name: 'Select map/1' })
+  );
   fetch.mockRejectedValueOnce(new Error('offline'));
-  fireEvent.change(select, { target: { value: 'unpublished' } });
+  chooseAction('Unpublish');
   expect(await screen.findByRole('alert')).toHaveTextContent('retry');
-  expect(select).toHaveValue('draft');
-  fireEvent.change(select, { target: { value: 'unpublished' } });
+  expect(screen.getByText('Draft')).toBeVisible();
+  chooseAction('Unpublish');
   const refresh = await screen.findByRole('button', {
     name: 'Refresh results',
   });
-  expect(select).toBeDisabled();
+  expect(screen.getByRole('button', bulkActions)).toBeDisabled();
   const writes = fetch.mock.calls.filter(([, opts]) => opts?.method === 'PUT');
   expect(writes[0][1]?.headers).toEqual(writes[1][1]?.headers);
   fireEvent.click(refresh);
-  await waitFor(() => expect(select).toHaveValue('published'));
-  expect(select).toBeEnabled();
+  expect(await screen.findByText('Published')).toBeVisible();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
