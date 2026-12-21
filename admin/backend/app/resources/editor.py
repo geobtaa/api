@@ -14,6 +14,7 @@ from app.identity.actors import actor_identity
 from app.resources.create import can_create
 from app.resources.distributions import save_links
 from app.resources.models import distributions, projection_requests, resources
+from app.resources.projection import carry_pending_removal
 from app.resources.schemas import PublicationChange, ResourceDetailResponse
 from app.resources.search import resource_visible
 from app.resources.service import (
@@ -206,24 +207,29 @@ def validate_fields(command):
         raise DomainError(422, "required_field", "Title cannot be cleared")
 
 
+def publication_problems(row):
+    problems = []
+    for name in sorted(PUBLICATION_REQUIRED):
+        value = row[name]
+        entries = value if isinstance(value, list) else [value]
+        choices = SCHEMA["properties"][name].get("enum", [])
+        if not entries or any(not entry or not entry.strip() for entry in entries):
+            problems.append(LABELS.get(name, name))
+        elif choices and value not in choices:
+            problems.append(f"{LABELS[name]} ({' or '.join(choices)})")
+    return problems
+
+
 def prepare_publication(actor, row, command):
     if row["lock_version"] != command.lock_version:
         raise DomainError(409, "stale_version", "This Resource changed. Review the latest version.")
-    target, blocker = publication_options(actor, row, row["set_status"])
-    if command.target != target:
+    targets, blocker = publication_options(actor, row, row["set_status"])
+    if command.target not in targets:
         raise DomainError(
             409, "read_only", blocker or "This publication transition is unavailable."
         )
     if command.target == "published":
-        problems = []
-        for name in sorted(PUBLICATION_REQUIRED):
-            value = row[name]
-            entries = value if isinstance(value, list) else [value]
-            choices = SCHEMA["properties"][name].get("enum", [])
-            if not entries or any(not entry or not entry.strip() for entry in entries):
-                problems.append(LABELS.get(name, name))
-            elif choices and value not in choices:
-                problems.append(f"{LABELS[name]} ({' or '.join(choices)})")
+        problems = publication_problems(row)
         if problems:
             raise DomainError(
                 422,
@@ -457,6 +463,8 @@ async def edit(
                     resource_id=identifier, resource_version=row["lock_version"] + 1
                 )
             )
+        else:
+            await carry_pending_removal(connection, [identifier])
         # Read on the same transaction so success evidence and the saved view agree.
         result = jsonable_encoder(await detail(engine, actor, identifier, connection=connection))
         await connection.execute(

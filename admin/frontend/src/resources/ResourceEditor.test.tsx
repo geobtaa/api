@@ -48,11 +48,11 @@ function setup({
     publication_blocker: canPublish
       ? null
       : 'You need published-edit permission to change publication.',
-    publication_target: canPublish
+    publication_targets: canPublish
       ? published
-        ? 'unpublished'
-        : 'published'
-      : null,
+        ? ['draft', 'unpublished']
+        : ['published', 'unpublished']
+      : [],
     publication_state: published ? 'published' : 'draft',
   };
   const saved = vi.fn();
@@ -82,8 +82,12 @@ function setup({
         ...current,
         lock_version: current.lock_version + 1,
         publication_state: target,
-        publication_target:
-          target === 'published' ? 'unpublished' : 'published',
+        publication_targets:
+          target === 'published'
+            ? ['draft', 'unpublished']
+            : target === 'draft'
+              ? ['published', 'unpublished']
+              : ['draft', 'published'],
         projection_status: target === 'published' ? 'pending' : 'removed',
       };
       return ok(current);
@@ -487,26 +491,18 @@ it.each([
   }
 );
 
-it('confirms the saved version, updates publication controls and reports removal', async () => {
+it('changes the saved publication state immediately without a dialog', async () => {
   const { fetch, saved } = setup({ canPublish: true });
   await ready();
   const publish = screen.getByRole('button', { name: 'Publish' });
   fireEvent.click(publish);
-  const dialog = screen.getByRole('dialog', { name: 'Publish this Resource?' });
-  expect(within(dialog).getByText('Original title')).toBeVisible();
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-  expect(
-    fetch.mock.calls.filter(([url]) => url.endsWith('/publication'))
-  ).toHaveLength(0);
-  fireEvent.click(publish);
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm publish' }));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(await screen.findByText('Resource published.')).toBeVisible();
   expect(screen.getByText('Updating the Geoportal…')).toBeVisible();
   expect(
     screen.getByRole('button', { name: 'Preview published changes' })
   ).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Unpublish' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm unpublish' }));
   expect(await screen.findByText('Removed from the Geoportal')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled();
   expect(screen.getByLabelText('Title (required)')).toBeEnabled();
@@ -516,14 +512,17 @@ it('confirms the saved version, updates publication controls and reports removal
       lock_version: 3,
     })
   );
+  fireEvent.click(screen.getByRole('button', { name: 'Move to draft' }));
+  expect(await screen.findByText('Resource moved to draft.')).toBeVisible();
   const changes = fetch.mock.calls.filter(([url]) =>
     url.endsWith('/publication')
   );
   expect(
     changes.map(([, options]) => JSON.parse(String(options?.body)))
   ).toEqual([
-    { lock_version: 1, target: 'published', confirmed: true },
-    { lock_version: 2, target: 'unpublished', confirmed: true },
+    { lock_version: 1, target: 'published' },
+    { lock_version: 2, target: 'unpublished' },
+    { lock_version: 3, target: 'draft' },
   ]);
   for (const [url, options] of changes) {
     expect(url).toMatch(/resources\/~bWFwLzE\/publication$/);
@@ -554,7 +553,6 @@ it('keeps unsaved metadata out of publication and recovers from a stale version'
     }),
   } as Response);
   fireEvent.click(publish);
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm publish' }));
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'Resource changed'
   );
@@ -563,7 +561,7 @@ it('keeps unsaved metadata out of publication and recovers from a stale version'
     ok({
       ...initial,
       lock_version: 3,
-      publication_target: 'unpublished',
+      publication_targets: ['draft', 'unpublished'],
       publication_state: 'published',
     })
   );
@@ -587,7 +585,6 @@ it('retries the same unpublish request and waits for verified removal', async ()
   await ready();
   const withdraw = () => {
     fireEvent.click(screen.getByRole('button', { name: 'Unpublish' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm unpublish' }));
   };
   fetch.mockRejectedValueOnce(new Error('offline'));
   withdraw();
@@ -595,7 +592,7 @@ it('retries the same unpublish request and waits for verified removal', async ()
   const withdrawn = {
     ...initial,
     publication_state: 'unpublished',
-    publication_target: 'published',
+    publication_targets: ['draft', 'published'],
     lock_version: 2,
   };
   fetch.mockResolvedValueOnce(

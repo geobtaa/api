@@ -12,6 +12,7 @@ import { ApiError, request } from '../sets/api';
 import { DiscardDialog } from '../ui/DiscardDialog';
 import { type Resource } from './ResourcePages';
 import { ResourcePublication } from './ResourcePublication';
+import type { PublicationState } from './publication';
 import { ResourceRelationships } from './ResourceRelationships';
 
 export type Distribution = {
@@ -21,7 +22,7 @@ export type Distribution = {
 };
 export type ResourceDetailData = Resource & {
   editable?: boolean;
-  publication_target?: 'published' | 'unpublished' | null;
+  publication_targets?: PublicationState[];
   publication_blocker?: string | null;
   projection_status?: 'pending' | 'live' | 'removed' | null;
   distributions?: Distribution[];
@@ -196,7 +197,11 @@ function EditorForm({
     if (busy) return 'Saving…';
     if (dirty) return 'Unsaved changes';
     if (saved === 'publication')
-      return published ? 'Resource published.' : 'Resource unpublished.';
+      return base.publication_state === 'draft'
+        ? 'Resource moved to draft.'
+        : published
+          ? 'Resource published.'
+          : 'Resource unpublished.';
     if (saved === 'metadata') {
       if (!published) return `Saved version ${base.lock_version}.`;
       return base.projection_status === 'live'
@@ -214,12 +219,12 @@ function EditorForm({
       'Idempotency-Key': receipt.current.key,
     };
   }
-  async function changePublication() {
-    if (!base.publication_target || dirty || busy || latest) return;
+  async function changePublication(target: PublicationState) {
+    if (!base.publication_targets?.includes(target) || dirty || busy || latest)
+      return;
     const body = JSON.stringify({
       lock_version: base.lock_version,
-      target: base.publication_target,
-      confirmed: true,
+      target,
     });
     setBusy(true);
     setError(null);
@@ -241,7 +246,7 @@ function EditorForm({
       setError(
         caught instanceof ApiError
           ? caught
-          : new ApiError('Could not confirm the publication change.')
+          : new ApiError('Could not change publication.')
       );
     } finally {
       setBusy(false);
@@ -355,7 +360,7 @@ function EditorForm({
         item={base}
         dirty={dirty}
         disabled={busy || !!latest || error?.code === 'stale_version'}
-        confirm={changePublication}
+        change={changePublication}
       />
       {!editable && <p className={ui.notice}>Read-only metadata.</p>}
       {error && (

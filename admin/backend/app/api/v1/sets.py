@@ -5,6 +5,7 @@ from pydantic import PlainValidator, ValidationError
 
 from app.api.dependencies import Database, RequestKey, mutation_header
 from app.auth import Actor, can_delete_catalog, require_permissions
+from app.resources import group_publication
 from app.sets import membership, service, state
 from app.sets.curation import ActivityType
 from app.sets.schemas import (
@@ -43,6 +44,7 @@ async def contract(actor: Reader):
     """Current staff capabilities and server-owned form constraints; writes reauthorize."""
     service.authorize(actor)
     return {
+        "can_publish": group_publication.allowed(actor),
         "can_delete": can_delete_catalog(actor, "sets"),
         "create": actor.set_ids is None
         and {service.CREATE, service.SOURCE_USE}.issubset(actor.permissions),
@@ -233,3 +235,33 @@ async def history(
 ):
     """Read staff-only Set evidence, ordered by occurrence time and ID descending."""
     return await service.history(database, actor, set_id, offset, limit)
+
+
+@router.get(
+    "/{set_id}/publication",
+    response_model=group_publication.PublicationSummary,
+    operation_id="sets_publication_summary",
+    summary="Count Set Resources by publication state",
+)
+async def publication_summary(set_id: SetID, actor: Reader, database: Database):
+    return await group_publication.preview(database, actor, "sets", set_id)
+
+
+@router.put(
+    "/{set_id}/publication",
+    response_model=group_publication.GroupPublicationResult,
+    dependencies=[Depends(mutation_header)],
+    operation_id="sets_change_publication",
+    summary="Change publication for eligible Resources in a Set",
+)
+async def change_group_publication(
+    set_id: SetID,
+    command: group_publication.GroupPublicationChange,
+    request: Request,
+    database: Database,
+    key: RequestKey,
+    actor: Reader,
+):
+    return await group_publication.change(
+        database, actor, "sets", set_id, command, key, request.app.state.settings.app_version
+    )

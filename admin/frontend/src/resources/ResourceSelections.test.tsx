@@ -152,3 +152,63 @@ it('submits the saved selection with a stable key after a lost response', async 
     selection_id: 'saved',
   });
 });
+
+it.each([
+  { selected: [], label: 'all 31 matches', total: 31 },
+  { selected: ['two', 'one'], label: '2 selected', total: 2 },
+])(
+  'applies publication to $label with the current search constraints',
+  async ({ selected, label, total }) => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(json({ selection_id: 'saved', total }))
+      .mockResolvedValueOnce(
+        json({
+          counts: { draft: total - 1, published: 1 },
+          revision: 'snapshot',
+          excluded: 0,
+        })
+      )
+      .mockResolvedValueOnce(json({ changed: total - 1, target: 'published' }));
+    vi.stubGlobal('fetch', fetch);
+    const onPublished = vi.fn();
+    render(
+      <MemoryRouter>
+        <SaveSelection
+          q="County"
+          setId="scope"
+          filters='{"provider":["University"]}'
+          total={31}
+          selected={selected}
+          onPublished={onPublished}
+        />
+      </MemoryRouter>
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Publication for ' + label })
+    );
+    const selector = await screen.findByRole('combobox', {
+      name: 'New publication state',
+    });
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
+      q: 'County',
+      set_id: 'scope',
+      filters: { provider: ['University'] },
+      ...(selected.length && { ids: ['one', 'two'] }),
+    });
+    fireEvent.change(selector, { target: { value: 'published' } });
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Publish (' + (total - 1) + ')' })
+    );
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => expect(onPublished).toHaveBeenCalledOnce());
+    expect(fetch.mock.calls[2][0]).toBe(
+      '/api/v1/admin/resources/selections/saved/publication'
+    );
+    expect(fetch.mock.calls[2][1].method).toBe('PUT');
+    expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({
+      revision: 'snapshot',
+      target: 'published',
+    });
+  }
+);

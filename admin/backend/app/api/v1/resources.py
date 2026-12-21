@@ -16,6 +16,7 @@ from app.resources import (
     csv_io,
     distribution_csv,
     editor,
+    group_publication,
     intake,
     relationships,
     search,
@@ -108,6 +109,7 @@ async def index(
     result["can_delete"] = can_delete_catalog(actor, "resources")
     result["can_create"] = create.can_create(actor)
     result["can_bulk_edit"] = editor.can_bulk_edit(actor)
+    result["can_publish"] = group_publication.allowed(actor)
     result["can_select"] = actor.kind == "user"
     result["can_validate"] = actor.kind == "user" and {
         "jobs:submit",
@@ -677,7 +679,7 @@ async def associate(
     response_model=ResourceDetailResponse,
     dependencies=[Depends(mutation_header)],
     operation_id="resources_change_publication",
-    summary="Publish or unpublish a saved Resource",
+    summary="Change a saved Resource’s publication state",
 )
 async def change_publication(
     command: PublicationChange,
@@ -687,7 +689,7 @@ async def change_publication(
     resource_id: ResourceID,
     key: RequestKey,
 ):
-    """Confirm the target state for the reviewed version. Requires published-edit access."""
+    """Change the publication state of the saved version. Requires published-edit access."""
     saved = await editor.edit(
         database, actor, resource_id, command, key, request.app.state.settings.app_version
     )
@@ -750,3 +752,39 @@ async def confirm_published_edit(
     if request.app.state.settings.app_env == "dev2":
         return await editor.wait_for_public_read(database, saved)
     return saved
+
+
+@router.get(
+    "/selections/{selection_id}/publication",
+    response_model=group_publication.PublicationSummary,
+    operation_id="selections_publication_summary",
+    summary="Count selected Resources by publication state",
+)
+async def publication_summary(selection_id: UUID, actor: Reader, database: Database):
+    return await group_publication.preview(database, actor, "selections", selection_id)
+
+
+@router.put(
+    "/selections/{selection_id}/publication",
+    response_model=group_publication.GroupPublicationResult,
+    dependencies=[Depends(mutation_header)],
+    operation_id="selections_change_publication",
+    summary="Change publication for selected Resources",
+)
+async def change_group_publication(
+    selection_id: UUID,
+    command: group_publication.GroupPublicationChange,
+    request: Request,
+    database: Database,
+    key: RequestKey,
+    actor: Reader,
+):
+    return await group_publication.change(
+        database,
+        actor,
+        "selections",
+        selection_id,
+        command,
+        key,
+        request.app.state.settings.app_version,
+    )

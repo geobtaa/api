@@ -1,19 +1,43 @@
 # GEOMG Resource publication
 
 The Resource editor shows the saved publication state above the metadata tabs.
-Save any changes before choosing **Publish** or **Unpublish**. The confirmation
-applies only to the version on screen. If another editor saved a newer version,
-load it and review the Resource before confirming again.
+Save edits before changing the state. Each action applies immediately to the
+version on screen. If another editor saved a newer version, load it and review
+the Resource before trying again.
 
-| Saved state | Action | Public effect |
+| State | Action | Public effect |
 | --- | --- | --- |
-| Draft or unpublished | Publish | Make metadata available in Geoportal search and on the Resource page. |
-| Published | Unpublish | Remove the search result and public page. Keep the Resource in GEOMG. |
+| Draft | Move to draft | Return to work in progress and remove any public result and page. |
+| Published | Publish | Make metadata available in Geoportal search and on the Resource page. |
+| Unpublished | Unpublish | Withdraw the search result and public page. Keep the Resource in GEOMG. |
 
+Staff can move between any two of these states. Metadata and Distributions
+are preserved when changing state.
 Publishing metadata does not change access rights to the underlying data.
 Staff need `resources:read`, `resources:update` and `resources:edit-published`
 within the managing Set's scope. The Set must exist and cannot be retired or
 deleted. Suppressed and retired Resources have no publication action.
+
+## Publish groups of Resources
+
+Source and Set detail pages show state counts for eligible Resources. A Set
+covers its current Resources. A Source covers the Resources managed by its
+current Sets. The action leaves Source and Set status unchanged and has no
+effect on future additions.
+
+On the Resources page, search or filter by **Publication state**. With no
+boxes checked, **Publication for all matches** saves all matching IDs and
+versions across pages. Check rows to target only the selected Resources.
+Choose the new state, then click the action showing the number of changes.
+There is no confirmation dialog.
+
+Group changes require the Resource permissions above plus
+`resources:bulk-update`, `sets:read` and `sources:read`. Source actions require
+access to every current Set in that Source. The counts exclude ineligible
+Resources, including those without a current managing Set. Resources already
+in the target state keep their versions. If a version changes or a record
+fails the publication checks, nothing changes. Refresh the counts or select
+the search results again after resolving the problem.
 
 ## Required metadata
 
@@ -33,7 +57,7 @@ missing metadata before republishing.
 
 ## Staff API
 
-`GET /api/v1/admin/resources/{resource_id}` returns `publication_target` and
+`GET /api/v1/admin/resources/{resource_id}` returns `publication_targets` and
 `publication_blocker`. When a transition is available, send the target and
 reviewed version to `PUT /api/v1/admin/resources/{resource_id}/publication`.
 Include `X-GEOMG-Request: 1` and a UUID in `Idempotency-Key`. Reuse that UUID
@@ -42,8 +66,7 @@ only when retrying the same request.
 ```json
 {
   "lock_version": 3,
-  "target": "unpublished",
-  "confirmed": true
+  "target": "unpublished"
 }
 ```
 
@@ -53,3 +76,18 @@ refresh in one transaction. The response contains the updated Resource.
 `projection_status` changes from `pending` to `live` or `removed` after the
 public search and detail checks succeed. A stale version returns HTTP 409.
 Missing required metadata returns HTTP 422 with field labels.
+
+### Group endpoints
+
+Use `GET` on one of the following paths to read eligible state counts,
+the excluded count and a revision. Send `PUT` to the same path with
+`target` and `revision` and the mutation headers above. The result includes
+the target state and the count changed. Each changed Resource receives
+an Activity entry and a Geoportal refresh request in the same transaction.
+
+- `/api/v1/admin/sources/{source_id}/publication`
+- `/api/v1/admin/sets/{set_id}/publication`
+- `/api/v1/admin/resources/selections/{selection_id}/publication`
+
+Create a search selection with `POST /api/v1/admin/resources/selections`
+using the current query, Set and filters. Include `ids` for selected rows.

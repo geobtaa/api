@@ -10,6 +10,7 @@ from app.activity import activity
 from app.domain import DomainError
 from app.identity.actors import actor_identity
 from app.resources.models import projection_requests, resources
+from app.resources.projection import carry_pending_removal
 from app.resources.validation import VOCABULARY
 
 TYPES = {item["name"]: item["id"] for item in VOCABULARY}
@@ -200,6 +201,8 @@ async def record_change(conn, actor, actor_id, r, aid, version, *, update_size):
         await conn.execute(
             insert(projection_requests).values(resource_id=rid, resource_version=revision)
         )
+    else:
+        await carry_pending_removal(conn, [rid])
 
 
 async def edit(conn, actor, aid: UUID, cmd: Edit, version):

@@ -33,6 +33,7 @@ type Page = {
   can_validate?: boolean;
   can_delete?: boolean;
   can_select?: boolean;
+  can_publish?: boolean;
   items: Resource[];
   total: number;
   offset: number;
@@ -44,6 +45,8 @@ export function ResourceList() {
   const q = params.get('q') ?? '';
   const setId = params.get('set_id') ?? '';
   const filters = params.get('filters') ?? '';
+  const [revision, setRevision] = useState(0);
+  const [message, setMessage] = useState('');
   const [showFilters, setShowFilters] = useState(false);
   const scope: Record<string, string> = {
     ...(setId ? { set_id: setId } : {}),
@@ -97,6 +100,7 @@ export function ResourceList() {
           aria-label="Filter Resources"
         >
           <ResourceFacets
+            key={revision}
             {...{ q, setId, filters }}
             change={(value) =>
               setParams({
@@ -138,8 +142,18 @@ export function ResourceList() {
               <ActionButton className={ui.secondary}>Search</ActionButton>
             </div>
           </form>
+          {message && (
+            <p className={ui.notice} role="status">
+              {message}
+            </p>
+          )}
           <ResourceResults
-            key={`${setId}:${q}:${offset}:${filters}`}
+            key={`${setId}:${q}:${offset}:${filters}:${revision}`}
+            onPublished={(text) => {
+              setMessage(text);
+              setRevision((v) => v + 1);
+              if (offset) setParams({ ...scope, q });
+            }}
             q={q}
             filters={filters}
             setId={setId}
@@ -185,12 +199,14 @@ function ResourceResults({
   setId,
   offset,
   changePage,
+  onPublished,
 }: {
   q: string;
   filters: string;
   setId: string;
   offset: number;
   changePage: (value: number) => void;
+  onPublished: (text: string) => void;
 }) {
   const [selected, setSelected] = useState<string[]>([]);
   const [page, setPage] = useState<Page | null>(null);
@@ -249,6 +265,8 @@ function ResourceResults({
         )}
         {page.can_select && page.total > 0 && (
           <SaveSelection
+            key={JSON.stringify(selected)}
+            onPublished={page.can_publish ? onPublished : undefined}
             q={q}
             setId={setId}
             filters={filters}

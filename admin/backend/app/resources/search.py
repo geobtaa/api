@@ -52,6 +52,7 @@ FACETS = {
 # for existing links, scoped navigation, exports, and saved selections.
 SIDEBAR_FACETS = (
     "imports",
+    "publication",
     "resource_class",
     "resource_type",
     "is_harvested",

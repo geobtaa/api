@@ -76,6 +76,7 @@ class ResourceResponse(BaseModel):
 
 
 class ResourcePage(BaseModel):
+    can_publish: bool = False
     can_delete: bool = False
     can_create: bool = False
     can_bulk_edit: bool = False
@@ -87,15 +88,17 @@ class ResourcePage(BaseModel):
     limit: int
 
 
+PublicationState = Literal["draft", "published", "unpublished"]
+
+
 class PublicationChange(BaseModel):
     model_config = ConfigDict(extra="forbid")
     lock_version: int = Field(strict=True, ge=1)
-    target: Literal["published", "unpublished"]
-    confirmed: Literal[True]
+    target: PublicationState
 
 
 class ResourceDetailResponse(ResourceResponse):
-    publication_target: Literal["published", "unpublished"] | None = None
+    publication_targets: list[PublicationState] = []
     can_delete: bool = False
     publication_blocker: str | None = None
     projection_status: Literal["pending", "live", "removed"] | None = None

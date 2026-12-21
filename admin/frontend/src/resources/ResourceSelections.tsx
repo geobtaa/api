@@ -1,3 +1,4 @@
+import { GroupPublication } from './GroupPublication';
 import { showWorkManagement } from '../config/features';
 import { resourcePath } from '../urlIds';
 import { ui } from '../ui/styles';
@@ -14,6 +15,7 @@ export function SaveSelection({
   total,
   bulk = false,
   selected = [],
+  onPublished,
 }: {
   q: string;
   setId: string;
@@ -21,16 +23,23 @@ export function SaveSelection({
   total: number;
   bulk?: boolean;
   selected?: string[];
+  onPublished?: (text: string) => void;
 }) {
   const navigate = useNavigate();
   const retry = useRef<{ body: string; key: string } | null>(null);
+  const [publication, setPublication] = useState<{
+    selection_id: string;
+    total: number;
+  } | null>(null);
   const [saved, setSaved] = useState<{
     selection_id: string;
     total: number;
   } | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  async function snapshot(action: 'save' | 'edit-all' | 'edit-selected') {
+  async function snapshot(
+    action: 'save' | 'edit-all' | 'edit-selected' | 'publication'
+  ) {
     if (action === 'edit-selected' && !selected.length) return;
     setBusy(true);
     setError('');
@@ -39,7 +48,10 @@ export function SaveSelection({
         q,
         set_id: setId || null,
         filters: filters ? JSON.parse(filters) : {},
-        ...(action === 'edit-selected' && { ids: [...selected].sort() }),
+        ...((action === 'edit-selected' ||
+          (action === 'publication' && selected.length > 0)) && {
+          ids: [...selected].sort(),
+        }),
       });
       if (retry.current?.body !== body)
         retry.current = { body, key: crypto.randomUUID() };
@@ -56,7 +68,8 @@ export function SaveSelection({
         }
       );
       retry.current = null;
-      if (action === 'save') setSaved(selection);
+      if (action === 'publication') setPublication(selection);
+      else if (action === 'save') setSaved(selection);
       else
         navigate(`/resources/selections/${selection.selection_id}/bulk-edit`);
     } catch (failure) {
@@ -88,6 +101,19 @@ export function SaveSelection({
           Edit {selected.length.toLocaleString()} selected
         </ActionButton>
       )}
+      {onPublished && !publication && (
+        <ActionButton
+          disabled={busy}
+          onClick={() => void snapshot('publication')}
+        >
+          Publication for{' '}
+          {selected.length
+            ? selected.length.toLocaleString() + ' selected'
+            : 'all ' +
+              total.toLocaleString() +
+              (total === 1 ? ' match' : ' matches')}
+        </ActionButton>
+      )}
       {saved ? (
         <p role="status">
           {saved.total} Resource versions selected.{' '}
@@ -105,6 +131,17 @@ export function SaveSelection({
             ? 'Saving selection…'
             : `Select all ${total} matching Resources`}
         </ActionButton>
+      )}
+      {publication && (
+        <GroupPublication
+          url={base + '/' + publication.selection_id + '/publication'}
+          scope={
+            publication.total.toLocaleString() +
+            (selected.length ? ' selected' : ' matching Resources')
+          }
+          onChanged={onPublished}
+          onClose={() => setPublication(null)}
+        />
       )}
       {error && <p role="alert">{error}</p>}
     </section>

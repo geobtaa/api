@@ -18,6 +18,7 @@ from app.domain import DomainError
 from app.identity.actors import actor_identity
 from app.resources import csv_format, distribution_csv, editor, service, source_membership
 from app.resources.models import distributions, evidence, imports, resources
+from app.resources.projection import carry_pending_removal
 from app.resources.schemas import DistributionEdit, ResourceUpdate
 from app.resources.search import resource_visible
 from app.resources.validation import PUBLICATION_REQUIRED, TYPES, normalize
@@ -728,6 +729,7 @@ async def apply_rows(
                 ),
                 group,
             )
+            await carry_pending_removal(connection, [item["target_id"] for item in group])
         if replace_links:
             await connection.execute(
                 delete(distributions).where(distributions.c.resource_id.in_(replace_links))

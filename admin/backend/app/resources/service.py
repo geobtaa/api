@@ -1,6 +1,7 @@
 import hashlib
 import json
 from contextlib import nullcontext
+from typing import get_args
 from uuid import UUID, uuid4
 
 from fastapi.encoders import jsonable_encoder
@@ -18,6 +19,7 @@ from app.resources.schemas import (
     ImportPreview,
     ImportRequest,
     ImportResult,
+    PublicationState,
     RowOutcome,
 )
 from app.resources.search import resource_visible
@@ -306,18 +308,17 @@ def can_change_publication(actor):
 def publication_options(actor, row, set_status):
     """Expose the same transition and eligibility checks used under the write lock."""
     if not can_change_publication(actor):
-        return None, "You need published-edit permission to change publication."
+        return [], "You need published-edit permission to change publication."
     if not row["set_id"] or row["set_deleted"]:
-        return None, "Assign this Resource to a current Set before changing publication."
+        return [], "Assign this Resource to a current Set before changing publication."
     if set_status == "retired":
-        return None, "Restore the retired Set before changing publication."
+        return [], "Restore the retired Set before changing publication."
     if row["gbl_suppressed_b"]:
-        return None, "Publication cannot change while this Resource is suppressed."
-    if row["publication_state"] in ("draft", "unpublished"):
-        return "published", None
-    if row["publication_state"] == "published":
-        return "unpublished", None
-    return None, "Publication cannot change in this Resource state."
+        return [], "Publication cannot change while this Resource is suppressed."
+    states = get_args(PublicationState)
+    if row["publication_state"] not in states:
+        return [], "Publication cannot change in this Resource state."
+    return [state for state in states if state != row["publication_state"]], None
 
 
 def verified_projection(state):
@@ -362,7 +363,7 @@ async def detail(engine, actor, identifier, connection=None):
             select(sets.c.status).where(sets.c.set_id == row["set_id"])
         )
         projection = None
-        if row["publication_state"] in ("published", "unpublished"):
+        if row["publication_state"] in get_args(PublicationState):
             result = (
                 await connection.execute(
                     select(projection_requests.c.visible_at).where(
@@ -377,10 +378,10 @@ async def detail(engine, actor, identifier, connection=None):
                     if result.visible_at
                     else "pending"
                 )
-        target, blocker = publication_options(actor, row, set_status)
+        targets, blocker = publication_options(actor, row, set_status)
         return {
             **item,
-            "publication_target": target,
+            "publication_targets": targets,
             "publication_blocker": blocker,
             "projection_status": projection,
             "can_delete": can_delete_catalog(actor, "resources"),

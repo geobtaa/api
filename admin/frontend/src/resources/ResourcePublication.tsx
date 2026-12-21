@@ -1,7 +1,8 @@
-import { useRef } from 'react';
 import { ActionButton } from '../ui/controls';
 import { ui } from '../ui/styles';
 import type { ResourceDetailData } from './ResourceEditor';
+
+import { publicationActions, type PublicationState } from './publication';
 
 const projectionMessages = {
   pending: 'Updating the Geoportal…',
@@ -13,16 +14,13 @@ export function ResourcePublication({
   item,
   dirty,
   disabled,
-  confirm,
+  change,
 }: {
   item: ResourceDetailData;
   dirty: boolean;
   disabled: boolean;
-  confirm: () => void;
+  change: (target: PublicationState) => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const publish = item.publication_target === 'published';
-  const action = publish ? 'Publish' : 'Unpublish';
   return (
     <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3 text-sm">
       <span className="font-semibold">Publication</span>
@@ -40,48 +38,19 @@ export function ResourcePublication({
             : item.projection_status &&
               projectionMessages[item.projection_status])}
       </span>
-      {item.publication_target && (
-        <>
+      <div className="ml-auto flex flex-wrap gap-2">
+        {item.publication_targets?.map((target) => (
           <ActionButton
-            className={`ml-auto ${publish ? ui.primary : ui.secondary}`}
+            type="button"
+            key={target}
+            className={target === 'published' ? ui.primary : ui.secondary}
             disabled={disabled || dirty}
-            aria-haspopup="dialog"
-            onClick={() => dialog.current?.showModal()}
+            onClick={() => change(target)}
           >
-            {action}
+            {publicationActions[target]}
           </ActionButton>
-          <dialog
-            ref={dialog}
-            aria-labelledby="publication-heading"
-            className={ui.dialog}
-          >
-            <h2 id="publication-heading">{action} this Resource?</h2>
-            <p className="font-semibold [overflow-wrap:anywhere]">
-              {String(item.metadata.dct_title_s || item.id)}
-            </p>
-            <p>
-              {publish
-                ? 'The saved metadata will appear in Geoportal search results and on a public Resource page.'
-                : 'The Geoportal will remove this Resource from search results and take down its public page. You can still edit it in GEOMG.'}
-            </p>
-            <div className={ui.actions}>
-              <ActionButton onClick={() => dialog.current?.close()}>
-                Cancel
-              </ActionButton>
-              <ActionButton
-                className={ui.primary}
-                disabled={disabled || dirty}
-                onClick={() => {
-                  dialog.current?.close();
-                  confirm();
-                }}
-              >
-                Confirm {action.toLowerCase()}
-              </ActionButton>
-            </div>
-          </dialog>
-        </>
-      )}
+        ))}
+      </div>
     </div>
   );
 }

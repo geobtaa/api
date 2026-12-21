@@ -10,11 +10,14 @@ After a verified full reindex, operators can set `GEOMG_PROJECTION_BASELINE_END`
 
 ## Resource publication
 
-Open a Resource, save any edits, then choose **Publish** or **Unpublish** above
-the metadata tabs. Confirm the Resource title and action. The state badge shows
-what GEOMG saved. **Updating the Geoportal** means the public change is pending.
-Unpublished Resources keep their metadata and Distributions. Staff can edit
-them and publish again.
+Choose **Draft**, **Published** or **Unpublished** for a saved Resource.
+State changes apply immediately. Only Published appears on the Geoportal.
+**Updating the Geoportal** indicates a pending search and detail refresh.
+
+Source and Set pages show the publication counts of their managed Resources.
+On the Resources page, filter by **Publication state** and use **Publication
+for all matches** across pages, or check individual rows to change just those
+Resources. Choose a target and use the button showing the affected count.
 
 Publishing checks required descriptive metadata. Staff may correct published
 legacy records with missing fields if they preserve every populated required

@@ -14,6 +14,7 @@ from app.persistence import actors
 from app.resources import editor, selections
 from app.resources.bulk_models import actions, executions, items, results
 from app.resources.models import resources
+from app.resources.projection import carry_pending_removal
 from app.resources.schemas import ResourceUpdate
 from app.resources.search import resource_visible
 from app.resources.selection_models import selection_items
@@ -267,6 +268,7 @@ async def write_chunk(conn, action, chunk, actor, software_version):
             ),
             params,
         )
+        await carry_pending_removal(conn, [item["target_id"] for item in params])
     if events:
         await conn.execute(insert(activity), events)
     await conn.execute(insert(results), outcomes)
