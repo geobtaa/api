@@ -14,10 +14,23 @@ from app.identity.actors import actor_identity
 from app.resources.create import can_create
 from app.resources.distributions import save_links
 from app.resources.models import distributions, projection_requests, resources
-from app.resources.schemas import ResourceDetailResponse
+from app.resources.schemas import PublicationChange, ResourceDetailResponse
 from app.resources.search import resource_visible
-from app.resources.service import detail, digest
-from app.resources.validation import DESCRIPTIVE_B1G, SCHEMA, TYPES, VOCABULARY, normalize
+from app.resources.service import (
+    can_change_publication,
+    detail,
+    digest,
+    publication_options,
+    verified_projection,
+)
+from app.resources.validation import (
+    DESCRIPTIVE_B1G,
+    PUBLICATION_REQUIRED,
+    SCHEMA,
+    TYPES,
+    VOCABULARY,
+    normalize,
+)
 from app.sets.models import commands, sets
 from app.sets.service import visible
 
@@ -181,6 +194,45 @@ def contract(actor):
     }
 
 
+def validate_fields(command):
+    unknown = (set(command.values) | set(command.clear_fields)) - EDITABLE
+    if unknown:
+        raise DomainError(
+            422, "invalid_fields", "Fields are not editable: " + ", ".join(sorted(unknown))
+        )
+    if set(command.values) & set(command.clear_fields):
+        raise DomainError(422, "ambiguous_clear", "Do not supply and clear the same field")
+    if "dct_title_s" in command.clear_fields:
+        raise DomainError(422, "required_field", "Title cannot be cleared")
+
+
+def prepare_publication(actor, row, command):
+    if row["lock_version"] != command.lock_version:
+        raise DomainError(409, "stale_version", "This Resource changed. Review the latest version.")
+    target, blocker = publication_options(actor, row, row["set_status"])
+    if command.target != target:
+        raise DomainError(
+            409, "read_only", blocker or "This publication transition is unavailable."
+        )
+    if command.target == "published":
+        problems = []
+        for name in sorted(PUBLICATION_REQUIRED):
+            value = row[name]
+            entries = value if isinstance(value, list) else [value]
+            choices = SCHEMA["properties"][name].get("enum", [])
+            if not entries or any(not entry or not entry.strip() for entry in entries):
+                problems.append(LABELS.get(name, name))
+            elif choices and value not in choices:
+                problems.append(f"{LABELS[name]} ({' or '.join(choices)})")
+        if problems:
+            raise DomainError(
+                422,
+                "publication_incomplete",
+                "Before publishing, complete or correct: " + ", ".join(problems),
+            )
+    return {"publication_state": command.target, "b1g_publication_state_s": command.target}
+
+
 async def edit(
     engine,
     actor,
@@ -197,15 +249,16 @@ async def edit(
         raise DomainError(
             403, "permission_denied", "Resource editing requires staff update permission"
         )
-    unknown = (set(command.values) | set(command.clear_fields)) - EDITABLE
-    if unknown:
-        raise DomainError(
-            422, "invalid_fields", "Fields are not editable: " + ", ".join(sorted(unknown))
-        )
-    if set(command.values) & set(command.clear_fields):
-        raise DomainError(422, "ambiguous_clear", "Do not supply and clear the same field")
-    if "dct_title_s" in command.clear_fields:
-        raise DomainError(422, "required_field", "Title cannot be cleared")
+    publication = isinstance(command, PublicationChange)
+    if publication:
+        if not can_change_publication(actor):
+            raise DomainError(
+                403, "permission_denied", "Published Resource editing permission required"
+            )
+        operation = f"resource:publication:{identifier}"
+    else:
+        validate_fields(command)
+        operation = f"{'published-edit' if published else 'resource:update'}:{identifier}"
     payload = command.model_dump(mode="json", exclude_unset=True)
     request_hash = digest(payload)
     async with engine.begin() as connection:
@@ -230,7 +283,11 @@ async def edit(
         row = (
             (
                 await connection.execute(
-                    select(resources, sets.c.status.label("set_status"))
+                    select(
+                        resources,
+                        sets.c.status.label("set_status"),
+                        sets.c.deleted_at.is_not(None).label("set_deleted"),
+                    )
                     .outerjoin(sets, resources.c.set_id == sets.c.set_id)
                     .where(
                         resources.c.id == identifier,
@@ -279,8 +336,7 @@ async def edit(
                 actor_id = await actor_identity(connection, actor)
             criteria = (
                 commands.c.actor_id == actor_id,
-                commands.c.operation
-                == f"{'published-edit' if published else 'resource:update'}:{identifier}",
+                commands.c.operation == operation,
                 commands.c.idempotency_key == key,
             )
             receipt = (
@@ -306,22 +362,28 @@ async def edit(
                 raise DomainError(
                     409, "idempotency_conflict", "This request key was used for another Resource"
                 )
-        old = (
-            (
-                await connection.execute(
-                    select(
-                        distributions.c.distribution_type_id,
-                        distributions.c.url,
-                        distributions.c.label,
+        if publication:
+            values = prepare_publication(actor, row, command)
+            links = None
+        else:
+            old = (
+                (
+                    await connection.execute(
+                        select(
+                            distributions.c.distribution_type_id,
+                            distributions.c.url,
+                            distributions.c.label,
+                        )
+                        .where(distributions.c.resource_id == identifier)
+                        .order_by(distributions.c.position, distributions.c.id)
                     )
-                    .where(distributions.c.resource_id == identifier)
-                    .order_by(distributions.c.position, distributions.c.id)
                 )
+                .mappings()
+                .all()
             )
-            .mappings()
-            .all()
-        )
-        values, links = prepare_changes(row, command, old, published=published)
+            values, links = prepare_changes(
+                row, command, old, published=published, allow_unpublished=True
+            )
         if published:
             candidate = {**row, **values}
             missing = [name for name in SCHEMA["required"] if row[name] and not candidate.get(name)]
@@ -378,12 +440,18 @@ async def edit(
                 details={
                     "resource_id": identifier,
                     "fields": [*sorted(values), *(["distributions"] if links is not None else [])],
-                    "clear_fields": sorted(command.clear_fields),
+                    **(
+                        {"from": row["publication_state"], "to": command.target}
+                        if publication
+                        else {"clear_fields": sorted(command.clear_fields)}
+                    ),
                     "lock_version": row["lock_version"] + 1,
                 },
             )
         )
-        if published:
+        # The projector only claims the current version. An edit immediately after
+        # unpublishing must not strand a pending removal on the previous version.
+        if publication or published or row["publication_state"] == "unpublished":
             await connection.execute(
                 insert(projection_requests).values(
                     resource_id=identifier, resource_version=row["lock_version"] + 1
@@ -394,7 +462,7 @@ async def edit(
         await connection.execute(
             pg_insert(commands).values(
                 actor_id=actor_id,
-                operation=f"{'published-edit' if published else 'resource:update'}:{identifier}",
+                operation=operation,
                 idempotency_key=key,
                 request_hash=request_hash,
                 response=result,
@@ -425,22 +493,24 @@ async def wait_for_public_read(engine, saved, *, timeout=12):
                 if row is None:
                     return result
                 if row.visible_at is not None:
-                    return result.model_copy(update={"projection_status": "live"})
+                    return result.model_copy(
+                        update={"projection_status": verified_projection(result.publication_state)}
+                    )
                 await asyncio.sleep(0.2)
     except TimeoutError, SQLAlchemyError:
         # The metadata and outbox already committed. The UI can resume polling.
         return result
 
 
-def prepare_changes(row, command, old, *, published=False):
+def prepare_changes(row, command, old, *, published=False, allow_unpublished=False):
     """Validate selective changes against a locked row or preview snapshot."""
     if "dct_title_s" in command.clear_fields:
         raise DomainError(422, "required_field", "Title cannot be cleared")
-    if (
-        row["publication_state"] != ("published" if published else "draft")
-        or row["set_status"] == "retired"
-    ):
-        raise DomainError(409, "read_only", "Only drafts in non-retired Sets can be edited")
+    allowed = {"published"} if published else {"draft"}
+    if allow_unpublished and not published:
+        allowed.add("unpublished")
+    if row["publication_state"] not in allowed or row["set_status"] == "retired":
+        raise DomainError(409, "read_only", "This Resource is read-only for this operation")
     if row["lock_version"] != command.lock_version:
         raise DomainError(
             409,

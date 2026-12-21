@@ -522,7 +522,6 @@ function ResourceRecord({ id }: { id: string }) {
           <p className={`${ui.code} !m-0`}>{item.id}</p>
         </div>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-3 text-sm">
-          <span className={ui.badge}>{item.publication_state}</span>
           {item.set_deleted ? (
             <span>{item.set_title} (deleted)</span>
           ) : (

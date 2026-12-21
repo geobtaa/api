@@ -8,7 +8,20 @@ Dev2 uses the private Kithe Bridge for the one-time baseline and watermark catch
 
 After a verified full reindex, operators can set `GEOMG_PROJECTION_BASELINE_END` to the timezone-qualified timestamp of the quiescent catalog snapshot. The projector serves staff edits first, followed by later feed changes. Older requests continue through normal verification.
 
-Staff may correct already-published legacy records while required fields are missing. Each edit must preserve every currently populated required field. New publication requires the full publication metadata.
+## Resource publication
+
+Open a Resource, save any edits, then choose **Publish** or **Unpublish** above
+the metadata tabs. Confirm the Resource title and action. The state badge shows
+what GEOMG saved. **Updating the Geoportal** means the public change is pending.
+Unpublished Resources keep their metadata and Distributions. Staff can edit
+them and publish again.
+
+Publishing checks required descriptive metadata. Staff may correct published
+legacy records with missing fields if they preserve every populated required
+field. They can also unpublish those records before correcting them.
+
+See [Resource publication](../docs/backend/geomg_publication.md) for eligibility,
+required fields and the staff API.
 
 ## Source catalog
 

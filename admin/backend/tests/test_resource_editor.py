@@ -389,3 +389,122 @@ async def test_published_preview_confirmation_and_pending_projection(
     assert (
         await client.post(path + "/published-edits", headers=key, json=confirm)
     ).status_code == 404
+
+
+async def test_publication_round_trip_and_receipts(api, database_engine):
+    from app.resources.models import projection_requests
+
+    client, actors, _, record = await seed(api)
+    path = BASE + "/" + encode_id(record["id"])
+    url = path + "/publication"
+    publish = {"lock_version": 1, "target": "published", "confirmed": True}
+    assert (await client.get(path)).json()["publication_target"] is None
+    assert (await client.put(url, headers=headers(), json=publish)).status_code == 403
+    actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
+    assert (await client.get(path)).json()["publication_target"] == "published"
+    for invalid in ({"confirmed": False}, {"target": "draft"}, {"values": {}}):
+        response = await client.put(url, headers=headers(), json={**publish, **invalid})
+        assert response.status_code == 422
+    incomplete = await client.put(url, headers=headers(), json=publish)
+    assert incomplete.status_code == 422
+    assert incomplete.json()["detail"]["code"] == "publication_incomplete"
+    assert "Licenses" in incomplete.text and "Metadata version" in incomplete.text
+    complete = {
+        "gbl_mdVersion_s": "Aardvark",
+        "dct_language_sm": ["eng"],
+        "dct_accessRights_s": "Restricted",
+        "dct_license_sm": ["https://example.org/license"],
+        "b1g_language_sm": ["English"],
+    }
+    draft = await patch(client, {"lock_version": 1, "values": complete})
+    assert draft.status_code == 200, draft.text
+    stale = await client.put(url, headers=headers(), json=publish)
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "stale_version"
+    publish["lock_version"] = 2
+    key = headers()
+    for _ in range(2):
+        result = await client.put(url, headers=key, json=publish)
+        assert result.status_code == 200, result.text
+        item = result.json()
+        assert item["lock_version"] == 3
+        assert (
+            item["publication_state"] == item["metadata"]["b1g_publication_state_s"] == "published"
+        )
+        assert item["publication_target"] == "unpublished"
+        assert item["projection_status"] == "pending"
+        assert item["distributions"] == draft.json()["distributions"]
+    unpublish = {"lock_version": 3, "target": "unpublished", "confirmed": True}
+    assert (await client.put(url, headers=key, json=unpublish)).status_code == 409
+    result = await client.put(url, headers=headers(), json=unpublish)
+    assert result.status_code == 200, result.text
+    item = result.json()
+    assert item["publication_state"] == item["metadata"]["b1g_publication_state_s"] == "unpublished"
+    assert item["projection_status"] == "pending"
+    assert item["editable"] and item["publication_target"] == "published"
+    edited = await patch(client, {"lock_version": 4, "values": {"dct_title_s": "Revised"}})
+    assert edited.json()["publication_state"] == "unpublished"
+    assert edited.json()["projection_status"] == "pending"
+    again = await client.put(url, headers=headers(), json={**publish, "lock_version": 5})
+    assert again.json()["metadata"]["dct_title_s"] == "Revised"
+    assert again.json()["publication_state"] == "published"
+    async with database_engine.connect() as conn:
+        assert (
+            await conn.scalars(
+                select(projection_requests.c.resource_version).order_by(
+                    projection_requests.c.resource_version
+                )
+            )
+        ).all() == [3, 4, 5, 6]
+        events = await conn.scalars(
+            select(activity.c.details)
+            .where(activity.c.action == "resource.updated")
+            .order_by(activity.c.occurred_at)
+        )
+        assert [(e["from"], e["to"]) for e in events if "from" in e] == [
+            ("draft", "published"),
+            ("published", "unpublished"),
+            ("unpublished", "published"),
+        ]
+    actors[0] = replace(actors[0], set_ids=frozenset())
+    assert (await client.put(url, headers=key, json=publish)).status_code == 404
+
+
+async def test_withdraw_incomplete_legacy_record_and_enforce_scope(api, database_engine):
+    client, actors, _, record = await seed(api)
+    path = BASE + "/" + encode_id(record["id"])
+    url = path + "/publication"
+    unpublish = {"lock_version": 1, "target": "unpublished", "confirmed": True}
+    staff = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
+    async with database_engine.begin() as conn:
+        await conn.execute(update(resources).values(publication_state="published"))
+    for actor in (
+        replace(staff, kind="service_account"),
+        replace(staff, permissions=staff.permissions - {"resources:update"}),
+    ):
+        actors[0] = actor
+        assert (await client.put(url, headers=headers(), json=unpublish)).status_code == 403
+    actors[0] = staff
+    async with database_engine.begin() as conn:
+        await conn.execute(update(sets).values(status="retired"))
+    assert (await client.get(path)).json()["publication_target"] is None
+    assert (await client.put(url, headers=headers(), json=unpublish)).status_code == 409
+    async with database_engine.begin() as conn:
+        await conn.execute(update(sets).values(status="active"))
+    result = await client.put(url, headers=headers(), json=unpublish)
+    assert result.status_code == 200, result.text
+    from app.resources.editor import wait_for_public_read
+    from app.resources.models import projection_requests
+
+    async with database_engine.begin() as conn:
+        await conn.execute(update(projection_requests).values(visible_at=func.now()))
+    assert (
+        await wait_for_public_read(database_engine, result.json())
+    ).projection_status == "removed"
+    assert (await client.get(path)).json()["projection_status"] == "removed"
+    publish = {**unpublish, "lock_version": 2, "target": "published"}
+    assert (await client.put(url, headers=headers(), json=publish)).status_code == 422
+    for change in ({"gbl_suppressed_b": True}, {"gbl_suppressed_b": False, "set_id": None}):
+        async with database_engine.begin() as conn:
+            await conn.execute(update(resources).values(**change))
+        assert (await client.get(path)).json()["publication_target"] is None
+        assert (await client.put(url, headers=headers(), json=publish)).status_code == 409

@@ -20,7 +20,7 @@ from app.resources import csv_format, distribution_csv, editor, service, source_
 from app.resources.models import distributions, evidence, imports, resources
 from app.resources.schemas import DistributionEdit, ResourceUpdate
 from app.resources.search import resource_visible
-from app.resources.validation import SCHEMA, TYPES, normalize
+from app.resources.validation import PUBLICATION_REQUIRED, TYPES, normalize
 from app.sets.models import commands, sets
 from app.sets.schemas import SetID
 from app.sets.service import authorize as authorize_sets
@@ -366,8 +366,7 @@ async def plan_rows(connection, actor, command, rows):
                 record.pop("geomg_v1_source", None)
                 _, _, errors, warnings = normalize(
                     record,
-                    publication_required=set(SCHEMA["required"])
-                    - csv_format.LEGACY_PUBLICATION_FIELDS.keys(),
+                    publication_required=PUBLICATION_REQUIRED,
                     publication_labels=csv_format.LABELS,
                 )
                 if errors:

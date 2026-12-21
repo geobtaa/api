@@ -34,6 +34,7 @@ from app.resources.schemas import (
     ImportPreview,
     ImportRequest,
     ImportResult,
+    PublicationChange,
     PublishedEditPreview,
     ResourceCreate,
     ResourceDetailResponse,
@@ -551,7 +552,7 @@ async def selection_page(
     summary="Get a Resource",
 )
 async def detail(actor: Reader, database: Database, resource_id: ResourceID):
-    """Read canonical draft metadata and separate, immutable import evidence."""
+    """Read canonical Resource metadata and separate, immutable import evidence."""
     return await service.detail(database, actor, resource_id)
 
 
@@ -570,7 +571,7 @@ async def update_resource(
     request: Request,
     resource_id: ResourceID,
 ):
-    """Selectively edit a draft with explicit clears, concurrency, and atomic Activity Log."""
+    """Edit a draft or unpublished Resource with version checks and atomic Activity Log."""
     return await editor.edit(
         database, actor, resource_id, command, key, request.app.state.settings.app_version
     )
@@ -669,6 +670,30 @@ async def associate(
     return await membership.associate(
         database, actor, resource_id, command, key, request.app.state.settings.app_version
     )
+
+
+@router.put(
+    "/{resource_id}/publication",
+    response_model=ResourceDetailResponse,
+    dependencies=[Depends(mutation_header)],
+    operation_id="resources_change_publication",
+    summary="Publish or unpublish a saved Resource",
+)
+async def change_publication(
+    command: PublicationChange,
+    actor: Reader,
+    database: Database,
+    request: Request,
+    resource_id: ResourceID,
+    key: RequestKey,
+):
+    """Confirm the target state for the reviewed version. Requires published-edit access."""
+    saved = await editor.edit(
+        database, actor, resource_id, command, key, request.app.state.settings.app_version
+    )
+    if request.app.state.settings.app_env == "dev2":
+        return await editor.wait_for_public_read(database, saved)
+    return saved
 
 
 @router.post(

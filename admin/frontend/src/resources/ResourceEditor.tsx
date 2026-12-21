@@ -11,6 +11,7 @@ import { Link, useBeforeUnload, useBlocker } from 'react-router';
 import { ApiError, request } from '../sets/api';
 import { DiscardDialog } from '../ui/DiscardDialog';
 import { type Resource } from './ResourcePages';
+import { ResourcePublication } from './ResourcePublication';
 import { ResourceRelationships } from './ResourceRelationships';
 
 export type Distribution = {
@@ -20,7 +21,9 @@ export type Distribution = {
 };
 export type ResourceDetailData = Resource & {
   editable?: boolean;
-  projection_status?: 'pending' | 'live' | null;
+  publication_target?: 'published' | 'unpublished' | null;
+  publication_blocker?: string | null;
+  projection_status?: 'pending' | 'live' | 'removed' | null;
   distributions?: Distribution[];
   source_record: Record<string, unknown> | null;
   import_warnings: string[];
@@ -102,7 +105,7 @@ function EditorForm({
   const [links, setLinks] = useState<Distribution[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
-  const [saved, setSaved] = useState('');
+  const [saved, setSaved] = useState<'metadata' | 'publication' | null>(null);
   const [latest, setLatest] = useState<ResourceDetailData | null>(null);
   const [base, setBase] = useState(item);
   const [preview, setPreview] = useState<{
@@ -122,10 +125,10 @@ function EditorForm({
         if (
           active &&
           current.lock_version === base.lock_version &&
-          current.projection_status === 'live'
+          (current.projection_status === 'live' ||
+            current.projection_status === 'removed')
         ) {
           setBase(current);
-          setSaved('Live on dev2');
         }
       } catch {
         /* Retain the saved status and retry the read. */
@@ -156,7 +159,7 @@ function EditorForm({
   }, [dirty, busy, blocker]);
   function change(name: string, value: unknown) {
     setPreview(null);
-    setSaved('');
+    setSaved(null);
     setClears((old) => old.filter((field) => field !== name));
     setValues((old) => {
       const next = { ...old };
@@ -168,7 +171,7 @@ function EditorForm({
   }
   function clear(name: string) {
     setPreview(null);
-    setSaved('');
+    setSaved(null);
     setValues((old) => {
       const next = { ...old };
       delete next[name];
@@ -182,27 +185,80 @@ function EditorForm({
   }
   function changeLinks(next: Distribution[]) {
     setPreview(null);
-    setSaved('');
+    setSaved(null);
     setLinks(
       JSON.stringify(next) === JSON.stringify(base.distributions ?? [])
         ? null
         : next
     );
   }
+  function saveStatus() {
+    if (busy) return 'Saving…';
+    if (dirty) return 'Unsaved changes';
+    if (saved === 'publication')
+      return published ? 'Resource published.' : 'Resource unpublished.';
+    if (saved === 'metadata') {
+      if (!published) return `Saved version ${base.lock_version}.`;
+      return base.projection_status === 'live'
+        ? 'Live on dev2'
+        : 'Saved · updating dev2';
+    }
+    return `Version ${base.lock_version} · No unsaved changes`;
+  }
+  function mutationHeaders(body: string) {
+    if (receipt.current?.body !== body)
+      receipt.current = { body, key: crypto.randomUUID() };
+    return {
+      'Content-Type': 'application/json',
+      'X-GEOMG-Request': '1',
+      'Idempotency-Key': receipt.current.key,
+    };
+  }
+  async function changePublication() {
+    if (!base.publication_target || dirty || busy || latest) return;
+    const body = JSON.stringify({
+      lock_version: base.lock_version,
+      target: base.publication_target,
+      confirmed: true,
+    });
+    setBusy(true);
+    setError(null);
+    setSaved(null);
+    try {
+      const result = await request<ResourceDetailData>(
+        resourceApiPath(item.id) + '/publication',
+        {
+          method: 'PUT',
+          headers: mutationHeaders(body),
+          body,
+        }
+      );
+      setBase(result);
+      onSaved(result);
+      setPreview(null);
+      setSaved('publication');
+    } catch (caught) {
+      setError(
+        caught instanceof ApiError
+          ? caught
+          : new ApiError('Could not confirm the publication change.')
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
   async function save(event: React.FormEvent) {
     event.preventDefault();
     if (!editable) return;
     setBusy(true);
     setError(null);
-    setSaved('');
+    setSaved(null);
     const body = JSON.stringify({
       lock_version: base.lock_version,
       values,
       clear_fields: clears,
       ...(links !== null ? { distributions: links } : {}),
     });
-    if (receipt.current?.body !== body)
-      receipt.current = { body, key: crypto.randomUUID() };
     try {
       const path = resourceApiPath(item.id);
       if (published && preview?.body !== body) {
@@ -224,11 +280,7 @@ function EditorForm({
         published ? path + '/published-edits' : path,
         {
           method: published ? 'POST' : 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-GEOMG-Request': '1',
-            'Idempotency-Key': receipt.current.key,
-          },
+          headers: mutationHeaders(body),
           body: published
             ? JSON.stringify({
                 confirmed: true,
@@ -245,13 +297,7 @@ function EditorForm({
       setLinks(null);
       setLatest(null);
       setPreview(null);
-      setSaved(
-        published
-          ? result.projection_status === 'live'
-            ? 'Live on dev2'
-            : 'Saved · updating dev2'
-          : `Saved version ${result.lock_version}.`
-      );
+      setSaved('metadata');
     } catch (caught) {
       setError(
         caught instanceof ApiError
@@ -265,7 +311,17 @@ function EditorForm({
   async function loadLatest() {
     setBusy(true);
     try {
-      setLatest(await request<ResourceDetailData>(resourceApiPath(item.id)));
+      const current = await request<ResourceDetailData>(
+        resourceApiPath(item.id)
+      );
+      if (dirty) setLatest(current);
+      else {
+        setBase(current);
+        onSaved(current);
+        setError(null);
+        setPreview(null);
+        receipt.current = null;
+      }
     } catch {
       setError(
         new ApiError(
@@ -280,6 +336,7 @@ function EditorForm({
     if (!latest) return;
     setBase(latest);
     onSaved(latest);
+    setPreview(null);
     if (!keepDraft) {
       setValues({});
       setClears([]);
@@ -294,12 +351,13 @@ function EditorForm({
       className="my-6 min-w-0 rounded-lg border border-border bg-surface shadow-xs"
       aria-label="Compact Resource editor"
     >
-      {!editable && (
-        <p className={ui.notice}>
-          Read-only metadata. Editing requires update permission and a draft in
-          a non-retired Set.
-        </p>
-      )}
+      <ResourcePublication
+        item={base}
+        dirty={dirty}
+        disabled={busy || !!latest || error?.code === 'stale_version'}
+        confirm={changePublication}
+      />
+      {!editable && <p className={ui.notice}>Read-only metadata.</p>}
       {error && (
         <div className={ui.error} role="alert" ref={summary} tabIndex={-1}>
           <h2>Changes need attention</h2>
@@ -323,7 +381,7 @@ function EditorForm({
               disabled={busy}
               onClick={loadLatest}
             >
-              Load latest for comparison
+              {dirty ? 'Load latest for comparison' : 'Load latest version'}
             </ActionButton>
           )}
         </div>
@@ -505,14 +563,7 @@ function EditorForm({
           </fieldset>
         </div>
         <div className="sticky bottom-0 z-20 flex flex-wrap items-center justify-between gap-3 rounded-b-lg border-t border-border bg-surface px-4 py-2 [&_p]:mb-0 [&_p]:text-sm">
-          <p role="status">
-            {busy
-              ? 'Saving…'
-              : saved ||
-                (dirty
-                  ? 'Unsaved changes'
-                  : `Version ${base.lock_version} · No unsaved changes`)}
-          </p>
+          <p role="status">{saveStatus()}</p>
           {preview && (
             <section aria-label="Published edit preview">
               <h3>Review public changes</h3>

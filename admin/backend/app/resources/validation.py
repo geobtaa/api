@@ -6,11 +6,14 @@ from pathlib import Path
 
 from sqlalchemy import ARRAY, JSON, Boolean, Date, DateTime, Integer
 
+from app.resources.csv_format import LEGACY_PUBLICATION_FIELDS
 from app.resources.models import resources
 
 CONTRACT_ROOT = Path(__file__).resolve().parents[2] / "contracts"
 VOCABULARY = json.loads((CONTRACT_ROOT / "distribution_types.json").read_text())
 SCHEMA = json.loads((CONTRACT_ROOT / "ogm-aardvark-btaa.schema.json").read_text())
+# GEOMGv1 administrative fields are import evidence, not staff-entered metadata.
+PUBLICATION_REQUIRED = set(SCHEMA["required"]) - LEGACY_PUBLICATION_FIELDS.keys()
 TYPES = {item["uri"]: item["id"] for item in VOCABULARY}
 # Administrative legacy values survive solely as import evidence.
 DESCRIPTIVE_B1G = {

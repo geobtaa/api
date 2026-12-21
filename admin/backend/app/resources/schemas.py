@@ -87,9 +87,18 @@ class ResourcePage(BaseModel):
     limit: int
 
 
+class PublicationChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    lock_version: int = Field(strict=True, ge=1)
+    target: Literal["published", "unpublished"]
+    confirmed: Literal[True]
+
+
 class ResourceDetailResponse(ResourceResponse):
+    publication_target: Literal["published", "unpublished"] | None = None
     can_delete: bool = False
-    projection_status: Literal["pending", "live"] | None = None
+    publication_blocker: str | None = None
+    projection_status: Literal["pending", "live", "removed"] | None = None
     can_associate: bool = False
     editable: bool = False
     distributions: list["DistributionEdit"] = []

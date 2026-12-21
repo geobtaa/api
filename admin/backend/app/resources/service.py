@@ -295,6 +295,35 @@ async def list_resources(engine, actor, q, offset, limit, set_id=None, filters=N
     return {"items": items, "total": total, "offset": offset, "limit": limit}
 
 
+def can_change_publication(actor):
+    return actor.kind == "user" and {
+        "resources:read",
+        "resources:update",
+        "resources:edit-published",
+    }.issubset(actor.permissions)
+
+
+def publication_options(actor, row, set_status):
+    """Expose the same transition and eligibility checks used under the write lock."""
+    if not can_change_publication(actor):
+        return None, "You need published-edit permission to change publication."
+    if not row["set_id"] or row["set_deleted"]:
+        return None, "Assign this Resource to a current Set before changing publication."
+    if set_status == "retired":
+        return None, "Restore the retired Set before changing publication."
+    if row["gbl_suppressed_b"]:
+        return None, "Publication cannot change while this Resource is suppressed."
+    if row["publication_state"] in ("draft", "unpublished"):
+        return "published", None
+    if row["publication_state"] == "published":
+        return "unpublished", None
+    return None, "Publication cannot change in this Resource state."
+
+
+def verified_projection(state):
+    return "live" if state == "published" else "removed"
+
+
 async def detail(engine, actor, identifier, connection=None):
     async with engine.connect() if connection is None else nullcontext(connection) as connection:
         row = (
@@ -333,7 +362,7 @@ async def detail(engine, actor, identifier, connection=None):
             select(sets.c.status).where(sets.c.set_id == row["set_id"])
         )
         projection = None
-        if row["publication_state"] == "published":
+        if row["publication_state"] in ("published", "unpublished"):
             result = (
                 await connection.execute(
                     select(projection_requests.c.visible_at).where(
@@ -343,9 +372,16 @@ async def detail(engine, actor, identifier, connection=None):
                 )
             ).first()
             if result:
-                projection = "live" if result.visible_at else "pending"
+                projection = (
+                    verified_projection(row["publication_state"])
+                    if result.visible_at
+                    else "pending"
+                )
+        target, blocker = publication_options(actor, row, set_status)
         return {
             **item,
+            "publication_target": target,
+            "publication_blocker": blocker,
             "projection_status": projection,
             "can_delete": can_delete_catalog(actor, "resources"),
             "can_associate": has_permission(actor, "resources:associate")
@@ -355,7 +391,7 @@ async def detail(engine, actor, identifier, connection=None):
             "editable": actor.kind == "user"
             and "resources:update" in actor.permissions
             and (
-                row["publication_state"] == "draft"
+                row["publication_state"] in ("draft", "unpublished")
                 or (
                     row["publication_state"] == "published"
                     and row["set_id"] is not None

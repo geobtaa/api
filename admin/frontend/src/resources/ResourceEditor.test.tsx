@@ -39,11 +39,20 @@ const ok = (data: unknown) => ({ ok: true, json: async () => data });
 function setup({
   editable = true,
   published = false,
+  canPublish = false,
   projectionStatus = 'pending',
 } = {}) {
-  let current = {
+  let current: ResourceDetailData = {
     ...initial,
     editable,
+    publication_blocker: canPublish
+      ? null
+      : 'You need published-edit permission to change publication.',
+    publication_target: canPublish
+      ? published
+        ? 'unpublished'
+        : 'published'
+      : null,
     publication_state: published ? 'published' : 'draft',
   };
   const saved = vi.fn();
@@ -66,6 +75,18 @@ function setup({
         offset,
         limit: 1,
       });
+    }
+    if (url.endsWith('/publication')) {
+      const { target } = JSON.parse(String(options?.body));
+      current = {
+        ...current,
+        lock_version: current.lock_version + 1,
+        publication_state: target,
+        publication_target:
+          target === 'published' ? 'unpublished' : 'published',
+        projection_status: target === 'published' ? 'pending' : 'removed',
+      };
+      return ok(current);
     }
     if (url.endsWith('/published-edits/preview'))
       return ok({
@@ -465,3 +486,138 @@ it.each([
     });
   }
 );
+
+it('confirms the saved version, updates publication controls and reports removal', async () => {
+  const { fetch, saved } = setup({ canPublish: true });
+  await ready();
+  const publish = screen.getByRole('button', { name: 'Publish' });
+  fireEvent.click(publish);
+  const dialog = screen.getByRole('dialog', { name: 'Publish this Resource?' });
+  expect(within(dialog).getByText('Original title')).toBeVisible();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  expect(
+    fetch.mock.calls.filter(([url]) => url.endsWith('/publication'))
+  ).toHaveLength(0);
+  fireEvent.click(publish);
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm publish' }));
+  expect(await screen.findByText('Resource published.')).toBeVisible();
+  expect(screen.getByText('Updating the Geoportal…')).toBeVisible();
+  expect(
+    screen.getByRole('button', { name: 'Preview published changes' })
+  ).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Unpublish' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm unpublish' }));
+  expect(await screen.findByText('Removed from the Geoportal')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled();
+  expect(screen.getByLabelText('Title (required)')).toBeEnabled();
+  expect(saved).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      publication_state: 'unpublished',
+      lock_version: 3,
+    })
+  );
+  const changes = fetch.mock.calls.filter(([url]) =>
+    url.endsWith('/publication')
+  );
+  expect(
+    changes.map(([, options]) => JSON.parse(String(options?.body)))
+  ).toEqual([
+    { lock_version: 1, target: 'published', confirmed: true },
+    { lock_version: 2, target: 'unpublished', confirmed: true },
+  ]);
+  for (const [url, options] of changes) {
+    expect(url).toMatch(/resources\/~bWFwLzE\/publication$/);
+    expect(options?.method).toBe('PUT');
+    expect(options?.headers).toMatchObject({
+      'Idempotency-Key': expect.any(String),
+      'X-GEOMG-Request': '1',
+    });
+  }
+});
+
+it('keeps unsaved metadata out of publication and recovers from a stale version', async () => {
+  const { fetch } = setup({ canPublish: true });
+  await ready();
+  const publish = screen.getByRole('button', { name: 'Publish' });
+  fireEvent.change(screen.getByLabelText('Title (required)'), {
+    target: { value: 'New title' },
+  });
+  expect(publish).toBeDisabled();
+  expect(screen.getByText('Save your changes first.')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+  await screen.findByText('Saved version 2.');
+  fetch.mockResolvedValueOnce({
+    ok: false,
+    status: 409,
+    json: async () => ({
+      detail: { code: 'stale_version', message: 'Resource changed' },
+    }),
+  } as Response);
+  fireEvent.click(publish);
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm publish' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Resource changed'
+  );
+  expect(publish).toBeDisabled();
+  fetch.mockResolvedValueOnce(
+    ok({
+      ...initial,
+      lock_version: 3,
+      publication_target: 'unpublished',
+      publication_state: 'published',
+    })
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Load latest version' }));
+  expect(
+    await screen.findByRole('button', { name: 'Unpublish' })
+  ).toBeEnabled();
+});
+
+it('hides publication actions if the server offers no transition', async () => {
+  setup();
+  await ready();
+  expect(screen.getByText(/need published-edit permission/)).toBeVisible();
+  expect(
+    screen.queryByRole('button', { name: /^(un)?publish$/i })
+  ).not.toBeInTheDocument();
+});
+
+it('retries the same unpublish request and waits for verified removal', async () => {
+  const { fetch } = setup({ canPublish: true, published: true });
+  await ready();
+  const withdraw = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Unpublish' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm unpublish' }));
+  };
+  fetch.mockRejectedValueOnce(new Error('offline'));
+  withdraw();
+  expect(await screen.findByRole('alert')).toHaveTextContent('retry');
+  const withdrawn = {
+    ...initial,
+    publication_state: 'unpublished',
+    publication_target: 'published',
+    lock_version: 2,
+  };
+  fetch.mockResolvedValueOnce(
+    ok({ ...withdrawn, projection_status: 'pending' })
+  );
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    withdraw();
+    await screen.findByText('Updating the Geoportal…');
+    const calls = fetch.mock.calls.filter(([url]) =>
+      url.endsWith('/publication')
+    );
+    expect(calls[0][1]?.headers).toEqual(calls[1][1]?.headers);
+    fetch.mockResolvedValueOnce(
+      ok({ ...withdrawn, projection_status: 'removed' })
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(screen.getByText('Removed from the Geoportal')).toBeVisible();
+    expect(screen.queryByText('Live on the Geoportal')).not.toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+});
