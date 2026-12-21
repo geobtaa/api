@@ -50,6 +50,7 @@ async def test_real_membership_queries_and_document_parity(source, monkeypatch):
     from unittest.mock import AsyncMock
 
     database, _, _ = source
+    monkeypatch.setattr(index, "prepare_index", AsyncMock(return_value=("unused", None)))
     monkeypatch.setattr(index, "get_resource_summaries", AsyncMock(return_value=[]))
     monkeypatch.setattr(index, "get_spatial_facets", AsyncMock(return_value={}))
     monkeypatch.setattr(index, "get_allmaps_overlay_status", AsyncMock(return_value=False))
