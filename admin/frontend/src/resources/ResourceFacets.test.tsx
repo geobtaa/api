@@ -254,6 +254,7 @@ it('switches include/exclude, supports all, and retains selections in exports', 
   const selection = JSON.stringify({
     provider: { include: [], exclude: ['P1'], operator: 'or' },
   });
+  fireEvent.click(screen.getByRole('button', { name: 'Bulk Actions' }));
   for (const name of ['Export selected CSV', 'Export filtered CSV']) {
     expect(screen.getByRole('link', { name }).getAttribute('href')).toContain(
       encodeURIComponent(selection)

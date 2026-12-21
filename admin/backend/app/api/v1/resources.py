@@ -16,6 +16,7 @@ from app.resources import (
     csv_io,
     distribution_csv,
     editor,
+    group_publication,
     intake,
     relationships,
     search,
@@ -34,6 +35,7 @@ from app.resources.schemas import (
     ImportPreview,
     ImportRequest,
     ImportResult,
+    PublicationChange,
     PublishedEditPreview,
     ResourceCreate,
     ResourceDetailResponse,
@@ -107,6 +109,7 @@ async def index(
     result["can_delete"] = can_delete_catalog(actor, "resources")
     result["can_create"] = create.can_create(actor)
     result["can_bulk_edit"] = editor.can_bulk_edit(actor)
+    result["can_publish"] = group_publication.allowed(actor)
     result["can_select"] = actor.kind == "user"
     result["can_validate"] = actor.kind == "user" and {
         "jobs:submit",
@@ -551,7 +554,7 @@ async def selection_page(
     summary="Get a Resource",
 )
 async def detail(actor: Reader, database: Database, resource_id: ResourceID):
-    """Read canonical draft metadata and separate, immutable import evidence."""
+    """Read canonical Resource metadata and separate, immutable import evidence."""
     return await service.detail(database, actor, resource_id)
 
 
@@ -570,7 +573,7 @@ async def update_resource(
     request: Request,
     resource_id: ResourceID,
 ):
-    """Selectively edit a draft with explicit clears, concurrency, and atomic Activity Log."""
+    """Edit a draft or unpublished Resource with version checks and atomic Activity Log."""
     return await editor.edit(
         database, actor, resource_id, command, key, request.app.state.settings.app_version
     )
@@ -671,6 +674,30 @@ async def associate(
     )
 
 
+@router.put(
+    "/{resource_id}/publication",
+    response_model=ResourceDetailResponse,
+    dependencies=[Depends(mutation_header)],
+    operation_id="resources_change_publication",
+    summary="Change a saved Resource’s publication state",
+)
+async def change_publication(
+    command: PublicationChange,
+    actor: Reader,
+    database: Database,
+    request: Request,
+    resource_id: ResourceID,
+    key: RequestKey,
+):
+    """Change the publication state of the saved version. Requires published-edit access."""
+    saved = await editor.edit(
+        database, actor, resource_id, command, key, request.app.state.settings.app_version
+    )
+    if request.app.state.settings.app_env == "dev2":
+        return await editor.wait_for_public_read(database, saved)
+    return saved
+
+
 @router.post(
     "/{resource_id}/published-edits/preview",
     response_model=PublishedEditPreview,
@@ -725,3 +752,39 @@ async def confirm_published_edit(
     if request.app.state.settings.app_env == "dev2":
         return await editor.wait_for_public_read(database, saved)
     return saved
+
+
+@router.get(
+    "/selections/{selection_id}/publication",
+    response_model=group_publication.PublicationSummary,
+    operation_id="selections_publication_summary",
+    summary="Count selected Resources by publication state",
+)
+async def publication_summary(selection_id: UUID, actor: Reader, database: Database):
+    return await group_publication.preview(database, actor, "selections", selection_id)
+
+
+@router.put(
+    "/selections/{selection_id}/publication",
+    response_model=group_publication.GroupPublicationResult,
+    dependencies=[Depends(mutation_header)],
+    operation_id="selections_change_publication",
+    summary="Change publication for selected Resources",
+)
+async def change_group_publication(
+    selection_id: UUID,
+    command: group_publication.GroupPublicationChange,
+    request: Request,
+    database: Database,
+    key: RequestKey,
+    actor: Reader,
+):
+    return await group_publication.change(
+        database,
+        actor,
+        "selections",
+        selection_id,
+        command,
+        key,
+        request.app.state.settings.app_version,
+    )

@@ -5,9 +5,14 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
+import { useState } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ResourceSelectionPage, SaveSelection } from './ResourceSelections';
+import {
+  ResourceSelectionPage,
+  SaveSelection,
+  type SavedSelection,
+} from './ResourceSelections';
 
 import * as features from '../config/features';
 
@@ -17,6 +22,32 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+function SelectionToolbar({
+  selected = [],
+  total = 1005,
+  onPublished = vi.fn(),
+}: {
+  selected?: string[];
+  total?: number;
+  onPublished?: (message: string) => void;
+}) {
+  const [saved, save] = useState<SavedSelection | null>(null);
+  return (
+    <SaveSelection
+      allMatches={saved}
+      selectAll={save}
+      q="County"
+      setId="scope"
+      filters='{"provider":["University"]}'
+      total={total}
+      selected={selected}
+      paged
+      canSelect
+      canPublishGroup
+      onPublished={onPublished}
+    />
+  );
+}
 it('saves all matching predicates with an idempotent retry', async () => {
   const fetch = vi
     .fn()
@@ -25,22 +56,17 @@ it('saves all matching predicates with an idempotent retry', async () => {
   vi.stubGlobal('fetch', fetch);
   render(
     <MemoryRouter>
-      <SaveSelection
-        q="County"
-        setId="scope"
-        filters='{"provider":["University"]}'
-        total={1005}
-      />
+      <SelectionToolbar />
     </MemoryRouter>
   );
   fireEvent.click(
-    screen.getByRole('button', { name: 'Select all 1005 matching Resources' })
+    screen.getByRole('button', { name: 'Select all 1,005 matches' })
   );
   await screen.findByRole('alert');
   fireEvent.click(screen.getByRole('button'));
   expect(
-    await screen.findByRole('link', { name: 'Review saved selection' })
-  ).toHaveAttribute('href', '/resources/selections/saved');
+    await screen.findByRole('button', { name: 'Clear selection' })
+  ).toBeVisible();
   expect(fetch.mock.calls[0][1].headers['Idempotency-Key']).toBe(
     fetch.mock.calls[1][1].headers['Idempotency-Key']
   );
@@ -152,3 +178,64 @@ it('submits the saved selection with a stable key after a lost response', async 
     selection_id: 'saved',
   });
 });
+
+it.each([
+  { selected: [], label: 'All 31 matches', total: 31 },
+  { selected: ['two', 'one'], label: '2 selected', total: 2 },
+])(
+  'applies publication to $label with the current search constraints',
+  async ({ selected, total }) => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(json({ selection_id: 'saved', total }))
+      .mockResolvedValueOnce(
+        json({
+          counts: { draft: total - 1, published: 1 },
+          revision: 'snapshot',
+          excluded: 0,
+        })
+      )
+      .mockResolvedValueOnce(json({ changed: total - 1, target: 'published' }));
+    vi.stubGlobal('fetch', fetch);
+    const onPublished = vi.fn();
+    render(
+      <MemoryRouter>
+        <SelectionToolbar
+          total={31}
+          selected={selected}
+          onPublished={onPublished}
+        />
+      </MemoryRouter>
+    );
+    if (!selected.length) {
+      expect(
+        screen.queryByRole('button', { name: 'Bulk Actions' })
+      ).not.toBeInTheDocument();
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Select all 31 matches' })
+      );
+    }
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Bulk Actions' })
+    );
+    const publish = await screen.findByRole('button', { name: 'Publish' });
+    expect(publish).toBeEnabled();
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
+      q: 'County',
+      set_id: 'scope',
+      filters: { provider: ['University'] },
+      ...(selected.length && { ids: ['one', 'two'] }),
+    });
+    fireEvent.click(publish);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => expect(onPublished).toHaveBeenCalledOnce());
+    expect(fetch.mock.calls[2][0]).toBe(
+      '/api/v1/admin/resources/selections/saved/publication'
+    );
+    expect(fetch.mock.calls[2][1].method).toBe('PUT');
+    expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({
+      revision: 'snapshot',
+      target: 'published',
+    });
+  }
+);

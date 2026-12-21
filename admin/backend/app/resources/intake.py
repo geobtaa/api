@@ -18,6 +18,7 @@ from app.persistence import actors
 from app.resources import csv_io, service
 from app.resources.intake_models import batches, drafts, events
 from app.resources.models import resources
+from app.resources.projection import queue_projections
 from app.sets.membership import complete_intake_assignments
 from app.sets.models import commands
 from app.sets.schemas import SetID
@@ -208,6 +209,7 @@ async def import_pending_batches(connection):
                 uuid4(),
                 "intake_02",
                 intake_batch_id=upload["id"],
+                enqueue=False,  # intake_02 predates the projection queue.
             )
             numbers = [r["row"] for r in report["items"] if r["outcome"] == "created"]
             if numbers:
@@ -445,6 +447,7 @@ async def assign(engine, actor, batch_id, command, key=None, software_version=No
                     updated_at=func.clock_timestamp(),
                 )
             )
+            await queue_projections(connection, identifiers)
             await complete_intake_assignments(connection, identifiers)
             for item in group:
                 item["outcome"] = "assigned"

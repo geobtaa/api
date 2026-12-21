@@ -1,3 +1,4 @@
+import { GroupPublication } from '../resources/GroupPublication';
 import { CatalogDeletion } from '../ui/CatalogDeletion';
 import { encodeId, decodeId } from '../urlIds';
 import { DetailTabs } from '../ui/DetailTabs';
@@ -33,6 +34,7 @@ export function SourcePage({
   mode?: 'detail' | 'edit' | 'create';
 }) {
   const { sourceId: routeKey } = useParams();
+  const [publicationRevision, setPublicationRevision] = useState(0);
   const sourceId = decodeId(routeKey ?? '');
   const [params] = useSearchParams();
   return (
@@ -109,6 +111,19 @@ export function SourcePage({
                         )}
                       </div>
                     </header>
+                    {contract.can_publish && (
+                      <GroupPublication
+                        key={item.source_id}
+                        scope="Resources across this Source’s Sets"
+                        url={
+                          sourceBase +
+                          '/' +
+                          encodeURIComponent(item.source_id) +
+                          '/publication'
+                        }
+                        onChanged={() => setPublicationRevision((v) => v + 1)}
+                      />
+                    )}
                     <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
                       <div className="min-w-0">
                         <section
@@ -207,7 +222,7 @@ export function SourcePage({
                             label: 'Browse Resources',
                             content: contract.resource_read ? (
                               <SourceResources
-                                key={`resources:${item.source_id}`}
+                                key={`resources:${item.source_id}:${publicationRevision}`}
                                 id={item.source_id}
                               />
                             ) : (

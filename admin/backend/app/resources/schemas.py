@@ -64,6 +64,9 @@ class CreatedResource(BaseModel):
     id: str
 
 
+PublicationState = Literal["draft", "published", "unpublished"]
+
+
 class ResourceResponse(BaseModel):
     set_deleted: bool = False
     source_id: str | None = Field(description="Derived from the managing Set when assigned.")
@@ -71,11 +74,14 @@ class ResourceResponse(BaseModel):
     set_id: SetID | None
     set_title: str | None
     publication_state: str
+    publication_targets: list[PublicationState] = []
+    publication_blocker: str | None = None
     lock_version: int
     metadata: dict[str, Any]
 
 
 class ResourcePage(BaseModel):
+    can_publish: bool = False
     can_delete: bool = False
     can_create: bool = False
     can_bulk_edit: bool = False
@@ -87,9 +93,15 @@ class ResourcePage(BaseModel):
     limit: int
 
 
+class PublicationChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    lock_version: int = Field(strict=True, ge=1)
+    target: PublicationState
+
+
 class ResourceDetailResponse(ResourceResponse):
     can_delete: bool = False
-    projection_status: Literal["pending", "live"] | None = None
+    projection_status: Literal["pending", "live", "unlisted"] | None = None
     can_associate: bool = False
     editable: bool = False
     distributions: list["DistributionEdit"] = []

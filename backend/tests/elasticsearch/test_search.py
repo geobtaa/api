@@ -1572,3 +1572,28 @@ def test_non_dates_do_not_add_accession_range(query):
     assert _accession_day_query(query) is None
     clause = str(_build_all_fields_query(query))
     assert all(field not in clause for field in ACCESSION_DATE_FIELDS)
+
+
+@pytest.mark.parametrize("key", ["include_filters", "fq"])
+def test_exact_import_filter_allows_unlisted_but_not_deleted_retired_or_suppressed(key):
+    params = SearchParams(query="", **{key: {"import_id": ["batch-1"]}})
+    plan = SearchQueryBuilder(
+        params, params.criteria(), SearchFacetSelection({}, ())
+    )._build_filters()
+    assert {"terms": {"import_id.keyword": ["batch-1"]}} in plan.filter_clauses
+    assert {
+        "terms": {"publication_state": ["published", "draft", "unpublished"]}
+    } in plan.filter_clauses
+    assert {"bool": {"must_not": [{"exists": {"field": "deleted_at"}}]}} in plan.filter_clauses
+    assert public_visibility_filter_clauses()[1] in plan.filter_clauses
+
+
+@pytest.mark.parametrize("values", [[], [""], [" "], ["*"], None])
+def test_empty_or_excluded_import_id_does_not_reveal_unlisted(values):
+    params = SearchParams(
+        query="", include_filters={"import_id": values}, exclude_filters={"import_id": ["42"]}
+    )
+    plan = SearchQueryBuilder(
+        params, params.criteria(), SearchFacetSelection({}, ())
+    )._build_filters()
+    assert {"term": {"publication_state": "published"}} in plan.filter_clauses

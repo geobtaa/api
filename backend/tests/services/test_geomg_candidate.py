@@ -61,18 +61,20 @@ async def test_visible_requires_current_detail_search_and_index(monkeypatch):
         base_url="http://candidate", transport=httpx.MockTransport(response)
     ) as client:
         es.get.return_value = {"_source": {"lock_version": 2}}
-        assert not await projector.visible(client, "record", 3, published=True, searchable=True)
+        assert not await projector.visible(client, "record", 3, accessible=True, listed=True)
         es.get.return_value = {"_source": {"lock_version": 3}}
-        assert await projector.visible(client, "record", 3, published=True, searchable=True)
-        assert not await projector.visible(client, "record", 4, published=True, searchable=True)
+        assert await projector.visible(client, "record", 3, accessible=True, listed=True)
+        assert not await projector.visible(client, "record", 4, accessible=True, listed=True)
 
 
 @pytest.mark.asyncio
-async def test_public_catalog_hides_drafts_before_serving_resource_routes(monkeypatch):
+async def test_resource_links_allow_unlisted_records_but_keep_collections_published_only(
+    monkeypatch,
+):
     from contextlib import asynccontextmanager
 
-    from fastapi import FastAPI
-    from sqlalchemy import Column, Integer, MetaData, String, Table, create_engine
+    from fastapi import FastAPI, Request
+    from sqlalchemy import Boolean, Column, Integer, MetaData, String, Table, create_engine
 
     from app.api.v1.endpoint_modules import resources as routes
 
@@ -82,6 +84,8 @@ async def test_public_catalog_hides_drafts_before_serving_resource_routes(monkey
         Column("id", String, primary_key=True),
         Column("publication_state", String),
         Column("lock_version", Integer),
+        Column("deleted_at", String),
+        Column("gbl_suppressed_b", Boolean),
     )
     monkeypatch.setattr(routes, "resources", table)
     monkeypatch.setattr(routes, "GEOMG_V2_ENABLED", True)
@@ -95,6 +99,17 @@ async def test_public_catalog_hides_drafts_before_serving_resource_routes(monkey
                 for state in ("published", "draft", "unpublished", "retired")
             ],
         )
+        conn.execute(
+            table.insert().values(id="deleted", publication_state="unpublished", deleted_at="today")
+        )
+        conn.execute(
+            table.insert().values(id="suppressed", publication_state="draft", gbl_suppressed_b=True)
+        )
+        assert set(conn.scalars(routes.direct_catalog_query(table.c.id))) == {
+            "published",
+            "draft",
+            "unpublished",
+        }
         assert conn.scalars(routes.public_catalog_query(table.c.id)).all() == ["published"]
 
         @asynccontextmanager
@@ -103,13 +118,64 @@ async def test_public_catalog_hides_drafts_before_serving_resource_routes(monkey
 
         monkeypatch.setattr(routes, "get_async_session", session)
         app = FastAPI()
+        from app.main import CrossOriginHeadersMiddleware
+
+        monkeypatch.setenv("SEARCH_ENGINE_INDEXING_ENABLED", "true")
+        app.add_middleware(CrossOriginHeadersMiddleware)
         app.include_router(routes.router)
+
+        @app.get("/visibility/{id}")
+        async def link(request: Request):
+            await routes.require_visible_resource(request)
+            return {"ok": True}
+
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app), base_url="http://test"
         ) as client:
+            for state in ("draft", "unpublished"):
+                result = await client.get("/visibility/" + state)
+                assert result.status_code == 200
+                assert "noindex, nofollow" in result.headers["X-Robots-Tag"]
+            assert "X-Robots-Tag" not in (await client.get("/visibility/published")).headers
             for path in (
-                "/resources/draft",
+                "/resources/deleted",
                 "/resources/retired/links",
-                "/resources/unpublished/metadata",
+                "/resources/suppressed/metadata",
             ):
                 assert (await client.get(path)).status_code == 404
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "noindex, found, expected", [(True, False, True), (False, False, False), (True, True, False)]
+)
+async def test_unlisted_projection_requires_current_page_noindex_and_no_general_hit(
+    monkeypatch, noindex, found, expected
+):
+    doc = {"id": "record", "meta": {"catalogVersion": 3}}
+
+    async def respond(req):
+        if req.method == "GET":
+            return httpx.Response(
+                200,
+                json={"data": doc},
+                headers={"X-Robots-Tag": "noindex, nofollow"} if noindex else {},
+            )
+        return httpx.Response(200, json={"data": [doc] if found else []})
+
+    es = AsyncMock()
+    es.get.return_value = {"_source": {"lock_version": 3}}
+    monkeypatch.setattr(projector, "es", es)
+    monkeypatch.setenv("ELASTICSEARCH_INDEX", "geomg_alpha_test")
+    async with httpx.AsyncClient(
+        base_url="http://candidate", transport=httpx.MockTransport(respond)
+    ) as client:
+        assert (
+            await projector.visible(
+                client, "record", 3, accessible=True, listed=False, require_noindex=True
+            )
+            is expected
+        )
+        assert not await projector.visible(
+            client, "record", 4, accessible=True, listed=False, require_noindex=True
+        )

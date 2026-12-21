@@ -137,8 +137,7 @@ it('reuses the receipt after an uncertain response and focuses recoverable error
   });
   await open();
   confirm();
-  const alert = await screen.findByRole('alert');
-  expect(alert).toHaveFocus();
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveFocus());
   expect(changed).not.toHaveBeenCalled();
   click('Confirm state change');
   await waitFor(() => expect(changed).toHaveBeenCalledOnce());

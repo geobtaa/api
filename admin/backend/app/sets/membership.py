@@ -13,7 +13,7 @@ from app.domain import DomainError
 from app.identity.actors import actor_identity
 from app.jobs.models import items, jobs
 from app.resources.intake_models import drafts
-from app.resources.models import resources
+from app.resources.models import projection_requests, resources
 from app.resources.search import resource_visible
 from app.sets.models import commands, sets
 from app.sets.schemas import SetID
@@ -260,6 +260,11 @@ async def associate(engine, actor, resource_id, command, key, software_version):
                 set_id=command.target_set_id,
                 lock_version=resources.c.lock_version + 1,
                 updated_at=func.clock_timestamp(),
+            )
+        )
+        await connection.execute(
+            insert(projection_requests).values(
+                resource_id=resource_id, resource_version=command.resource_version + 1
             )
         )
         if command.source_set_id is None and row["import_id"] is not None:

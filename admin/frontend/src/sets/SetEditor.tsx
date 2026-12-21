@@ -1,3 +1,4 @@
+import { GroupPublication } from '../resources/GroupPublication';
 import { showWorkManagement } from '../config/features';
 import { CatalogDeletion } from '../ui/CatalogDeletion';
 import { encodeId, decodeId } from '../urlIds';
@@ -146,6 +147,19 @@ export function SetPage({
                         </>
                       )}
                     </div>
+                    {contract.can_publish && item.status !== 'retired' && (
+                      <GroupPublication
+                        key={item.set_id}
+                        scope="Resources in this Set"
+                        url={
+                          setBase +
+                          '/' +
+                          encodeURIComponent(item.set_id) +
+                          '/publication'
+                        }
+                        onChanged={() => setActivityRevision((v) => v + 1)}
+                      />
+                    )}
                     <p>
                       Set ID: <code>{item.set_id}</code> · Version{' '}
                       {item.lock_version}

@@ -5,6 +5,11 @@ import {
 } from '../../utils/searchPageTitle';
 
 describe('searchPageTitle', () => {
+  it('labels an exact import search', () => {
+    const params = new URLSearchParams('include_filters[import_id][]=batch-42');
+    expect(buildSearchPageTitle(params)).toBe('Import ID: batch-42');
+  });
+
   it('uses a keyword query when q has a value', () => {
     const params = new URLSearchParams('q=lakes');
 

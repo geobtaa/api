@@ -103,7 +103,13 @@ async def test_single_batch_and_cascade(api, database_engine, kind, cascade, exp
             values = (await conn.scalars(select(table.c.deleted_at))).all()
             assert values.count(stamp) == n
             assert all(v in (stamp, None) for v in values)
-        queued = set(await conn.scalars(select(projection_requests.c.resource_id)))
+        queued = set(
+            await conn.scalars(
+                select(projection_requests.c.resource_id).where(
+                    projection_requests.c.resource_version > 1
+                )
+            )
+        )
         assert queued == ({"first/record", "second"} if expected[2] else set())
         first = (
             (await conn.execute(select(resources).where(resources.c.id == "first/record")))

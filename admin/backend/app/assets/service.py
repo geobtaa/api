@@ -196,10 +196,9 @@ async def record_change(conn, actor, actor_id, r, aid, version, *, update_size):
             },
         )
     )
-    if r["publication_state"] == "published":
-        await conn.execute(
-            insert(projection_requests).values(resource_id=rid, resource_version=revision)
-        )
+    await conn.execute(
+        insert(projection_requests).values(resource_id=rid, resource_version=revision)
+    )
 
 
 async def edit(conn, actor, aid: UUID, cmd: Edit, version):

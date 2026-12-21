@@ -210,7 +210,7 @@ it('preserves uncertain writes and reuses the request key', async () => {
   });
   state.failures.push(new Error('offline'));
   fireEvent.click(screen.getByRole('button', { name: 'Save Workflow draft' }));
-  expect(await screen.findByRole('alert')).toHaveFocus();
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveFocus());
   expect(screen.getByLabelText('Process 1 name')).toHaveValue('Local review');
   fireEvent.click(screen.getByRole('button', { name: 'Save Workflow draft' }));
   await waitFor(() =>

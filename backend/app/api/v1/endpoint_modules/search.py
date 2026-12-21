@@ -28,6 +28,7 @@ from app.elasticsearch.search import (
     get_facet_aggregation_config,
     get_facet_values,
     get_search_criteria,
+    has_import_filter,
     normalize_include_filter_operator,
     process_facet_response,
 )
@@ -53,6 +54,7 @@ from app.services.resource_representation_cache import (
     store_resource_representations,
 )
 from app.services.search_service import SearchService
+from app.services.sitemap_service import NOINDEX_ROBOTS_TAG
 from app.services.viewer_service import create_viewer_attributes
 from db.models import resources
 from db.session import async_session
@@ -387,7 +389,10 @@ def _build_search_json_response(
         response["included"] = response_core["included"]
 
     timings["responseBuildMs"] = round((time.perf_counter() - response_build_started_at) * 1000, 2)
-    return JSONResponse(content=sanitize_for_json(response))
+    result = JSONResponse(content=sanitize_for_json(response))
+    if getattr(request.state, "noindex", False) is True:
+        result.headers["X-Robots-Tag"] = NOINDEX_ROBOTS_TAG
+    return result
 
 
 def _attach_search_timing_headers(
@@ -433,6 +438,9 @@ async def _handle_search(request: Request, params: dict) -> JSONResponse:
     fq = params.get("fq")
     adv_q = params.get("adv_q")
     include_non_public = _coerce_request_bool(params.get("include_non_public", False))
+
+    if has_import_filter(fq, include_filters):
+        request.state.noindex = True
 
     # Validate adv_q if provided
     if adv_q is not None:

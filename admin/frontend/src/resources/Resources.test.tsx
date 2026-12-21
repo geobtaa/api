@@ -37,7 +37,10 @@ const record = { id: 'map/1', dct_title_s: 'Historic map' };
 function ok(data: unknown) {
   return { ok: true, json: async () => data };
 }
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 it('searches and pages through saved Resources', async () => {
   const fetch = vi.fn(async (url: string) =>
@@ -57,6 +60,7 @@ it('searches and pages through saved Resources', async () => {
     await screen.findByRole('link', { name: 'Historic map' })
   ).toHaveAttribute('href', '/resources/~bWFwLzE');
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/1' }));
+  fireEvent.click(screen.getByRole('button', bulkActions));
   expect(
     screen.getByRole('link', { name: 'Export selected CSV' })
   ).toBeInTheDocument();
@@ -107,9 +111,7 @@ it('recovers from a Resource list dependency failure', async () => {
   );
   await screen.findByRole('alert');
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-  expect(
-    await screen.findByText('0 Resources · 0 selected on page')
-  ).toBeInTheDocument();
+  expect(await screen.findByText('0 Resources')).toBeInTheDocument();
 });
 it('opens standalone metadata and offers first assignment to authorized staff', async () => {
   vi.stubGlobal(
@@ -249,31 +251,67 @@ it('retains Set scope through search, paging, detail links, and explicit clearin
     screen.queryByRole('button', { name: 'Clear Set filter' })
   ).not.toBeInTheDocument();
 });
+it.each([
+  ['draft', '/', 'https://portal.example.org/', 'https://portal.example.org'],
+  ['published', '/admin/', '', ''],
+  ['unpublished', '/', '', 'https://geo.btaa.org'],
+])(
+  'links directly to the Geoportal for a %s Resource without edit permissions',
+  async (publication_state, adminBase, portalBase, expectedBase) => {
+    vi.stubEnv('BASE_URL', adminBase);
+    vi.stubEnv('VITE_GEOPORTAL_BASE_URL', portalBase);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.includes('/admin/assets?')) return ok({ items: [], total: 0 });
+        if (url.includes('/contracts/resources'))
+          return ok({ ...editorContract, can_update: false });
+        return ok({ ...resource, publication_state, editable: false });
+      })
+    );
+    render(
+      <MemoryRouter initialEntries={['/resources/~bWFwLzE']}>
+        <Routes>
+          <Route path="/resources/:resourceId" element={<ResourceDetail />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    const link = await screen.findByRole('link', { name: /View in Geoportal/ });
+    expect(link).toHaveAttribute('href', `${expectedBase}/resources/map%2F1`);
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  }
+);
+
 it('returns from detail to the same filtered Resource page', async () => {
   vi.stubGlobal(
     'fetch',
-    vi
-      .fn()
-      .mockResolvedValue(
-        ok({ ...resource, source_record: record, import_warnings: [] })
-      )
+    vi.fn(async (url: string) => {
+      if (url.includes('/admin/assets?'))
+        return ok({ items: [], total: 0, offset: 0, limit: 5 });
+      if (url.endsWith('/contracts/resources')) return ok(editorContract);
+      return ok({ ...resource, source_record: record, import_warnings: [] });
+    })
   );
   render(
-    <MemoryRouter
-      initialEntries={[
-        '/resources/~bWFwLzE?set_id=source-1&q=Historic&offset=25',
-      ]}
-    >
-      <Routes>
-        <Route path="/resources/:resourceId" element={<ResourceDetail />} />
-      </Routes>
-    </MemoryRouter>
+    <RouterProvider
+      router={createMemoryRouter(
+        [{ path: '/resources/:resourceId', element: <ResourceDetail /> }],
+        {
+          initialEntries: [
+            '/resources/~bWFwLzE?set_id=source-1&q=Historic&offset=25',
+          ],
+        }
+      )}
+    />
   );
+  await screen.findByRole('heading', { name: 'Historic map' });
+  await screen.findByRole('tab', { name: 'Description' });
+  await screen.findByText('0 attached files');
   expect(screen.getByRole('link', { name: '← Resources' })).toHaveAttribute(
     'href',
     '/resources?set_id=source-1&q=Historic&offset=25'
   );
-  await screen.findByRole('heading', { name: 'Historic map' });
 });
 it('keeps the filter visible if its Set label cannot load', async () => {
   vi.stubGlobal(
@@ -288,6 +326,243 @@ it('keeps the filter visible if its Set label cannot load', async () => {
       <ResourceList />
     </MemoryRouter>
   );
-  await screen.findByText('0 Resources · 0 selected on page');
+  await screen.findByText('0 Resources');
   expect(screen.getByRole('link', { name: 'source-1' })).toBeInTheDocument();
+});
+
+const bulkActions = { name: 'Bulk Actions' };
+function chooseAction(name: string) {
+  fireEvent.click(screen.getByRole('button', bulkActions));
+  fireEvent.click(screen.getByRole('button', { name }));
+}
+
+const draft = {
+  ...resource,
+  publication_targets: ['published', 'unpublished'],
+};
+const live = {
+  ...resource,
+  lock_version: 2,
+  publication_state: 'published',
+  publication_targets: ['draft', 'unpublished'],
+};
+
+it('shows colored badges and applies a Bulk Actions command to only the checked row without bulk permission', async () => {
+  let item = draft;
+  const other = {
+    ...resource,
+    id: 'map/2',
+    metadata: { dct_title_s: 'Protected map' },
+    publication_state: 'unpublished',
+    publication_targets: [],
+    publication_blocker: 'Suppressed',
+  };
+  const fetch = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url.endsWith('/facets')) return ok([]);
+    if (options?.method === 'PUT') {
+      item = live;
+      return ok(item);
+    }
+    return ok({
+      items: [item, other],
+      total: 27,
+      offset: 25,
+      limit: 25,
+      can_select: true,
+      can_publish: false,
+    });
+  });
+  vi.stubGlobal('fetch', fetch);
+  render(
+    <MemoryRouter initialEntries={['/resources?q=map&offset=25']}>
+      <ResourceList />
+    </MemoryRouter>
+  );
+  expect(await screen.findByText('Draft')).toHaveClass(
+    'ml-auto',
+    'bg-text-secondary/10',
+    'text-text-secondary'
+  );
+  expect(screen.getByTitle('Suppressed')).toHaveTextContent('Unpublished');
+  expect(screen.getByText('Unpublished')).toHaveClass(
+    'ml-auto',
+    'bg-danger-soft',
+    'text-danger'
+  );
+  expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', bulkActions)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/2' }));
+  fireEvent.click(screen.getByRole('button', bulkActions));
+  expect(
+    screen.queryByRole('button', { name: 'Publish' })
+  ).not.toBeInTheDocument();
+  expect(screen.getByText('Suppressed')).toBeVisible();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/2' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/1' }));
+  const menu = screen.getByRole('button', bulkActions);
+  fireEvent.click(menu);
+  const commands = within(
+    screen.getByRole('group', { name: 'Publication State' })
+  );
+  expect(commands.getAllByRole('button').map((b) => b.textContent)).toEqual([
+    'Publish',
+    'Unpublish',
+    'Set as Draft',
+  ]);
+  expect(commands.getByRole('button', { name: 'Set as Draft' })).toBeDisabled();
+  fireEvent.keyDown(menu, { key: 'Escape' });
+  expect(
+    screen.queryByRole('group', { name: 'Publication State' })
+  ).not.toBeInTheDocument();
+  chooseAction('Publish');
+  expect(await screen.findByText('Published')).toHaveClass(
+    'ml-auto',
+    'bg-success-soft',
+    'text-success'
+  );
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(
+    screen.getByRole('checkbox', { name: 'Select map/1' })
+  ).not.toBeChecked();
+  expect(screen.queryByRole('button', bulkActions)).not.toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Historic map' })).toHaveAttribute(
+    'href',
+    '/resources/~bWFwLzE?q=map&offset=25'
+  );
+  const writes = fetch.mock.calls.filter(([, opts]) => opts?.method === 'PUT');
+  expect(writes).toHaveLength(1);
+  expect(writes[0][0]).toBe('/api/v1/admin/resources/~bWFwLzE/publication');
+  expect(JSON.parse(String(writes[0][1]?.body))).toEqual({
+    lock_version: 1,
+    target: 'published',
+  });
+  expect(writes[0][1]?.headers).toMatchObject({
+    'X-GEOMG-Request': '1',
+    'Idempotency-Key': expect.any(String),
+  });
+  expect(
+    fetch.mock.calls.filter(([url]) => url.includes('q=map&offset=25'))
+  ).toHaveLength(2);
+});
+
+it('refreshes filtered results after changing publication and drops rows that no longer match', async () => {
+  let rows = [live];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, options?: RequestInit) => {
+      if (url.endsWith('/facets')) return ok([]);
+      if (options?.method === 'PUT') {
+        rows = [];
+        return ok({ ...draft, lock_version: 3 });
+      }
+      return ok({
+        can_select: true,
+        items: rows,
+        total: rows.length,
+        offset: 0,
+        limit: 25,
+      });
+    })
+  );
+  render(
+    <MemoryRouter
+      initialEntries={[
+        '/resources?filters=' +
+          encodeURIComponent('{"publication":["published"]}'),
+      ]}
+    >
+      <ResourceList />
+    </MemoryRouter>
+  );
+  fireEvent.click(
+    await screen.findByRole('checkbox', { name: 'Select map/1' })
+  );
+  chooseAction('Set as Draft');
+  expect(await screen.findByText(/No Resources match/)).toBeVisible();
+  expect(screen.getByText('0 Resources')).toBeVisible();
+});
+
+it('keeps the saved state on a failed row update and reloads a stale version', async () => {
+  let item = draft;
+  const fetch = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url.endsWith('/facets')) return ok([]);
+    if (options?.method === 'PUT') {
+      item = live;
+      return new Response(
+        JSON.stringify({
+          detail: { code: 'stale_version', message: 'Resource changed' },
+        }),
+        { status: 409 }
+      );
+    }
+    return ok({
+      can_select: true,
+      items: [item],
+      total: 1,
+      offset: 0,
+      limit: 25,
+    });
+  });
+  vi.stubGlobal('fetch', fetch);
+  render(
+    <MemoryRouter>
+      <ResourceList />
+    </MemoryRouter>
+  );
+  fireEvent.click(
+    await screen.findByRole('checkbox', { name: 'Select map/1' })
+  );
+  fetch.mockRejectedValueOnce(new Error('offline'));
+  chooseAction('Unpublish');
+  expect(await screen.findByRole('alert')).toHaveTextContent('retry');
+  expect(screen.getByText('Draft')).toBeVisible();
+  chooseAction('Unpublish');
+  const refresh = await screen.findByRole('button', {
+    name: 'Refresh results',
+  });
+  expect(screen.getByRole('button', bulkActions)).toBeDisabled();
+  const writes = fetch.mock.calls.filter(([, opts]) => opts?.method === 'PUT');
+  expect(writes[0][1]?.headers).toEqual(writes[1][1]?.headers);
+  fireEvent.click(refresh);
+  expect(await screen.findByText('Published')).toBeVisible();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+it('keeps the deletion review separate and returns focus to Bulk Actions on cancel', async () => {
+  const fetch = vi.fn(async (url: string) => {
+    if (url.endsWith('/facets')) return ok([]);
+    if (url.endsWith('/preview'))
+      return ok({
+        counts: { sources: 0, sets: 0, resources: 1 },
+        can_cascade: false,
+        sets_with_open_tasks: [],
+        preview_hash: 'review',
+      });
+    return ok({
+      items: [draft],
+      total: 1,
+      limit: 25,
+      can_select: true,
+      can_delete: true,
+    });
+  });
+  vi.stubGlobal('fetch', fetch);
+  render(
+    <MemoryRouter>
+      <ResourceList />
+    </MemoryRouter>
+  );
+  fireEvent.click(
+    await screen.findByRole('checkbox', { name: 'Select map/1' })
+  );
+  chooseAction('Delete selected');
+  expect(await screen.findByRole('dialog')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.getByRole('button', bulkActions)).toHaveFocus();
+  expect(screen.getByRole('checkbox', { name: 'Select map/1' })).toBeChecked();
+  expect(
+    fetch.mock.calls
+      .filter(([url]) => url.includes('catalog-deletions'))
+      .map(([url]) => url)
+  ).toEqual(['/api/v1/admin/catalog-deletions/preview']);
 });

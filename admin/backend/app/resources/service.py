@@ -1,6 +1,7 @@
 import hashlib
 import json
 from contextlib import nullcontext
+from typing import get_args
 from uuid import UUID, uuid4
 
 from fastapi.encoders import jsonable_encoder
@@ -13,11 +14,13 @@ from app.domain import DomainError
 from app.identity.actors import actor_identity
 from app.resources import source_membership
 from app.resources.models import distributions, evidence, imports, projection_requests, resources
+from app.resources.projection import queue_projections
 from app.resources.schemas import (
     ImportCommit,
     ImportPreview,
     ImportRequest,
     ImportResult,
+    PublicationState,
     RowOutcome,
 )
 from app.resources.search import resource_visible
@@ -175,6 +178,9 @@ async def commit(
                     warnings=item.warnings,
                 )
             )
+        await queue_projections(
+            connection, [item.resource_id for item in result.items if item.outcome == "created"]
+        )
         await connection.execute(
             insert(activity).values(
                 id=uuid4(),
@@ -201,12 +207,13 @@ def resource_query():
     return select(
         resources,
         sets.c.title.label("set_title"),
+        sets.c.status.label("set_status"),
         sets.c.source_id,
         sets.c.deleted_at.is_not(None).label("set_deleted"),
     ).outerjoin(sets, resources.c.set_id == sets.c.set_id)
 
 
-async def serialize(connection, rows):
+async def serialize(connection, actor, rows):
     ids = [row["id"] for row in rows]
     links = (
         (
@@ -233,6 +240,7 @@ async def serialize(connection, rows):
         "legacy_source_id",
         "set_id",
         "set_title",
+        "set_status",
         "set_deleted",
         "lock_version",
         "created_at",
@@ -256,6 +264,7 @@ async def serialize(connection, rows):
         }
         if refs:
             metadata["dct_references_s"] = json.dumps(refs)
+        targets, blocker = publication_options(actor, row, row["set_status"])
         result.append(
             {
                 "id": row["id"],
@@ -264,6 +273,8 @@ async def serialize(connection, rows):
                 "set_title": row["set_title"],
                 "set_deleted": row["set_deleted"],
                 "publication_state": row["publication_state"],
+                "publication_targets": targets,
+                "publication_blocker": blocker,
                 "lock_version": row["lock_version"],
                 "metadata": jsonable_encoder(metadata),
             }
@@ -291,8 +302,36 @@ async def list_resources(engine, actor, q, offset, limit, set_id=None, filters=N
                 .mappings()
                 .all()
             )
-            items = await serialize(connection, rows)
+            items = await serialize(connection, actor, rows)
     return {"items": items, "total": total, "offset": offset, "limit": limit}
+
+
+def can_change_publication(actor):
+    return actor.kind == "user" and {
+        "resources:read",
+        "resources:update",
+        "resources:edit-published",
+    }.issubset(actor.permissions)
+
+
+def publication_options(actor, row, set_status):
+    """Expose the same transition and eligibility checks used under the write lock."""
+    if not can_change_publication(actor):
+        return [], "You need published-edit permission to change publication."
+    if not row["set_id"] or row["set_deleted"]:
+        return [], "Assign this Resource to a current Set before changing publication."
+    if set_status == "retired":
+        return [], "Restore the retired Set before changing publication."
+    if row["gbl_suppressed_b"]:
+        return [], "Publication cannot change while this Resource is suppressed."
+    states = get_args(PublicationState)
+    if row["publication_state"] not in states:
+        return [], "Publication cannot change in this Resource state."
+    return [state for state in states if state != row["publication_state"]], None
+
+
+def verified_projection(state):
+    return "live" if state == "published" else "unlisted"
 
 
 async def detail(engine, actor, identifier, connection=None):
@@ -308,7 +347,7 @@ async def detail(engine, actor, identifier, connection=None):
         )
         if row is None:
             raise DomainError(404, "not_found", "Resource not found")
-        item = (await serialize(connection, [row]))[0]
+        item = (await serialize(connection, actor, [row]))[0]
         source = (
             (await connection.execute(select(evidence).where(evidence.c.resource_id == identifier)))
             .mappings()
@@ -329,11 +368,9 @@ async def detail(engine, actor, identifier, connection=None):
             .mappings()
             .all()
         )
-        set_status = await connection.scalar(
-            select(sets.c.status).where(sets.c.set_id == row["set_id"])
-        )
+        set_status = row["set_status"]
         projection = None
-        if row["publication_state"] == "published":
+        if row["publication_state"] in get_args(PublicationState):
             result = (
                 await connection.execute(
                     select(projection_requests.c.visible_at).where(
@@ -343,7 +380,11 @@ async def detail(engine, actor, identifier, connection=None):
                 )
             ).first()
             if result:
-                projection = "live" if result.visible_at else "pending"
+                projection = (
+                    verified_projection(row["publication_state"])
+                    if result.visible_at
+                    else "pending"
+                )
         return {
             **item,
             "projection_status": projection,
@@ -355,7 +396,7 @@ async def detail(engine, actor, identifier, connection=None):
             "editable": actor.kind == "user"
             and "resources:update" in actor.permissions
             and (
-                row["publication_state"] == "draft"
+                row["publication_state"] in ("draft", "unpublished")
                 or (
                     row["publication_state"] == "published"
                     and row["set_id"] is not None

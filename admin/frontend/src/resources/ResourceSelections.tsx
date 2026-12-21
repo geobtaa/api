@@ -1,3 +1,6 @@
+import { BulkActionsMenu } from './BulkActionsMenu';
+import { appUrl } from '../api';
+import type { Resource } from './ResourcePages';
 import { showWorkManagement } from '../config/features';
 import { resourcePath } from '../urlIds';
 import { ui } from '../ui/styles';
@@ -7,107 +10,141 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { request } from '../sets/api';
 
 const base = '/api/v1/admin/resources/selections';
+export type SavedSelection = { selection_id: string; total: number };
+
 export function SaveSelection({
+  allMatches,
+  selectAll,
+  single,
+  canPublishGroup,
+  paged,
+  canSelect,
+  onDelete,
   q,
   setId,
   filters,
   total,
   bulk = false,
   selected = [],
+  onPublished,
 }: {
+  allMatches: SavedSelection | null;
+  selectAll: (value: SavedSelection | null) => void;
+  single?: Resource;
+  canPublishGroup?: boolean;
+  canSelect: boolean;
+  paged: boolean;
+  onDelete?: () => void;
   q: string;
   setId: string;
   filters: string;
   total: number;
   bulk?: boolean;
   selected?: string[];
+  onPublished: (text: string) => void;
 }) {
-  const navigate = useNavigate();
   const retry = useRef<{ body: string; key: string } | null>(null);
-  const [saved, setSaved] = useState<{
-    selection_id: string;
-    total: number;
-  } | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  async function snapshot(action: 'save' | 'edit-all' | 'edit-selected') {
-    if (action === 'edit-selected' && !selected.length) return;
+  async function saveSelection(checked: boolean) {
+    const body = JSON.stringify({
+      q,
+      set_id: setId || null,
+      filters: filters ? JSON.parse(filters) : {},
+      ...(checked && {
+        ids: [...selected].sort(),
+      }),
+    });
+    if (retry.current?.body !== body)
+      retry.current = { body, key: crypto.randomUUID() };
+    const selection = await request<SavedSelection>(base, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-GEOMG-Request': '1',
+        'Idempotency-Key': retry.current.key,
+      },
+      body,
+    });
+    retry.current = null;
+    return selection;
+  }
+
+  const active = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
+  async function selectMatches() {
     setBusy(true);
     setError('');
     try {
-      const body = JSON.stringify({
-        q,
-        set_id: setId || null,
-        filters: filters ? JSON.parse(filters) : {},
-        ...(action === 'edit-selected' && { ids: [...selected].sort() }),
-      });
-      if (retry.current?.body !== body)
-        retry.current = { body, key: crypto.randomUUID() };
-      const selection = await request<{ selection_id: string; total: number }>(
-        base,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-GEOMG-Request': '1',
-            'Idempotency-Key': retry.current.key,
-          },
-          body,
-        }
-      );
-      retry.current = null;
-      if (action === 'save') setSaved(selection);
-      else
-        navigate(`/resources/selections/${selection.selection_id}/bulk-edit`);
+      const result = await saveSelection(false);
+      if (active.current) selectAll(result);
     } catch (failure) {
       setError((failure as Error).message);
     } finally {
       setBusy(false);
     }
   }
+
+  const count = allMatches?.total ?? selected.length;
+  const csv = new URLSearchParams({ format: 'geomg' });
+  selected.forEach((id) => csv.append('ids', id));
+  if (filters) csv.set('filters', filters);
+  if (q) csv.set('q', q);
+  if (setId) csv.set('set_id', setId);
   return (
-    <section
-      className="mb-4 flex flex-wrap items-center gap-2"
-      aria-label="Select matching Resources"
-    >
-      {bulk && (
+    <>
+      {count > 0 && (
+        <>
+          <BulkActionsMenu
+            single={single}
+            allMatches={allMatches}
+            canPublishGroup={canPublishGroup}
+            canSelect={canSelect}
+            bulk={bulk}
+            exportUrl={
+              selected.length
+                ? appUrl('/api/v1/admin/resources/csv/export?' + csv)
+                : undefined
+            }
+            onDelete={onDelete && selected.length ? onDelete : undefined}
+            selected={selected}
+            getSelection={() =>
+              allMatches ? Promise.resolve(allMatches) : saveSelection(true)
+            }
+            onPublished={onPublished}
+          />
+          <ActionButton
+            className={ui.textAction}
+            aria-label="Clear selection"
+            onClick={() => selectAll(null)}
+          >
+            <span className="hidden sm:inline">Clear</span>
+            <span className="text-xl sm:hidden" aria-hidden="true">
+              ×
+            </span>
+          </ActionButton>
+        </>
+      )}
+      {canSelect && paged && !allMatches && (
         <ActionButton
-          className={selected.length ? ui.secondary : ui.primary}
+          className={ui.textAction}
           disabled={busy}
-          onClick={() => void snapshot('edit-all')}
+          onClick={() => void selectMatches()}
         >
-          Edit all {total.toLocaleString()} {total === 1 ? 'match' : 'matches'}
+          {busy ? 'Selecting…' : `Select all ${total.toLocaleString()} matches`}
         </ActionButton>
       )}
-      {bulk && selected.length > 0 && (
-        <ActionButton
-          className={ui.primary}
-          disabled={busy}
-          onClick={() => void snapshot('edit-selected')}
-        >
-          Edit {selected.length.toLocaleString()} selected
-        </ActionButton>
+      {error && (
+        <span role="alert" className="text-danger">
+          {error}
+        </span>
       )}
-      {saved ? (
-        <p role="status">
-          {saved.total} Resource versions selected.{' '}
-          <Link to={`/resources/selections/${saved.selection_id}`}>
-            Review saved selection
-          </Link>
-        </p>
-      ) : (
-        <ActionButton
-          className={ui.secondary}
-          disabled={busy}
-          onClick={() => void snapshot('save')}
-        >
-          {busy
-            ? 'Saving selection…'
-            : `Select all ${total} matching Resources`}
-        </ActionButton>
-      )}
-      {error && <p role="alert">{error}</p>}
-    </section>
+    </>
   );
 }
 
@@ -210,7 +247,7 @@ function Selection({ id }: { id: string }) {
               className={ui.primary}
               to={`/resources/selections/${id}/bulk-edit`}
             >
-              Bulk actions
+              Edit metadata
             </Link>
           )}
           {showWorkManagement && page.validation_set_id && (
