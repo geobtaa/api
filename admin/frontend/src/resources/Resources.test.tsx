@@ -318,6 +318,7 @@ it('shows colored badges and applies a Bulk Actions command to only the checked 
     ...resource,
     id: 'map/2',
     metadata: { dct_title_s: 'Protected map' },
+    publication_state: 'unpublished',
     publication_targets: [],
     publication_blocker: 'Suppressed',
   };
@@ -342,10 +343,17 @@ it('shows colored badges and applies a Bulk Actions command to only the checked 
       <ResourceList />
     </MemoryRouter>
   );
-  expect((await screen.findAllByText('Draft'))[0]).toHaveClass(
-    'bg-text-secondary'
+  expect(await screen.findByText('Draft')).toHaveClass(
+    'ml-auto',
+    'bg-text-secondary/10',
+    'text-text-secondary'
   );
-  expect(screen.getByTitle('Suppressed')).toHaveTextContent('Draft');
+  expect(screen.getByTitle('Suppressed')).toHaveTextContent('Unpublished');
+  expect(screen.getByText('Unpublished')).toHaveClass(
+    'ml-auto',
+    'bg-danger-soft',
+    'text-danger'
+  );
   expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', bulkActions)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/2' }));
@@ -372,7 +380,11 @@ it('shows colored badges and applies a Bulk Actions command to only the checked 
     screen.queryByRole('group', { name: 'Publication State' })
   ).not.toBeInTheDocument();
   chooseAction('Publish');
-  expect(await screen.findByText('Published')).toHaveClass('bg-success');
+  expect(await screen.findByText('Published')).toHaveClass(
+    'ml-auto',
+    'bg-success-soft',
+    'text-success'
+  );
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(
     screen.getByRole('checkbox', { name: 'Select map/1' })

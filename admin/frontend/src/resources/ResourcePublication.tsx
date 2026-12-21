@@ -65,14 +65,14 @@ export function PublicationBadge({
   if (!state) return null;
   const color =
     state === 'published'
-      ? 'bg-success'
+      ? 'bg-success-soft text-success'
       : state === 'unpublished'
-        ? 'bg-danger'
-        : 'bg-text-secondary';
+        ? 'bg-danger-soft text-danger'
+        : 'bg-text-secondary/10 text-text-secondary';
   return (
     <span
       title={blocker ?? undefined}
-      className={`shrink-0 rounded px-2 py-0.5 text-xs font-semibold text-white ${color}`}
+      className={`ml-auto shrink-0 rounded px-2 py-0.5 text-xs font-medium ${color}`}
     >
       {state.charAt(0).toUpperCase() + state.slice(1)}
     </span>
