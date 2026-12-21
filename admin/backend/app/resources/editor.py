@@ -206,6 +206,13 @@ def validate_fields(command):
         raise DomainError(422, "required_field", "Title cannot be cleared")
 
 
+def removed_publication_fields(row, values):
+    """Legacy published records may be incomplete, but edits cannot drop required values."""
+    return [
+        name for name in SCHEMA["required"] if name in values and row[name] and not values[name]
+    ]
+
+
 def publication_problems(row):
     problems = []
     for name in sorted(PUBLICATION_REQUIRED):
@@ -390,8 +397,7 @@ async def edit(
                 row, command, old, published=published, allow_unpublished=True
             )
         if published:
-            candidate = {**row, **values}
-            missing = [name for name in SCHEMA["required"] if row[name] and not candidate.get(name)]
+            missing = removed_publication_fields(row, values)
             if missing:
                 raise DomainError(
                     422,

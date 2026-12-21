@@ -68,6 +68,7 @@ function setup(path: string, allowed = true) {
         items: [
           {
             resource_id: 'map/1',
+            publication_state: 'published',
             before_version: id === 'undo' ? 2 : 1,
             after_version: applied.has(id) ? 2 : null,
             status,
@@ -160,6 +161,7 @@ it('snapshots the filtered results, previews multiple fields, confirms, and reve
     },
     clear_fields: [],
   });
+  expect(screen.getByText('Published')).toBeVisible();
   expect(screen.getByText('Before: Not supplied')).toBeVisible();
   expect(screen.getByRole('link', { name: 'map/1' })).toHaveAttribute(
     'href',
@@ -335,4 +337,48 @@ it('discards a delayed select-all response after the user changes the checked ro
     '/api/v1/admin/resources/csv/export?format=geomg&ids=map%2F2'
   );
   expect(screen.getByText('1 selected')).toBeVisible();
+});
+
+it('previews distinct operations on multiple list fields and ignores cleared inputs', async () => {
+  const { posts } = setup('/resources/selections/saved/bulk-edit');
+  const fields = await screen.findByLabelText('Add a field');
+  const add = (value: string) =>
+    fireEvent.change(fields, { target: { value } });
+  const choose = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText('Action for ' + label), {
+      target: { value },
+    });
+  const preview = screen.getByRole('button', { name: 'Preview changes' });
+  add('dct_publisher_sm');
+  choose('publishers', 'append');
+  fireEvent.click(screen.getByRole('button', { name: 'Add publishers' }));
+  expect(preview).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Publishers 1'), {
+    target: { value: 'Museum' },
+  });
+  add('gbl_indexYear_im');
+  choose('index years', 'remove');
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Enter a value to remove' })
+  );
+  fireEvent.change(screen.getByLabelText('Index years 1'), {
+    target: { value: '1999' },
+  });
+  add('dct_subject_sm');
+  choose('subjects', 'clear');
+  expect(screen.queryByRole('button', { name: 'Add subjects' })).toBeNull();
+  add('dct_format_s');
+  expect(screen.queryByLabelText('Action for format')).toBeNull();
+  fireEvent.change(screen.getByLabelText('New format'), {
+    target: { value: 'CSV' },
+  });
+  fireEvent.click(preview);
+  await screen.findByRole('alert');
+  expect(posts[0].body).toEqual({
+    selection_id: 'saved',
+    values: { dct_format_s: 'CSV' },
+    append_values: { dct_publisher_sm: ['Museum'] },
+    remove_values: { gbl_indexYear_im: [1999] },
+    clear_fields: ['dct_subject_sm'],
+  });
 });

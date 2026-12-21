@@ -8,6 +8,7 @@ import { resourcePath } from '../urlIds';
 import { DraftBoundary } from '../work/DraftBoundary';
 import { useCommand } from '../work/useCommand';
 import { FieldControl, type Field } from './ResourceEditor';
+import { PublicationBadge } from './ResourcePublication';
 
 const base = '/api/v1/admin/resource-bulk-actions';
 const historyPath = '/resource-bulk-actions';
@@ -24,6 +25,7 @@ type Summary = {
 };
 type Item = {
   resource_id: string;
+  publication_state: string | null;
   before_version: number;
   after_version: number | null;
   status: string;
@@ -84,22 +86,42 @@ export function BulkEditPage() {
   );
 }
 
-type Replacement = { value: unknown; clear: boolean };
+type Operation = 'replace' | 'append' | 'remove' | 'clear';
+type FieldEdit = { operation: Operation; value?: unknown };
+const listHelp = {
+  replace: 'Replace the entire list on each Resource.',
+  append:
+    'Add missing values at the end. Skip duplicates and keep the existing order.',
+  remove: 'Remove every exact match. Keep all other values.',
+  clear: 'Remove all values from this field.',
+};
+function incomplete({ operation, value }: FieldEdit) {
+  if (operation === 'clear') return false;
+  if (value === undefined) return true;
+  return (
+    Array.isArray(value) &&
+    (!value.length || value.some((v) => String(v).trim() === ''))
+  );
+}
 function EditForm({ id, fields }: { id: string; fields: Field[] }) {
   const command = useCommand();
   const navigate = useNavigate();
-  const [edits, setEdits] = useState<Record<string, Replacement>>({});
+  const [edits, setEdits] = useState<Record<string, FieldEdit>>({});
   const remaining = fields.filter((field) => !(field.name in edits));
-  function change(name: string, patch: Replacement) {
+  function change(name: string, patch: FieldEdit) {
     command.formProps.onChange();
     setEdits((current) => ({ ...current, [name]: patch }));
   }
   async function preview(event: FormEvent) {
     event.preventDefault();
     const values: Record<string, unknown> = {};
+    const append_values: Record<string, unknown> = {};
+    const remove_values: Record<string, unknown> = {};
     const clear_fields: string[] = [];
     for (const [name, edit] of Object.entries(edits)) {
-      if (edit.clear) clear_fields.push(name);
+      if (edit.operation === 'clear') clear_fields.push(name);
+      else if (edit.operation === 'append') append_values[name] = edit.value;
+      else if (edit.operation === 'remove') remove_values[name] = edit.value;
       else values[name] = edit.value;
     }
     try {
@@ -107,6 +129,8 @@ function EditForm({ id, fields }: { id: string; fields: Field[] }) {
         selection_id: id,
         values,
         clear_fields,
+        ...(Object.keys(append_values).length && { append_values }),
+        ...(Object.keys(remove_values).length && { remove_values }),
       });
       navigate(`${historyPath}/${result.id}`);
     } catch {
@@ -124,45 +148,82 @@ function EditForm({ id, fields }: { id: string; fields: Field[] }) {
     >
       <fieldset disabled={command.busy}>
         <p>
-          Replace the selected fields on every editable draft in this saved
-          result set. A replacement list supplies all values for that field.
+          Choose fields to edit on the selected Resources. You can edit drafts
+          and, with permission, published Resources. Changes to published
+          metadata will appear on the Geoportal after confirmation.
         </p>
         {Object.entries(edits).map(([name, edit]) => {
           const field = fields.find((f) => f.name === name)!;
+          const list = field.kind === 'list' || field.kind === 'integer_list';
           return (
             <fieldset
               key={name}
               className="mb-4 rounded-md border border-border p-4"
             >
               <legend className="px-1 font-semibold">{field.label}</legend>
-              {!edit.clear && (
-                <>
-                  <label
-                    className={ui.field}
-                    htmlFor={`resource-field-${name}`}
-                  >
-                    {field.kind.includes('list') &&
-                    !(Array.isArray(edit.value) && edit.value.length)
-                      ? 'Add'
-                      : 'New'}{' '}
-                    {field.label.toLowerCase()}
+              {list && (
+                <div className="mb-3">
+                  <label className={ui.field}>
+                    Action for {field.label.toLowerCase()}
+                    <SelectControl
+                      value={edit.operation}
+                      onChange={(e) =>
+                        change(name, {
+                          ...edit,
+                          operation: e.target.value as Operation,
+                        })
+                      }
+                    >
+                      <option value="replace">Replace all values</option>
+                      <option value="append">Append values</option>
+                      <option value="remove">Remove matching values</option>
+                      {!field.required && (
+                        <option value="clear">Clear all values</option>
+                      )}
+                    </SelectControl>
                   </label>
+                  <p className="mt-1 text-sm text-text-secondary">
+                    {listHelp[edit.operation]}
+                    {edit.operation === 'remove' &&
+                      field.kind === 'list' &&
+                      ' Capitalization and spaces must match.'}
+                  </p>
+                </div>
+              )}
+              {edit.operation !== 'clear' && (
+                <>
+                  {!list && (
+                    <label
+                      className={ui.field}
+                      htmlFor={`resource-field-${name}`}
+                    >
+                      New {field.label.toLowerCase()}
+                    </label>
+                  )}
                   <FieldControl
                     field={field}
+                    addLabel={
+                      edit.operation === 'remove'
+                        ? 'Enter a value to remove'
+                        : undefined
+                    }
                     value={edit.value}
                     change={(value) => change(name, { ...edit, value })}
                   />
                 </>
               )}
               <div className="mt-2 flex items-center gap-4">
-                {!field.required && (
+                {!list && !field.required && (
                   <label className={ui.checkbox}>
                     <input
                       className="form-checkbox"
                       type="checkbox"
-                      checked={edit.clear}
+                      checked={edit.operation === 'clear'}
                       onChange={(e) =>
-                        change(name, { ...edit, clear: e.target.checked })
+                        change(name, {
+                          ...edit,
+                          operation: e.target.checked ? 'clear' : 'replace',
+                        })
                       }
                     />
                     Clear {field.label.toLowerCase()}
@@ -190,7 +251,7 @@ function EditForm({ id, fields }: { id: string; fields: Field[] }) {
             <SelectControl
               value=""
               onChange={(e) => {
-                change(e.target.value, { clear: false, value: undefined });
+                change(e.target.value, { operation: 'replace' });
               }}
             >
               <option value="" disabled>
@@ -210,9 +271,7 @@ function EditForm({ id, fields }: { id: string; fields: Field[] }) {
             type="submit"
             disabled={
               !Object.keys(edits).length ||
-              Object.values(edits).some(
-                (edit) => !edit.clear && edit.value === undefined
-              )
+              Object.values(edits).some(incomplete)
             }
           >
             Preview changes
@@ -327,7 +386,15 @@ function Review({ id }: { id: string }) {
             {!data.applied_at && (
               <p>
                 Confirmation updates only Resources marked Ready that still have
-                the reviewed version and remain editable.
+                the reviewed version and remain editable. Publication states
+                stay the same. Published changes will appear on the Geoportal.
+              </p>
+            )}
+            {data.totals.read_only > 0 && (
+              <p className={ui.notice}>
+                Read-only Resources are skipped. Check permissions, publication
+                state and managing Set. Published Resources must retain required
+                metadata.
               </p>
             )}
             <ActionControls
@@ -354,6 +421,12 @@ function Review({ id }: { id: string }) {
                         <Link to={resourcePath(row.resource_id)}>
                           {row.resource_id}
                         </Link>
+                        {row.publication_state && (
+                          <div className="mt-1">
+                            <span className="sr-only">Current state </span>
+                            <PublicationBadge state={row.publication_state} />
+                          </div>
+                        )}
                       </th>
                       <td>
                         {row.before_version}

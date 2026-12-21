@@ -118,3 +118,50 @@ an Activity entry and a Geoportal refresh request in the same transaction.
 
 Create a search selection with `POST /api/v1/admin/resources/selections`
 using the current query, Set and filters. Include `ids` for selected rows.
+
+## Bulk metadata edits
+
+In **Resources**, check rows or choose **Select all … matches**, then choose
+**Bulk Actions → Edit metadata**. Add one or more fields and choose one
+operation per field. Each Resource starts with its own saved values.
+
+| List operation | Result |
+| --- | --- |
+| Replace all values | Use the supplied list in place of the existing list. |
+| Append values | Keep existing values in order and add each missing value once, in input order. |
+| Remove matching values | Remove every exact match. Text comparisons include case and whitespace. Missing values have no effect. |
+| Clear all values | Set the field to null. Removing the last matching item instead leaves an empty list. |
+
+For example, appending `Lakes` to Subjects leaves `["Water", "Lakes"]`
+unchanged and turns `["Fishing"]` into `["Fishing", "Lakes"]`.
+To leave the field untouched, choose **Remove … from edit**.
+
+Staff need Resource read, update and bulk-update permissions. Editing published
+Resources also requires `resources:edit-published`, a managing Set and an
+unsuppressed Resource. Bulk metadata edits preserve the publication state.
+Unpublished Resources, retired Sets and Resources with active jobs are skipped.
+A change or revert that would empty a populated required field on a published
+Resource marks the entire row read-only. Other eligible rows can still change.
+
+Use **Preview changes** to check the old and proposed values. Confirmation
+rechecks access and versions, records Activity, and queues a Geoportal refresh
+for each changed Resource. **Bulk edit history → Preview revert** prepares a
+new preview of the saved original values. Later edits appear as conflicts.
+
+The staff API accepts a saved selection ID at
+`POST /api/v1/admin/resource-bulk-actions`. For example, this preview adds
+a subject, removes an index year, replaces the format and clears a note.
+
+```json
+{
+  "selection_id": "6568ed3f-ae20-4109-b04e-35b232f558de",
+  "append_values": {"dct_subject_sm": ["Lakes"]},
+  "remove_values": {"gbl_indexYear_im": [1999]},
+  "values": {"dct_format_s": "GeoJSON"},
+  "clear_fields": ["gbl_displayNote_sm"]
+}
+```
+
+Use `GET /api/v1/admin/resource-bulk-actions/{action_id}` to inspect the
+preview. Send `{"confirmed": true}` to `PUT` on its `/confirmation` endpoint
+to apply it. Send a `POST` to its `/reversions` endpoint to preview a revert.

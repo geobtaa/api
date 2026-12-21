@@ -605,10 +605,12 @@ function EditorForm({
 }
 
 export function FieldControl({
+  addLabel,
   field,
   value,
   change,
 }: {
+  addLabel?: string;
   field: Field;
   value: unknown;
   change: (value: unknown) => void;
@@ -680,7 +682,7 @@ export function FieldControl({
           }
           onClick={() => change([...items, ''])}
         >
-          Add {field.label.toLowerCase()}
+          {addLabel ?? `Add ${field.label.toLowerCase()}`}
         </ActionButton>
       </div>
     );
