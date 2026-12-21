@@ -39,7 +39,7 @@ export function BulkActionsMenu({
   bulk: boolean;
   canSelect: boolean;
   selected: string[];
-  exportUrl?: string;
+  exportUrl: string;
   onDelete?: () => void;
   getSelection: () => Promise<SavedSelection>;
   onPublished: (text: string) => void;
@@ -220,15 +220,9 @@ export function BulkActionsMenu({
                 Edit metadata
               </ActionButton>
             )}
-            {exportUrl && (
-              <a
-                className={item}
-                href={exportUrl}
-                onClick={() => setOpen(false)}
-              >
-                Export selected CSV
-              </a>
-            )}
+            <a className={item} href={exportUrl} onClick={() => setOpen(false)}>
+              Export selected CSV
+            </a>
             {canSelect && (
               <ActionButton className={item} onClick={() => void run('review')}>
                 {allMatches

@@ -78,31 +78,29 @@ def safe_text(value):
     )
 
 
-async def stream(engine, statement):
+async def stream(connection, statement):
     queue = asyncio.Queue(maxsize=8)
 
     async def produce():
         try:
-            async with engine.connect() as connection:
-                compiled = statement.compile(
-                    dialect=connection.dialect, compile_kwargs={"render_postcompile": True}
+            compiled = statement.compile(
+                dialect=connection.dialect, compile_kwargs={"render_postcompile": True}
+            )
+            arguments = [compiled.params[name] for name in compiled.positiontup]
+            raw = await connection.get_raw_connection()
+            try:
+                await raw.driver_connection.copy_from_query(
+                    str(compiled),
+                    *arguments,
+                    output=queue.put,
+                    format="csv",
+                    header=True,
+                    encoding="UTF8",
                 )
-                arguments = [compiled.params[name] for name in compiled.positiontup]
-                raw = await connection.get_raw_connection()
-                # The adapter owns connection lifetime; COPY itself is a single snapshot.
-                try:
-                    await raw.driver_connection.copy_from_query(
-                        str(compiled),
-                        *arguments,
-                        output=queue.put,
-                        format="csv",
-                        header=True,
-                        encoding="UTF8",
-                    )
-                except asyncio.CancelledError:
-                    # A cancelled COPY can leave asyncpg mid-protocol. Never pool it.
-                    await connection.invalidate()
-                    raise
+            except asyncio.CancelledError:
+                # A cancelled COPY can leave asyncpg mid-protocol. Never pool it.
+                await connection.invalidate()
+                raise
 
         except Exception as exc:
             await queue.put(exc)

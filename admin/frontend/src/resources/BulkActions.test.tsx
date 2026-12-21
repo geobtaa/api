@@ -315,6 +315,37 @@ it('keeps edit history separate and shows selection commands only for the curren
   ).toBeVisible();
 });
 
+it.each([false, true])(
+  'exports the full saved selection across pages (page checked first: %s)',
+  async (selectPage) => {
+    const filters = { source: ['maps'] };
+    const { posts } = setup(
+      '/resources?' + new URLSearchParams({ filters: JSON.stringify(filters) })
+    );
+    const page = await screen.findByRole('checkbox', {
+      name: 'Select all Resources on this page',
+    });
+    if (selectPage) fireEvent.click(page);
+    const all = screen.getByRole('button', { name: 'Select all 30 matches' });
+    expect(
+      all.compareDocumentPosition(page) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    fireEvent.click(all);
+    // A pending select-all must not offer the old page-only download.
+    expect(screen.queryByRole('button', { name: 'Bulk Actions' })).toBeNull();
+    await screen.findByText('All 30 selected');
+    fireEvent.click(screen.getByRole('button', { name: 'Bulk Actions' }));
+    expect(
+      screen.getByRole('link', { name: 'Export selected CSV' })
+    ).toHaveAttribute(
+      'href',
+      '/api/v1/admin/resources/csv/export?format=geomg&selection_id=saved'
+    );
+    expect(posts).toHaveLength(1);
+    expect(posts[0].body).toEqual({ q: '', set_id: null, filters });
+  }
+);
+
 it('discards a delayed select-all response after the user changes the checked rows', async () => {
   const { fetch } = setup('/resources');
   const all = await screen.findByRole('button', {

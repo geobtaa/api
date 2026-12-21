@@ -403,9 +403,9 @@ async def test_ten_thousand_row_create_update_export(api, database_engine):
 
     # Warm each path, then compare repeated complete exports of identical rows.
     async def collect_copy():
-        return b"".join(
-            [part async for part in csv_io.export(database_engine, original_actor, q="large-")]
-        )
+        async with database_engine.connect() as connection:
+            chunks = await csv_io.export(connection, original_actor, q="large-")
+            return b"".join([part async for part in chunks])
 
     async def collect_legacy():
         return "".join(
