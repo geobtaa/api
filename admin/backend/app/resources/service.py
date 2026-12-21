@@ -14,6 +14,7 @@ from app.domain import DomainError
 from app.identity.actors import actor_identity
 from app.resources import source_membership
 from app.resources.models import distributions, evidence, imports, projection_requests, resources
+from app.resources.projection import queue_projections
 from app.resources.schemas import (
     ImportCommit,
     ImportPreview,
@@ -177,6 +178,9 @@ async def commit(
                     warnings=item.warnings,
                 )
             )
+        await queue_projections(
+            connection, [item.resource_id for item in result.items if item.outcome == "created"]
+        )
         await connection.execute(
             insert(activity).values(
                 id=uuid4(),
@@ -327,7 +331,7 @@ def publication_options(actor, row, set_status):
 
 
 def verified_projection(state):
-    return "live" if state == "published" else "removed"
+    return "live" if state == "published" else "unlisted"
 
 
 async def detail(engine, actor, identifier, connection=None):

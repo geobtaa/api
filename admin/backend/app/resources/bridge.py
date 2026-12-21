@@ -20,6 +20,7 @@ from app.resources.association_models import (
     resource_licensed_accesses,
 )
 from app.resources.models import distributions, evidence, imports, resources
+from app.resources.projection import queue_projections
 from app.resources.service import authorize_import, digest
 from app.resources.validation import VOCABULARY, normalize
 from app.sets.models import sets
@@ -321,6 +322,7 @@ async def commit(engine, actor, command, key, version):
             for table, rows in children.items():
                 all_children[table].extend(rows)
         await bulk(connection, resources, resource_rows)
+        await queue_projections(connection, [row["id"] for row in resource_rows])
         await bulk(connection, evidence, evidence_rows)
         await bulk(connection, distributions, link_rows)
         for table, rows in all_children.items():

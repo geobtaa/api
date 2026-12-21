@@ -12,6 +12,7 @@ from xml.etree import ElementTree as ET
 
 import redis.asyncio as redis
 
+from app.geomg import geomg_v2_enabled
 from app.services.cache_service import (
     CACHE_ROOT,
     REDIS_DB,
@@ -50,14 +51,16 @@ PUBLISHED_RESOURCES_SQL = """
         ) AS lastmod
     FROM resources
     WHERE
+        {catalog_filter}
         COALESCE(gbl_suppressed_b, FALSE) = FALSE
         AND LOWER(
             COALESCE(
-                NULLIF(b1g_publication_state_s, ''),
                 NULLIF(publication_state, ''),
+                NULLIF(b1g_publication_state_s, ''),
                 'published'
             )
         ) = 'published'
+        AND LOWER(COALESCE(NULLIF(b1g_publication_state_s, ''), 'published')) = 'published'
         AND id > :last_id
     ORDER BY id
     LIMIT :limit
@@ -406,9 +409,14 @@ async def _fetch_published_resource_rows(
     last_id = ""
     limit = max(1, int(batch_size))
 
+    query = PUBLISHED_RESOURCES_SQL.format(
+        catalog_filter="deleted_at IS NULL AND publication_state = 'published' AND"
+        if geomg_v2_enabled()
+        else ""
+    )
     while True:
         batch = await database.fetch_all(
-            query=PUBLISHED_RESOURCES_SQL,
+            query=query,
             values={"last_id": last_id, "limit": limit},
         )
         if not batch:
@@ -460,12 +468,19 @@ async def store_sitemap_documents(
     return stored_ok and manifest_ok
 
 
+async def invalidate_sitemap() -> None:
+    # A withdrawal also invalidates every cached part listed in this manifest.
+    await _store.delete(SITEMAP_MANIFEST_KEY)
+
+
 async def get_sitemap_manifest() -> dict[str, Any] | None:
     return await _store.get_json(SITEMAP_MANIFEST_KEY)
 
 
 async def get_current_sitemap_document(name: str) -> str | None:
     manifest = await get_sitemap_manifest()
+    if not manifest or (name != SITEMAP_ROOT_NAME and name not in manifest.get("part_names", [])):
+        return None
     if isinstance(manifest, dict) and manifest.get("application_url") != current_application_url():
         logger.info(
             "Ignoring cached sitemap %s generated for application_url=%s",

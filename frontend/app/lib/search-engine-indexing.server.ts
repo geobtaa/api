@@ -37,12 +37,27 @@ export function searchEngineIndexingEnabled(): boolean {
   return parseBooleanFlag(process.env.SEARCH_ENGINE_INDEXING_ENABLED) ?? false;
 }
 
-export function buildXRobotsTag(): string | null {
-  if (searchEngineIndexingEnabled()) {
+export function buildXRobotsTag(publicationState?: unknown): string | null {
+  if (
+    searchEngineIndexingEnabled() &&
+    publicationState !== "draft" &&
+    publicationState !== "unpublished"
+  ) {
     return null;
   }
 
   return NOINDEX_ROBOTS_TAG;
+}
+
+export function importSearchHeaders(params: URLSearchParams) {
+  return [
+    "include_filters[import_id][]",
+    "include_filters[import_id]",
+    "fq[import_id][]",
+    "fq[import_id]",
+  ].some((key) => params.getAll(key).some((value) => value.trim()))
+    ? { "X-Robots-Tag": NOINDEX_ROBOTS_TAG }
+    : undefined;
 }
 
 export function buildRobotsTxt(baseUrl?: string): string {

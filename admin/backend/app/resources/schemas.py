@@ -101,7 +101,7 @@ class PublicationChange(BaseModel):
 
 class ResourceDetailResponse(ResourceResponse):
     can_delete: bool = False
-    projection_status: Literal["pending", "live", "removed"] | None = None
+    projection_status: Literal["pending", "live", "unlisted"] | None = None
     can_associate: bool = False
     editable: bool = False
     distributions: list["DistributionEdit"] = []

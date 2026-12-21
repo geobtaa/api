@@ -88,7 +88,7 @@ function setup({
             : target === 'draft'
               ? ['published', 'unpublished']
               : ['draft', 'published'],
-        projection_status: target === 'published' ? 'pending' : 'removed',
+        projection_status: target === 'published' ? 'pending' : 'unlisted',
       };
       return ok(current);
     }
@@ -519,7 +519,9 @@ it('changes the saved publication state immediately without a dialog', async () 
   ).toBeDisabled();
   expect(publicationSelect()).toHaveDisplayValue('Published');
   chooseState('unpublished');
-  expect(await screen.findByText('Removed from the Geoportal')).toBeVisible();
+  expect(
+    await screen.findByText('Visible by direct link or import ID')
+  ).toBeVisible();
   expect(publicationSelect()).toHaveDisplayValue('Unpublished');
   expect(screen.getByLabelText('Title (required)')).toBeEnabled();
   expect(saved).toHaveBeenLastCalledWith(
@@ -597,7 +599,7 @@ it('hides publication actions if the server offers no transition', async () => {
   ).not.toBeInTheDocument();
 });
 
-it('retries the same unpublish request and waits for verified removal', async () => {
+it('retries the same unpublish request and waits for verified unlisted visibility', async () => {
   const { fetch } = setup({ canPublish: true, published: true });
   await ready();
   const withdraw = () => chooseState('unpublished');
@@ -623,12 +625,14 @@ it('retries the same unpublish request and waits for verified removal', async ()
     );
     expect(calls[0][1]?.headers).toEqual(calls[1][1]?.headers);
     fetch.mockResolvedValueOnce(
-      ok({ ...withdrawn, projection_status: 'removed' })
+      ok({ ...withdrawn, projection_status: 'unlisted' })
     );
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3000);
     });
-    expect(screen.getByText('Removed from the Geoportal')).toBeVisible();
+    expect(
+      screen.getByText('Visible by direct link or import ID')
+    ).toBeVisible();
     expect(screen.queryByText('Live on the Geoportal')).not.toBeInTheDocument();
   } finally {
     vi.useRealTimers();

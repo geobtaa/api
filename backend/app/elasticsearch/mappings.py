@@ -58,6 +58,8 @@ INDEX_MAPPING = {
                 "fields": {"keyword": {"type": "keyword", "ignore_above": 8191}},
             },
             "publication_state": {"type": "keyword"},
+            # Match the keyword subfield of existing dynamically mapped import IDs.
+            "import_id": {"type": "text", "fields": {"keyword": {"type": "keyword"}}},
             "gbl_suppressed_b": {"type": "boolean"},
             "gbl_georeferenced_b": {"type": "boolean"},
             "b1g_georeferenced_allmaps_b": {"type": "boolean"},

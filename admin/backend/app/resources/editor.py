@@ -14,7 +14,6 @@ from app.identity.actors import actor_identity
 from app.resources.create import can_create
 from app.resources.distributions import save_links
 from app.resources.models import distributions, projection_requests, resources
-from app.resources.projection import carry_pending_removal
 from app.resources.schemas import PublicationChange, ResourceDetailResponse
 from app.resources.search import resource_visible
 from app.resources.service import (
@@ -455,16 +454,11 @@ async def edit(
                 },
             )
         )
-        # The projector only claims the current version. An edit immediately after
-        # unpublishing must not strand a pending removal on the previous version.
-        if publication or published or row["publication_state"] == "unpublished":
-            await connection.execute(
-                insert(projection_requests).values(
-                    resource_id=identifier, resource_version=row["lock_version"] + 1
-                )
+        await connection.execute(
+            insert(projection_requests).values(
+                resource_id=identifier, resource_version=row["lock_version"] + 1
             )
-        else:
-            await carry_pending_removal(connection, [identifier])
+        )
         # Read on the same transaction so success evidence and the saved view agree.
         result = jsonable_encoder(await detail(engine, actor, identifier, connection=connection))
         await connection.execute(

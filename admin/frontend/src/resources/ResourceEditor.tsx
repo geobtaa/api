@@ -22,7 +22,7 @@ export type Distribution = {
 };
 export type ResourceDetailData = Resource & {
   editable?: boolean;
-  projection_status?: 'pending' | 'live' | 'removed' | null;
+  projection_status?: 'pending' | 'live' | 'unlisted' | null;
   distributions?: Distribution[];
   source_record: Record<string, unknown> | null;
   import_warnings: string[];
@@ -128,7 +128,7 @@ function EditorForm({
           active &&
           current.lock_version === base.lock_version &&
           (current.projection_status === 'live' ||
-            current.projection_status === 'removed')
+            current.projection_status === 'unlisted')
         ) {
           setBase(current);
         }

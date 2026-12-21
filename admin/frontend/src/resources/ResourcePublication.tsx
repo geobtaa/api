@@ -12,7 +12,7 @@ function stateLabel(state: string) {
 const projectionMessages = {
   pending: 'Updating the Geoportal…',
   live: 'Live on the Geoportal',
-  removed: 'Removed from the Geoportal',
+  unlisted: 'Visible by direct link or import ID',
 };
 
 export function ResourcePublication({

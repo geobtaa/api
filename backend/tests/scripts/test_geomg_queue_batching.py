@@ -7,6 +7,11 @@ import pytest
 from scripts import project_geomg_edits as projector
 
 
+@pytest.fixture(autouse=True)
+def sitemap_invalidation(monkeypatch):
+    monkeypatch.setattr(projector, "invalidate_sitemap", AsyncMock())
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("search_status", [200, 503])
 async def test_unpublished_verification_waits_for_both_reads(search_status):
@@ -23,7 +28,7 @@ async def test_unpublished_verification_waits_for_both_reads(search_status):
     async with httpx.AsyncClient(
         base_url="http://candidate", transport=httpx.MockTransport(respond)
     ) as client:
-        check = projector.visible(client, "record", 3, published=False, searchable=False)
+        check = projector.visible(client, "record", 3, accessible=False, listed=False)
         if search_status == 200:
             assert await check
         else:
@@ -41,6 +46,7 @@ async def test_batch_shares_preparation_and_preserves_each_receipt(monkeypatch, 
             "staff_edit": staff,
             "publication_state": "published",
             "gbl_suppressed_b": False,
+            "deleted_at": None,
             "lease": i,
         }
         for i in range(size)
@@ -72,6 +78,7 @@ async def test_batch_shares_preparation_and_preserves_each_receipt(monkeypatch, 
 
     monkeypatch.setattr(projector, "visible", verify)
     assert await projector.deliver_one(object())
+    projector.invalidate_sitemap.assert_awaited_once()
     ids = [row["resource_id"] for row in rows]
     projector.index_changed_resources.assert_awaited_once_with(ids)
     projector.sync_relationships_for_resource_ids.assert_awaited_once_with(ids)

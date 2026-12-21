@@ -329,8 +329,13 @@ async def test_reassignment_keeps_publication_refresh_on_current_version(
     path = BASE + "/" + encode_id(record["id"])
     async with database_engine.begin() as conn:
         await conn.execute(update(resources).values(publication_state=state))
-        await conn.execute(
-            projection_requests.insert().values(resource_id=record["id"], resource_version=1)
+        assert (
+            await conn.scalar(
+                select(projection_requests.c.resource_version).where(
+                    projection_requests.c.resource_id == record["id"]
+                )
+            )
+            == 1
         )
     result = await client.put(
         path + "/set",

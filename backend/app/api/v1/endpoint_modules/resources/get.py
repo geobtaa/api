@@ -14,20 +14,21 @@ from app.api.v1.utils import (
 )
 from app.services.cache_service import cached_endpoint
 from app.services.resource_representation_cache import get_or_build_resource_representation
-from db.models import resources
+from app.services.sitemap_service import NOINDEX_ROBOTS_TAG
+from db.models import GEOMG_V2_ENABLED, resources
 
 from . import (
     RESOURCE_CACHE_TTL,
+    direct_catalog_query,
     filter_resource_fields,
     get_async_session,
     logger,
-    public_catalog_query,
     router,
 )
 
 
 @router.get("/resources/{id}", response_model=ResourceResponse)
-@cached_endpoint(ttl=RESOURCE_CACHE_TTL)
+@cached_endpoint(ttl=RESOURCE_CACHE_TTL, enabled=not GEOMG_V2_ENABLED)
 async def get_resource(
     request: Request,
     id: str,
@@ -44,7 +45,7 @@ async def get_resource(
         # Get resource data directly from database (not Elasticsearch)
         # to ensure clean Aardvark fields
         async with get_async_session() as session:
-            query = public_catalog_query(resources).where(resources.c.id == id)
+            query = direct_catalog_query(resources).where(resources.c.id == id)
             result = await session.execute(query)
             row = result.fetchone()
 
@@ -56,6 +57,9 @@ async def get_resource(
         resource_dict = sanitize_for_json(dict(row._mapping))
         resource_dict["id"] = id  # Ensure ID is set
 
+        state = resource_dict.get("publication_state") or resource_dict.get(
+            "b1g_publication_state_s"
+        )
         if ui_profile == "homepage":
             if fields:
                 resource_dict = filter_resource_fields(resource_dict, fields)
@@ -95,7 +99,10 @@ async def get_resource(
             data=jsonapi_resource, request_url=request_url, callback=callback
         )
 
-        return JSONResponse(content=jsonapi_response)
+        response = JSONResponse(content=jsonapi_response)
+        if state in ("draft", "unpublished"):
+            response.headers["X-Robots-Tag"] = NOINDEX_ROBOTS_TAG
+        return response
     except HTTPException:
         # Re-raise HTTP exceptions to maintain their status code
         raise

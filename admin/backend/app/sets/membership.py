@@ -14,7 +14,6 @@ from app.identity.actors import actor_identity
 from app.jobs.models import items, jobs
 from app.resources.intake_models import drafts
 from app.resources.models import projection_requests, resources
-from app.resources.projection import carry_pending_removal
 from app.resources.search import resource_visible
 from app.sets.models import commands, sets
 from app.sets.schemas import SetID
@@ -263,15 +262,11 @@ async def associate(engine, actor, resource_id, command, key, software_version):
                 updated_at=func.clock_timestamp(),
             )
         )
-        # Reassignment supersedes the version the public projector would claim.
-        if row["publication_state"] in ("published", "unpublished"):
-            await connection.execute(
-                insert(projection_requests).values(
-                    resource_id=resource_id, resource_version=command.resource_version + 1
-                )
+        await connection.execute(
+            insert(projection_requests).values(
+                resource_id=resource_id, resource_version=command.resource_version + 1
             )
-        else:
-            await carry_pending_removal(connection, [resource_id])
+        )
         if command.source_set_id is None and row["import_id"] is not None:
             await complete_intake_assignments(connection, [resource_id])
         sources = {root["set_id"]: root["source_id"] for root in roots}

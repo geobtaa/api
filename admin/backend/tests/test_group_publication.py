@@ -70,7 +70,14 @@ async def test_source_and_set_changes_are_atomic_scoped_and_replayable(api, data
     change = await command(client, SOURCE, "unpublished")
     assert (await client.put(SOURCE, headers=headers(), json=change)).json()["changed"] == 2
     async with database_engine.connect() as conn:
-        assert await conn.scalar(select(func.count()).select_from(projection_requests)) == 4
+        assert (
+            await conn.scalar(
+                select(func.count())
+                .select_from(projection_requests)
+                .where(projection_requests.c.resource_version > 1)
+            )
+            == 4
+        )
         assert (
             await conn.scalar(
                 select(func.count())

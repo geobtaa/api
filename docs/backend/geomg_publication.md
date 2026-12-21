@@ -17,9 +17,17 @@ the Resource before trying again.
 
 | State | Action | Public effect |
 | --- | --- | --- |
-| Draft | Set as Draft | Return to work in progress and remove any public result and page. |
+| Draft | Set as Draft | Keep work in progress available by direct link and import ID only. |
 | Published | Publish | Make metadata available in Geoportal search and on the Resource page. |
-| Unpublished | Unpublish | Withdraw the search result and public page. Keep the Resource in GEOMG. |
+| Unpublished | Unpublish | Remove from ordinary search and keep access by direct link and import ID. |
+
+Only Published Resources are eligible for the sitemap and ordinary search.
+Draft and Unpublished are unlisted. Anyone with the URL or import ID can
+view them. Use `/resources/{id}` or `/search?import_id={id}` on the Geoportal.
+The latter uses the exact `include_filters[import_id][]` filter in the search API.
+Unlisted pages and import searches send
+`X-Robots-Tag: noindex, nofollow, noarchive, nosnippet`. This asks compliant
+crawlers to keep them out of search results. Deleted records remain unavailable.
 
 Staff can move between any two of these states. Metadata and Distributions
 are preserved when changing state.
@@ -92,7 +100,7 @@ only when retrying the same request.
 A successful request updates both publication state fields, increments the
 version, records the previous and new states in Activity and queues a public
 refresh in one transaction. The response contains the updated Resource.
-`projection_status` changes from `pending` to `live` or `removed` after the
+`projection_status` changes from `pending` to `live` or `unlisted` after the
 public search and detail checks succeed. A stale version returns HTTP 409.
 Missing required metadata returns HTTP 422 with field labels.
 

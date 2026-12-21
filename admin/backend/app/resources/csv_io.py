@@ -18,7 +18,7 @@ from app.domain import DomainError
 from app.identity.actors import actor_identity
 from app.resources import csv_format, distribution_csv, editor, service, source_membership
 from app.resources.models import distributions, evidence, imports, resources
-from app.resources.projection import carry_pending_removal
+from app.resources.projection import queue_projections
 from app.resources.schemas import DistributionEdit, ResourceUpdate
 from app.resources.search import resource_visible
 from app.resources.validation import PUBLICATION_REQUIRED, TYPES, normalize
@@ -597,7 +597,16 @@ async def export(engine, actor, q="", set_id=None, ids=None, filters=None, forma
 
 
 async def apply_rows(
-    connection, actor, actor_id, command, result, key, software_version, *, intake_batch_id=None
+    connection,
+    actor,
+    actor_id,
+    command,
+    result,
+    key,
+    software_version,
+    *,
+    intake_batch_id=None,
+    enqueue=True,
 ):
     """Execute database batches without a query/receipt per Resource."""
     ready = [row for row in result["items"] if row["outcome"] in {"create", "update"}]
@@ -715,6 +724,8 @@ async def apply_rows(
             grouped[tuple(sorted(record))].append(record)
         for group in grouped.values():
             await connection.execute(insert(resources), group)
+        if enqueue:
+            await queue_projections(connection, [record["id"] for record in records])
         if sources:
             await connection.execute(insert(evidence), sources)
         for names, group in updates.items():
@@ -729,7 +740,8 @@ async def apply_rows(
                 ),
                 group,
             )
-            await carry_pending_removal(connection, [item["target_id"] for item in group])
+            if enqueue:
+                await queue_projections(connection, [item["target_id"] for item in group])
         if replace_links:
             await connection.execute(
                 delete(distributions).where(distributions.c.resource_id.in_(replace_links))

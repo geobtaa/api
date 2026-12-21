@@ -376,7 +376,7 @@ async def test_published_preview_confirmation_and_pending_projection(
         assert saved.json()["lock_version"] == 2
         assert saved.json()["projection_status"] == "pending"
     async with database_engine.begin() as conn:
-        assert await conn.scalar(select(func.count()).select_from(projection_requests)) == 1
+        assert await conn.scalar(select(func.count()).select_from(projection_requests)) == 2
     result = await wait_for_public_read(database_engine, saved.json(), timeout=0.1)
     assert result.projection_status == "pending"
     async with database_engine.begin() as conn:
@@ -454,7 +454,7 @@ async def test_publication_round_trip_and_receipts(api, database_engine):
                     projection_requests.c.resource_version
                 )
             )
-        ).all() == [3, 4, 5, 6]
+        ).all() == [1, 2, 3, 4, 5, 6]
         events = await conn.scalars(
             select(activity.c.details)
             .where(activity.c.action == "resource.updated")
@@ -499,8 +499,8 @@ async def test_withdraw_incomplete_legacy_record_and_enforce_scope(api, database
         await conn.execute(update(projection_requests).values(visible_at=func.now()))
     assert (
         await wait_for_public_read(database_engine, result.json())
-    ).projection_status == "removed"
-    assert (await client.get(path)).json()["projection_status"] == "removed"
+    ).projection_status == "unlisted"
+    assert (await client.get(path)).json()["projection_status"] == "unlisted"
     publish = {**unpublish, "lock_version": 2, "target": "published"}
     assert (await client.put(url, headers=headers(), json=publish)).status_code == 422
     for change in ({"gbl_suppressed_b": True}, {"gbl_suppressed_b": False, "set_id": None}):

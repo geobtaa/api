@@ -13,6 +13,7 @@ const FORWARDED_RESPONSE_HEADERS = [
   'server-timing',
   'vary',
   'x-cache',
+  'x-robots-tag',
   'x-search-semantic-cache',
   'x-turnstile-required',
 ] as const;
