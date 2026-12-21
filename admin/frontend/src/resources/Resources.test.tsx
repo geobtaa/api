@@ -57,6 +57,7 @@ it('searches and pages through saved Resources', async () => {
     await screen.findByRole('link', { name: 'Historic map' })
   ).toHaveAttribute('href', '/resources/~bWFwLzE');
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/1' }));
+  fireEvent.click(screen.getByRole('button', bulkActions));
   expect(
     screen.getByRole('link', { name: 'Export selected CSV' })
   ).toBeInTheDocument();
@@ -107,9 +108,7 @@ it('recovers from a Resource list dependency failure', async () => {
   );
   await screen.findByRole('alert');
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-  expect(
-    await screen.findByText('0 Resources · 0 selected on page')
-  ).toBeInTheDocument();
+  expect(await screen.findByText('0 Resources')).toBeInTheDocument();
 });
 it('opens standalone metadata and offers first assignment to authorized staff', async () => {
   vi.stubGlobal(
@@ -292,7 +291,7 @@ it('keeps the filter visible if its Set label cannot load', async () => {
       <ResourceList />
     </MemoryRouter>
   );
-  await screen.findByText('0 Resources · 0 selected on page');
+  await screen.findByText('0 Resources');
   expect(screen.getByRole('link', { name: 'source-1' })).toBeInTheDocument();
 });
 
@@ -350,7 +349,11 @@ it('shows colored badges and applies a Bulk Actions command to only the checked 
   expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', bulkActions)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/2' }));
-  expect(screen.queryByRole('button', bulkActions)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', bulkActions));
+  expect(
+    screen.queryByRole('button', { name: 'Publish' })
+  ).not.toBeInTheDocument();
+  expect(screen.getByText('Suppressed')).toBeVisible();
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/2' }));
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/1' }));
   const menu = screen.getByRole('button', bulkActions);
@@ -429,7 +432,7 @@ it('refreshes filtered results after changing publication and drops rows that no
   );
   chooseAction('Set as Draft');
   expect(await screen.findByText(/No Resources match/)).toBeVisible();
-  expect(screen.getByText('0 Resources · 0 selected on page')).toBeVisible();
+  expect(screen.getByText('0 Resources')).toBeVisible();
 });
 
 it('keeps the saved state on a failed row update and reloads a stale version', async () => {
@@ -476,4 +479,43 @@ it('keeps the saved state on a failed row update and reloads a stale version', a
   fireEvent.click(refresh);
   expect(await screen.findByText('Published')).toBeVisible();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+it('keeps the deletion review separate and returns focus to Bulk Actions on cancel', async () => {
+  const fetch = vi.fn(async (url: string) => {
+    if (url.endsWith('/facets')) return ok([]);
+    if (url.endsWith('/preview'))
+      return ok({
+        counts: { sources: 0, sets: 0, resources: 1 },
+        can_cascade: false,
+        sets_with_open_tasks: [],
+        preview_hash: 'review',
+      });
+    return ok({
+      items: [draft],
+      total: 1,
+      limit: 25,
+      can_select: true,
+      can_delete: true,
+    });
+  });
+  vi.stubGlobal('fetch', fetch);
+  render(
+    <MemoryRouter>
+      <ResourceList />
+    </MemoryRouter>
+  );
+  fireEvent.click(
+    await screen.findByRole('checkbox', { name: 'Select map/1' })
+  );
+  chooseAction('Delete selected');
+  expect(await screen.findByRole('dialog')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.getByRole('button', bulkActions)).toHaveFocus();
+  expect(screen.getByRole('checkbox', { name: 'Select map/1' })).toBeChecked();
+  expect(
+    fetch.mock.calls
+      .filter(([url]) => url.includes('catalog-deletions'))
+      .map(([url]) => url)
+  ).toEqual(['/api/v1/admin/catalog-deletions/preview']);
 });

@@ -17,9 +17,10 @@ State changes apply immediately. Only Published appears on the Geoportal.
 **Updating the Geoportal** indicates a pending search and detail refresh.
 
 Source and Set pages show the publication counts of their managed Resources.
-On the Resources page, check multiple rows or use **Select all matching
-Resources** to target the full search across pages. The Bulk Actions menu
-shows the scope of the change.
+On the Resources page, check multiple rows or use **Select all … matches**
+to target the full search across pages. Check the selected count beside
+**Bulk Actions** before choosing a command. **Bulk edit history** in the
+header opens previous metadata edits and previews.
 
 Publishing checks required descriptive metadata. Staff may correct published
 legacy records with missing fields if they preserve every populated required

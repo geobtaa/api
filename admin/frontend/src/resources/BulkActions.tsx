@@ -231,15 +231,15 @@ export function BulkHistoryPage() {
       <Link to="/resources" className={ui.backLink}>
         ← Resources
       </Link>
-      <Heading>My bulk actions</Heading>
+      <Heading>Bulk edit history</Heading>
       <Load<Page<Summary>> url={`${base}?offset=${offset}&limit=${pageSize}`}>
         {(page) => (
           <>
             {page.total === 0 ? (
-              <p>No bulk actions yet.</p>
+              <p>No bulk edits yet.</p>
             ) : (
               <DataTable>
-                <caption className="sr-only">Bulk action history</caption>
+                <caption className="sr-only">Bulk edit history</caption>
                 <thead>
                   <tr>
                     <th>Action</th>
@@ -268,7 +268,7 @@ export function BulkHistoryPage() {
               </DataTable>
             )}
             <Pages
-              label="Bulk action history pages"
+              label="Bulk edit history pages"
               page={page}
               change={setOffset}
             />
@@ -289,7 +289,7 @@ function Review({ id }: { id: string }) {
   return (
     <main id="main-content" className={ui.page}>
       <Link className={ui.backLink} to={historyPath}>
-        ← My bulk actions
+        ← Bulk edit history
       </Link>
       <Load<Detail>
         key={revision}
@@ -299,7 +299,7 @@ function Review({ id }: { id: string }) {
           <>
             <Heading>
               {data.applied_at
-                ? 'Bulk action results'
+                ? 'Bulk edit results'
                 : data.reverts
                   ? 'Preview revert'
                   : 'Preview bulk edit'}

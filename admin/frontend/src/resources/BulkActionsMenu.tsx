@@ -1,0 +1,281 @@
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router';
+import { ApiError, request } from '../api';
+import { DeleteDialog } from '../ui/CatalogDeletion';
+import { ActionButton } from '../ui/controls';
+import { ui } from '../ui/styles';
+import type { Resource } from './ResourcePages';
+import type { SavedSelection } from './ResourceSelections';
+import {
+  useGroupPublicationChange,
+  usePublicationChange,
+  type PublicationState,
+  type PublicationSummary,
+} from './publication';
+
+const actions = [
+  ['published', 'Publish'],
+  ['unpublished', 'Unpublish'],
+  ['draft', 'Set as Draft'],
+] as const;
+const item =
+  'block w-full rounded-md px-3 py-2 text-left text-text-primary no-underline hover:bg-active-soft focus-visible:bg-active-soft disabled:opacity-50';
+
+export function BulkActionsMenu({
+  single,
+  allMatches,
+  canPublishGroup,
+  bulk,
+  canSelect,
+  selected,
+  exportUrl,
+  onDelete,
+  getSelection,
+  onPublished,
+}: {
+  single?: Resource;
+  allMatches: SavedSelection | null;
+  canPublishGroup?: boolean;
+  bulk: boolean;
+  canSelect: boolean;
+  selected: string[];
+  exportUrl?: string;
+  onDelete?: () => void;
+  getSelection: () => Promise<SavedSelection>;
+  onPublished: (text: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<ApiError | null>(null);
+  const [group, setGroup] = useState<PublicationSummary | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const selection = useRef<Promise<SavedSelection> | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const saveOne = usePublicationChange();
+  const saveGroup = useGroupPublicationChange();
+  const navigate = useNavigate();
+  const publish = single
+    ? !!single.publication_targets?.length
+    : canPublishGroup;
+  useEffect(() => {
+    if (!open) return;
+    function outside(event: PointerEvent) {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    }
+    document.addEventListener('pointerdown', outside);
+    return () => document.removeEventListener('pointerdown', outside);
+  }, [open]);
+
+  // The parent keys this menu by scope. Share the exact same snapshot for
+  // publication, editing and review, even if the preview is still loading.
+  function snapshot() {
+    selection.current ??= getSelection().catch((e) => {
+      selection.current = null;
+      throw e;
+    });
+    return selection.current;
+  }
+  async function publicationUrl() {
+    const saved = await snapshot();
+    return (
+      '/api/v1/admin/resources/selections/' +
+      saved.selection_id +
+      '/publication'
+    );
+  }
+  async function toggle() {
+    setOpen(!open);
+    if (open || single || !publish || group) return;
+    setLoadError('');
+    try {
+      setGroup(await request<PublicationSummary>(await publicationUrl()));
+    } catch (e) {
+      setLoadError((e as Error).message);
+    }
+  }
+
+  async function run(action: PublicationState | 'edit' | 'review') {
+    if (saving) return;
+    setOpen(false);
+    setSaving(true);
+    setError(null);
+    try {
+      if (action === 'edit' || action === 'review') {
+        const saved = await snapshot();
+        navigate(
+          '/resources/selections/' +
+            saved.selection_id +
+            (action === 'edit' ? '/bulk-edit' : '')
+        );
+      } else if (single) {
+        const result = await saveOne(single, action);
+        const verb = action === 'draft' ? 'moved to draft' : action;
+        onPublished(`${result.metadata.dct_title_s ?? single.id} ${verb}.`);
+      } else if (group) {
+        onPublished(
+          await saveGroup(await publicationUrl(), group.revision, action)
+        );
+      }
+    } catch (e) {
+      setError(e as ApiError);
+    } finally {
+      setSaving(false);
+    }
+  }
+  const stale =
+    error &&
+    ['stale_version', 'stale_selection', 'stale_preview'].includes(error.code);
+  const eligible = group
+    ? Object.values(group.counts).reduce((sum, n) => sum + n, 0)
+    : 0;
+  return (
+    <>
+      <div
+        className="sm:relative"
+        ref={root}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            setOpen(false);
+            trigger.current?.focus();
+          }
+        }}
+      >
+        <button
+          ref={trigger}
+          type="button"
+          className="inline-flex min-h-9 items-center gap-2 rounded-full bg-primary px-4 font-semibold text-white hover:bg-primary-hover disabled:opacity-50"
+          disabled={!!stale || saving}
+          aria-expanded={open}
+          onClick={toggle}
+        >
+          {saving ? 'Saving…' : 'Bulk Actions'}
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            aria-hidden="true"
+          >
+            <path d="m3 6 5 5 5-5" />
+          </svg>
+        </button>
+        {open && (
+          <div className="absolute top-full left-2 z-20 mt-1 max-h-[55dvh] w-56 overflow-auto rounded-lg border border-border bg-surface p-1.5 shadow-lg sm:left-0">
+            {publish && (
+              <div
+                role="group"
+                aria-label="Publication State"
+                className="mb-1 border-b border-border pb-1"
+              >
+                <div className="px-3 py-1.5 text-xs font-semibold text-text-secondary">
+                  Publication State
+                </div>
+                {loadError ? (
+                  <p role="alert" className="px-3 text-danger">
+                    {loadError}
+                  </p>
+                ) : !single && !group ? (
+                  <p role="status" className="px-3 py-2">
+                    Loading counts…
+                  </p>
+                ) : (
+                  actions.map(([target, label]) => {
+                    const enabled = single
+                      ? single.publication_targets?.includes(target)
+                      : group && eligible > (group.counts[target] ?? 0);
+                    return (
+                      <ActionButton
+                        key={target}
+                        type="button"
+                        className={item}
+                        disabled={!enabled}
+                        onClick={() => void run(target)}
+                      >
+                        {label}
+                      </ActionButton>
+                    );
+                  })
+                )}
+                {!!group?.excluded && (
+                  <p className="m-0 px-3 py-1 text-xs text-text-secondary">
+                    {group.excluded} ineligible
+                  </p>
+                )}
+              </div>
+            )}
+            {single?.publication_blocker && (
+              <p className="px-3 py-1 text-xs text-text-secondary">
+                {single.publication_blocker}
+              </p>
+            )}
+            {bulk && (
+              <ActionButton className={item} onClick={() => void run('edit')}>
+                Edit metadata
+              </ActionButton>
+            )}
+            {exportUrl && (
+              <a
+                className={item}
+                href={exportUrl}
+                onClick={() => setOpen(false)}
+              >
+                Export selected CSV
+              </a>
+            )}
+            {canSelect && (
+              <ActionButton className={item} onClick={() => void run('review')}>
+                {allMatches
+                  ? 'Review saved selection'
+                  : 'Save and review selection'}
+              </ActionButton>
+            )}
+            {onDelete && (
+              <div className="mt-1 border-t border-border pt-1">
+                <ActionButton
+                  className="block w-full rounded-md px-3 py-2 text-left text-danger hover:bg-danger-soft focus-visible:bg-danger-soft"
+                  onClick={() => {
+                    setOpen(false);
+                    setDeleting(true);
+                  }}
+                >
+                  Delete selected
+                </ActionButton>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      {deleting && onDelete && (
+        <DeleteDialog
+          kind="resources"
+          ids={selected}
+          cancel={() => {
+            setDeleting(false);
+            trigger.current?.focus();
+          }}
+          done={onDelete}
+        />
+      )}
+      {error && (
+        <div role="alert" className="text-danger">
+          {error.message}
+          {stale && (
+            <ActionButton
+              className={ui.textAction}
+              onClick={() => onPublished('')}
+            >
+              Refresh results
+            </ActionButton>
+          )}
+        </div>
+      )}
+    </>
+  );
+}

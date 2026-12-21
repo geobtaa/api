@@ -68,7 +68,7 @@ export function CatalogDeletion({
   );
 }
 
-function DeleteDialog({
+export function DeleteDialog({
   kind,
   ids,
   title,

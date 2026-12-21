@@ -45,6 +45,19 @@ function ResourceImportRedirect() {
   return <Navigate replace to={{ pathname: '/resources/csv', search }} />;
 }
 
+// Navigation can wrap. Keep sticky controls below the actual header.
+function measureHeader(header: HTMLElement | null) {
+  if (!header) return;
+  const observer = new ResizeObserver(() => {
+    header.parentElement?.style.setProperty(
+      '--header-height',
+      `${header.offsetHeight}px`
+    );
+  });
+  observer.observe(header);
+  return () => observer.disconnect();
+}
+
 function Layout() {
   return (
     <div className="min-h-screen bg-surface-muted">
@@ -54,7 +67,10 @@ function Layout() {
       >
         Skip to content
       </a>
-      <header className="relative z-30 flex flex-wrap items-center justify-between gap-4 bg-primary px-4 py-3 text-white shadow-sm sm:px-6 lg:sticky lg:top-0 lg:px-8 [&_:focus-visible]:outline-white">
+      <header
+        ref={measureHeader}
+        className="relative z-30 flex flex-wrap items-center justify-between gap-4 bg-primary px-4 py-3 text-white shadow-sm sm:px-6 lg:sticky lg:top-0 lg:px-8 [&_:focus-visible]:outline-white"
+      >
         <Link
           className="inline-flex shrink-0 items-center gap-3 text-white no-underline [&_img]:h-12 [&_img]:w-auto [&_strong]:text-2xl [&_strong]:font-medium [&_small]:text-xs"
           to="/"

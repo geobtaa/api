@@ -229,6 +229,7 @@ it('exports all filtered results or selected IDs and clears selection on page ch
     '/api/v1/admin/resources/csv/export?set_id=source-1&q=Map&format=geomg'
   );
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/1' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Bulk Actions' }));
   expect(
     screen.getByRole('link', { name: 'Export selected CSV' })
   ).toHaveAttribute(

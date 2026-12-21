@@ -50,6 +50,9 @@ export function ResourceList() {
   const setId = params.get('set_id') ?? '';
   const filters = params.get('filters') ?? '';
   const [revision, setRevision] = useState(0);
+  const [permissions, setPermissions] = useState<
+    Pick<Page, 'can_create' | 'can_bulk_edit'>
+  >({});
   const [message, setMessage] = useState('');
   const [showFilters, setShowFilters] = useState(false);
   const scope: Record<string, string> = {
@@ -59,27 +62,65 @@ export function ResourceList() {
   const offset = Math.max(0, Number(params.get('offset')) || 0);
   return (
     <main id="main-content" className={ui.page}>
-      <p className={ui.kicker}>Metadata administration</p>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <h1 className="m-0">Resources</h1>
-        <div className="flex flex-wrap items-center gap-3 sm:ml-auto">
-          <Link
-            className={ui.primary}
-            to={`/resources/csv${setId ? `?set_id=${encodeURIComponent(setId)}` : ''}`}
+        <div className="contents sm:flex sm:flex-wrap sm:items-center sm:gap-2">
+          {permissions.can_bulk_edit && (
+            <Link
+              className={ui.textAction + ' gap-1.5 max-sm:order-1'}
+              to="/resource-bulk-actions"
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l3 2" />
+              </svg>
+              Bulk edit history
+            </Link>
+          )}
+          <ActionButton
+            className={`${ui.secondary} order-1 sm:order-none md:hidden`}
+            aria-expanded={showFilters}
+            aria-controls="resource-sidebar"
+            onClick={() => setShowFilters(!showFilters)}
           >
-            Import CSV
-          </Link>
-          <a
-            className={ui.secondary}
-            href={appUrl(
-              `${resourceBase}/csv/export?${new URLSearchParams({ ...scope, q, format: 'geomg' })}`
-            )}
-          >
-            Export filtered CSV
-          </a>
+            {showFilters ? 'Hide filters' : 'Show filters'}
+          </ActionButton>
+          <div className="flex flex-wrap items-center gap-2 max-sm:order-2">
+            {' '}
+            <Link
+              className={ui.secondary}
+              to={`/resources/csv${setId ? `?set_id=${encodeURIComponent(setId)}` : ''}`}
+            >
+              Import CSV
+            </Link>
+            <a
+              className={ui.secondary}
+              href={appUrl(
+                `${resourceBase}/csv/export?${new URLSearchParams({ ...scope, q, format: 'geomg' })}`
+              )}
+            >
+              Export filtered CSV
+            </a>
+          </div>
+          {permissions.can_create && (
+            <Link
+              className={ui.primary}
+              to={`/resources/new${setId ? `?set_id=${encodeURIComponent(setId)}` : ''}`}
+            >
+              <span aria-hidden="true">+</span> New Resource
+            </Link>
+          )}
         </div>
       </div>
-      <p className={ui.intro}>Browse and edit saved Resources.</p>
       {setId && (
         <SetScope
           key={setId}
@@ -89,14 +130,6 @@ export function ResourceList() {
           }
         />
       )}
-      <ActionButton
-        className={`${ui.secondary} mb-4 md:hidden`}
-        aria-expanded={showFilters}
-        aria-controls="resource-sidebar"
-        onClick={() => setShowFilters(!showFilters)}
-      >
-        {showFilters ? 'Hide filters' : 'Show filters'}
-      </ActionButton>
       <div className="grid grid-cols-1 items-start gap-5 md:grid-cols-[18rem_minmax(0,1fr)] lg:gap-7">
         <aside
           id="resource-sidebar"
@@ -117,7 +150,7 @@ export function ResourceList() {
         </aside>
         <section className="min-w-0" aria-label="Resource results">
           <form
-            className="mb-3 flex items-center gap-2 rounded-lg border border-border bg-surface p-3 shadow-xs"
+            className="mb-3"
             role="search"
             onSubmit={(event) => {
               event.preventDefault();
@@ -147,13 +180,21 @@ export function ResourceList() {
             </div>
           </form>
           {message && (
-            <p className={ui.notice} role="status">
-              {message}
-            </p>
+            <div className="mb-3 flex items-center justify-between gap-2 rounded-md bg-success-soft px-3 py-1 text-sm text-success">
+              <span role="status">{message}</span>
+              <ActionButton
+                className={ui.textAction}
+                aria-label="Dismiss message"
+                onClick={() => setMessage('')}
+              >
+                ×
+              </ActionButton>
+            </div>
           )}
           <ResourceResults
             key={`${setId}:${q}:${offset}:${filters}`}
             revision={revision}
+            onLoaded={setPermissions}
             onPublished={(text) => {
               setMessage(text);
               setRevision((v) => v + 1);
@@ -203,6 +244,7 @@ function ResourceResults({
   setId,
   offset,
   changePage,
+  onLoaded,
   onPublished,
   revision,
 }: {
@@ -212,6 +254,7 @@ function ResourceResults({
   setId: string;
   offset: number;
   changePage: (value: number) => void;
+  onLoaded: (permissions: Pick<Page, 'can_create' | 'can_bulk_edit'>) => void;
   onPublished: (text: string) => void;
 }) {
   const [selected, setSelected] = useState<string[]>([]);
@@ -231,6 +274,10 @@ function ResourceResults({
       .then((result) => {
         if (!active) return;
         setPage(result);
+        onLoaded({
+          can_create: result.can_create,
+          can_bulk_edit: result.can_bulk_edit,
+        });
         setSelected((ids) =>
           ids.filter((id) => result.items.some((row) => row.id === id))
         );
@@ -241,7 +288,7 @@ function ResourceResults({
     return () => {
       active = false;
     };
-  }, [q, setId, offset, retry, filters, revision]);
+  }, [q, setId, offset, retry, filters, revision, onLoaded]);
   if (error)
     return (
       <div role="alert" className={ui.notice}>
@@ -263,83 +310,105 @@ function ResourceResults({
   if (q) browseParams.set('q', q);
   if (filters) browseParams.set('filters', filters);
   if (offset) browseParams.set('offset', String(offset));
+  const count = allMatches?.total ?? selected.length;
+  const paged = offset > 0 || page.total > page.limit;
   return (
     <>
-      <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm [&>section]:mb-0 [&>section_p]:m-0 [&_button]:px-3 [&_button]:py-1.5 [&_button]:text-sm">
-        <p role="status" className="m-0 whitespace-nowrap">
-          {page.total.toLocaleString()} Resources ·{' '}
-          {allMatches
-            ? `${allMatches.total.toLocaleString()} selected across pages`
-            : `${selected.length} selected on page`}
-        </p>
-        {page.can_create && (
-          <Link
-            className={ui.primary}
-            to={`/resources/new${setId ? `?set_id=${encodeURIComponent(setId)}` : ''}`}
-          >
-            New Resource
-          </Link>
+      <div
+        className={`sticky top-0 z-20 flex min-h-14 flex-wrap items-center gap-x-2 gap-y-1 rounded-t-lg border border-border px-3 py-2 text-sm sm:gap-x-3 sm:px-4 lg:top-[var(--header-height,4.5rem)] ${count ? 'bg-active-soft' : 'bg-surface-subtle'}`}
+      >
+        {page.items.length > 0 && (
+          <>
+            <label className="flex min-h-9 cursor-pointer items-center gap-3 font-medium">
+              <TextInput
+                ref={(node) => {
+                  if (node)
+                    node.indeterminate =
+                      count > 0 && !allMatches && count < page.items.length;
+                }}
+                aria-label={
+                  allMatches
+                    ? 'Clear selection across pages'
+                    : 'Select all Resources on this page'
+                }
+                type="checkbox"
+                checked={!!allMatches || selected.length === page.items.length}
+                onChange={(event) =>
+                  selectRows(
+                    event.target.checked
+                      ? page.items.map((item) => item.id)
+                      : []
+                  )
+                }
+              />
+              <span role="status">
+                {allMatches
+                  ? `All ${count.toLocaleString()} selected`
+                  : count
+                    ? `${count.toLocaleString()} selected`
+                    : paged
+                      ? 'Select page'
+                      : 'Select all'}
+              </span>
+            </label>
+            <SaveSelection
+              key={JSON.stringify([
+                revision,
+                selected,
+                allMatches?.selection_id,
+              ])}
+              allMatches={allMatches}
+              selectAll={(selection) => {
+                setSelected([]);
+                setAllMatches(selection);
+              }}
+              single={
+                page.can_select && selected.length === 1
+                  ? page.items.find((item) => item.id === selected[0])
+                  : undefined
+              }
+              canPublishGroup={page.can_select && page.can_publish}
+              canSelect={!!page.can_select}
+              paged={paged}
+              onPublished={(message) => {
+                selectRows([]);
+                onPublished(message);
+              }}
+              onDelete={
+                page.can_delete
+                  ? () => {
+                      selectRows([]);
+                      setPage(null);
+                      if (offset) changePage(0);
+                      else setRetry(retry + 1);
+                    }
+                  : undefined
+              }
+              q={q}
+              setId={setId}
+              filters={filters}
+              total={page.total}
+              bulk={page.can_select && page.can_bulk_edit}
+              selected={selected}
+            />
+          </>
         )}
-        {page.can_select && page.total > 0 && (
-          <SaveSelection
-            key={JSON.stringify([revision, selected, allMatches?.selection_id])}
-            allMatches={allMatches}
-            selectAll={(selection) => {
-              setSelected([]);
-              setAllMatches(selection);
-            }}
-            single={
-              selected.length === 1
-                ? page.items.find((item) => item.id === selected[0])
-                : undefined
-            }
-            canPublishGroup={page.can_publish}
-            onPublished={(message) => {
-              selectRows([]);
-              onPublished(message);
-            }}
-            q={q}
-            setId={setId}
-            filters={filters}
-            total={page.total}
-            bulk={page.can_bulk_edit}
-            selected={selected}
-          />
-        )}
-        {page.can_delete && (
-          <CatalogDeletion
-            kind="resources"
-            ids={selected}
-            done={() => {
-              setSelected([]);
-              setPage(null);
-              if (offset) changePage(0);
-              else setRetry(retry + 1);
-            }}
-          />
-        )}
-        {page.can_bulk_edit && (
-          <Link className={ui.textAction} to="/resource-bulk-actions">
-            My bulk actions
-          </Link>
-        )}
-        {selected.length > 0 && (
-          <a
-            className={ui.secondary}
-            href={appUrl(
-              `${resourceBase}/csv/export?${new URLSearchParams([['format', 'geomg'], ...selected.map((id) => ['ids', id]), ...(filters ? [['filters', filters]] : []), ...(q ? [['q', q]] : []), ...(setId ? [['set_id', setId]] : [])])}`
-            )}
-          >
-            Export selected CSV
-          </a>
-        )}
-        <div className="ml-auto">
-          <ResourcePagination
-            page={page}
-            offset={offset}
-            changePage={changePage}
-            position="top"
-          />
+        <div
+          className={count && !paged ? 'ml-auto hidden sm:block' : 'ml-auto'}
+        >
+          {paged ? (
+            <ResourcePagination
+              page={page}
+              offset={offset}
+              changePage={changePage}
+              position="top"
+            />
+          ) : (
+            <span className="text-text-secondary tabular-nums">
+              {page.total.toLocaleString()}{' '}
+              {page.total === 1 ? 'Resource' : 'Resources'}
+            </span>
+          )}
         </div>
       </div>
       {showWorkManagement && page.can_validate && selected.length > 0 && (
@@ -349,32 +418,12 @@ function ResourceResults({
         />
       )}
       {page.items.length === 0 ? (
-        <p>No Resources match. Import a JSON collection to get started.</p>
+        <p>No Resources match. Try changing your search or filters.</p>
       ) : (
         <section
-          className="overflow-hidden rounded-lg border border-border bg-surface shadow-xs"
+          className="overflow-hidden rounded-b-lg border border-t-0 border-border bg-surface shadow-xs"
           aria-label="Resources"
         >
-          <div className="flex items-center gap-3 border-b border-border bg-surface-subtle px-4 py-2 text-xs text-text-secondary">
-            <label className="flex items-center gap-3">
-              <TextInput
-                aria-label="Select all Resources on this page"
-                type="checkbox"
-                checked={
-                  page.items.length > 0 && selected.length === page.items.length
-                }
-                onChange={(event) =>
-                  selectRows(
-                    event.target.checked
-                      ? page.items.map((item) => item.id)
-                      : []
-                  )
-                }
-              />
-              Select page
-            </label>
-            <span className="ml-auto">Saved Resources</span>
-          </div>
           <ol className="m-0 list-none divide-y divide-border p-0">
             {page.items.map((item, index) => {
               const metadata = item.metadata;
@@ -399,13 +448,14 @@ function ResourceResults({
               return (
                 <li
                   key={item.id}
-                  className={`flex items-start gap-3 px-4 py-2 transition-colors hover:bg-surface-subtle ${selected.includes(item.id) ? 'bg-active-soft' : ''}`}
+                  className={`flex items-start gap-3 px-3 py-3 transition-colors sm:px-4 sm:py-2 hover:bg-surface-subtle ${allMatches || selected.includes(item.id) ? 'bg-active-soft' : ''}`}
                 >
                   <TextInput
                     className="mt-1 shrink-0"
                     aria-label={`Select ${item.id}`}
                     type="checkbox"
-                    checked={selected.includes(item.id)}
+                    checked={!!allMatches || selected.includes(item.id)}
+                    disabled={!!allMatches}
                     onChange={(event) =>
                       selectRows(
                         event.target.checked
@@ -414,10 +464,12 @@ function ResourceResults({
                       )
                     }
                   />
-                  <ResourceThumbnail key={item.id} id={item.id} />
+                  <div className="hidden sm:block">
+                    <ResourceThumbnail key={item.id} id={item.id} />
+                  </div>
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5 sm:min-h-24">
                     <div className="flex items-baseline gap-2">
-                      <span className="shrink-0 text-xs text-text-muted tabular-nums">
+                      <span className="hidden shrink-0 text-xs text-text-muted tabular-nums sm:inline">
                         {(offset + index + 1).toLocaleString()}.
                       </span>
                       <Link
@@ -473,14 +525,16 @@ function ResourceResults({
           </ol>
         </section>
       )}
-      <div className="mt-3 flex justify-end">
-        <ResourcePagination
-          page={page}
-          offset={offset}
-          changePage={changePage}
-          position="bottom"
-        />
-      </div>
+      {paged && (
+        <div className="mt-3 flex justify-end">
+          <ResourcePagination
+            page={page}
+            offset={offset}
+            changePage={changePage}
+            position="bottom"
+          />
+        </div>
+      )}
     </>
   );
 }
@@ -506,18 +560,30 @@ function ResourcePagination({
         {page.total.toLocaleString()}
       </span>
       <ActionButton
-        className={`${ui.secondary} px-3 py-1.5 text-sm`}
+        className={
+          ui.textAction +
+          ' justify-center border border-border bg-surface size-8'
+        }
         disabled={offset === 0}
         onClick={() => changePage(Math.max(0, offset - page.limit))}
       >
-        Previous
+        <span className="sr-only">Previous</span>
+        <span aria-hidden="true" className="text-xl">
+          ‹
+        </span>
       </ActionButton>
       <ActionButton
-        className={`${ui.secondary} px-3 py-1.5 text-sm`}
+        className={
+          ui.textAction +
+          ' justify-center border border-border bg-surface size-8'
+        }
         disabled={offset + page.limit >= page.total}
         onClick={() => changePage(offset + page.limit)}
       >
-        Next
+        <span className="sr-only">Next</span>
+        <span aria-hidden="true" className="text-xl">
+          ›
+        </span>
       </ActionButton>
     </nav>
   );

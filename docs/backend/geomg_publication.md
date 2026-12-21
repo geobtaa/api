@@ -34,10 +34,16 @@ current Sets. The action leaves Source and Set status unchanged and has no
 effect on future additions.
 
 On the Resources page, search or filter by **Publication state**. Check
-multiple rows or use **Select page** to target the current page. To include
-all pages, choose **Select all matching Resources**. GEOMG saves the matching
-IDs and versions. Check the scope in **Bulk Actions** before choosing a
-publication action. There is no confirmation dialog.
+multiple rows or use the checkbox above the results to select the page.
+For a search with more than one page, **Select all … matches** saves the
+matching IDs and versions across every page. Check the selected count beside
+**Bulk Actions** before choosing a publication action. There is no confirmation
+dialog. Use **Clear** to start a new selection.
+
+**Bulk Actions** also includes metadata editing and selection review. Checked
+rows can be exported as CSV or deleted after a separate deletion review.
+**Bulk edit history** in the page header lists metadata edit previews,
+confirmed edits and reversals. Publication changes appear in Activity.
 
 Group changes require the Resource permissions above plus
 `resources:bulk-update`, `sets:read` and `sources:read`. Source actions require

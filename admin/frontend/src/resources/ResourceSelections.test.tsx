@@ -41,6 +41,8 @@ function SelectionToolbar({
       filters='{"provider":["University"]}'
       total={total}
       selected={selected}
+      paged
+      canSelect
       canPublishGroup
       onPublished={onPublished}
     />
@@ -58,13 +60,13 @@ it('saves all matching predicates with an idempotent retry', async () => {
     </MemoryRouter>
   );
   fireEvent.click(
-    screen.getByRole('button', { name: 'Select all 1005 matching Resources' })
+    screen.getByRole('button', { name: 'Select all 1,005 matches' })
   );
   await screen.findByRole('alert');
   fireEvent.click(screen.getByRole('button'));
   expect(
-    await screen.findByRole('link', { name: 'Review saved selection' })
-  ).toHaveAttribute('href', '/resources/selections/saved');
+    await screen.findByRole('button', { name: 'Clear selection' })
+  ).toBeVisible();
   expect(fetch.mock.calls[0][1].headers['Idempotency-Key']).toBe(
     fetch.mock.calls[1][1].headers['Idempotency-Key']
   );
@@ -182,7 +184,7 @@ it.each([
   { selected: ['two', 'one'], label: '2 selected', total: 2 },
 ])(
   'applies publication to $label with the current search constraints',
-  async ({ selected, label, total }) => {
+  async ({ selected, total }) => {
     const fetch = vi
       .fn()
       .mockResolvedValueOnce(json({ selection_id: 'saved', total }))
@@ -210,14 +212,14 @@ it.each([
         screen.queryByRole('button', { name: 'Bulk Actions' })
       ).not.toBeInTheDocument();
       fireEvent.click(
-        screen.getByRole('button', { name: 'Select all 31 matching Resources' })
+        screen.getByRole('button', { name: 'Select all 31 matches' })
       );
     }
     fireEvent.click(
       await screen.findByRole('button', { name: 'Bulk Actions' })
     );
     const publish = await screen.findByRole('button', { name: 'Publish' });
-    expect(screen.getByText(label, { exact: false })).toBeVisible();
+    expect(publish).toBeEnabled();
     expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
       q: 'County',
       set_id: 'scope',

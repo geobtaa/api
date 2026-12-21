@@ -133,7 +133,7 @@ it('preserves a draft when navigation is cancelled and permits clearing the init
 
 it('hides creation for a read-only user and explains a direct visit', async () => {
   const { router } = open('/resources', false);
-  await screen.findByText(/0 Resources · 0 selected/);
+  await screen.findByText('0 Resources');
   expect(
     screen.queryByRole('link', { name: 'New Resource' })
   ).not.toBeInTheDocument();
