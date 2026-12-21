@@ -28,6 +28,7 @@ type Values = {
   total: number;
 };
 export function ResourceFacets({
+  revision = 0,
   filters,
   q,
   setId,
@@ -36,6 +37,7 @@ export function ResourceFacets({
   filters: string;
   q: string;
   setId: string;
+  revision?: number;
   change: (value: string) => void;
 }) {
   const [contract, setContract] = useState<Facet[]>([]);
@@ -194,6 +196,7 @@ export function ResourceFacets({
           .map((facet) => (
             <Fragment key={facet.field}>
               <FacetGroup
+                revision={revision}
                 facet={facet}
                 filters={filters}
                 q={q}
@@ -250,6 +253,7 @@ export function ResourceFacets({
   );
 }
 function FacetGroup({
+  revision,
   operator,
   setOperator,
   facet,
@@ -262,6 +266,7 @@ function FacetGroup({
   toggle,
 }: {
   facet: Facet;
+  revision: number;
   operator: string;
   setOperator: (value: string) => void;
   filters: string;
@@ -317,6 +322,7 @@ function FacetGroup({
             </label>
           )}
           <FacetValues
+            key={revision}
             field={facet.field}
             label={facet.label}
             {...{

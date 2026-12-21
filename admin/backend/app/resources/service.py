@@ -203,12 +203,13 @@ def resource_query():
     return select(
         resources,
         sets.c.title.label("set_title"),
+        sets.c.status.label("set_status"),
         sets.c.source_id,
         sets.c.deleted_at.is_not(None).label("set_deleted"),
     ).outerjoin(sets, resources.c.set_id == sets.c.set_id)
 
 
-async def serialize(connection, rows):
+async def serialize(connection, actor, rows):
     ids = [row["id"] for row in rows]
     links = (
         (
@@ -235,6 +236,7 @@ async def serialize(connection, rows):
         "legacy_source_id",
         "set_id",
         "set_title",
+        "set_status",
         "set_deleted",
         "lock_version",
         "created_at",
@@ -258,6 +260,7 @@ async def serialize(connection, rows):
         }
         if refs:
             metadata["dct_references_s"] = json.dumps(refs)
+        targets, blocker = publication_options(actor, row, row["set_status"])
         result.append(
             {
                 "id": row["id"],
@@ -266,6 +269,8 @@ async def serialize(connection, rows):
                 "set_title": row["set_title"],
                 "set_deleted": row["set_deleted"],
                 "publication_state": row["publication_state"],
+                "publication_targets": targets,
+                "publication_blocker": blocker,
                 "lock_version": row["lock_version"],
                 "metadata": jsonable_encoder(metadata),
             }
@@ -293,7 +298,7 @@ async def list_resources(engine, actor, q, offset, limit, set_id=None, filters=N
                 .mappings()
                 .all()
             )
-            items = await serialize(connection, rows)
+            items = await serialize(connection, actor, rows)
     return {"items": items, "total": total, "offset": offset, "limit": limit}
 
 
@@ -338,7 +343,7 @@ async def detail(engine, actor, identifier, connection=None):
         )
         if row is None:
             raise DomainError(404, "not_found", "Resource not found")
-        item = (await serialize(connection, [row]))[0]
+        item = (await serialize(connection, actor, [row]))[0]
         source = (
             (await connection.execute(select(evidence).where(evidence.c.resource_id == identifier)))
             .mappings()
@@ -359,9 +364,7 @@ async def detail(engine, actor, identifier, connection=None):
             .mappings()
             .all()
         )
-        set_status = await connection.scalar(
-            select(sets.c.status).where(sets.c.set_id == row["set_id"])
-        )
+        set_status = row["set_status"]
         projection = None
         if row["publication_state"] in get_args(PublicationState):
             result = (
@@ -378,11 +381,8 @@ async def detail(engine, actor, identifier, connection=None):
                     if result.visible_at
                     else "pending"
                 )
-        targets, blocker = publication_options(actor, row, set_status)
         return {
             **item,
-            "publication_targets": targets,
-            "publication_blocker": blocker,
             "projection_status": projection,
             "can_delete": can_delete_catalog(actor, "resources"),
             "can_associate": has_permission(actor, "resources:associate")

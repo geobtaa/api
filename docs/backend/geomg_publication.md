@@ -1,5 +1,11 @@
 # GEOMG Resource publication
 
+On the Resources page, use the state dropdown next to a title to change
+just that Resource. Checked rows do not affect the action. A read-only badge
+appears when no change is available. The results and facet counts refresh
+after saving, so a Resource that no longer matches the filters disappears
+from the list.
+
 The Resource editor shows the saved publication state above the metadata tabs.
 Save edits before changing the state. Each action applies immediately to the
 version on screen. If another editor saved a newer version, load it and review
@@ -57,8 +63,11 @@ missing metadata before republishing.
 
 ## Staff API
 
-`GET /api/v1/admin/resources/{resource_id}` returns `publication_targets` and
-`publication_blocker`. When a transition is available, send the target and
+Both the search results from `GET /api/v1/admin/resources` and the detail
+response from `GET /api/v1/admin/resources/{resource_id}` include each
+Resource's `publication_targets` and `publication_blocker`. These reflect
+individual editing permissions independently of bulk access.
+When a transition is available, send the target and
 reviewed version to `PUT /api/v1/admin/resources/{resource_id}/publication`.
 Include `X-GEOMG-Request: 1` and a UUID in `Idempotency-Key`. Reuse that UUID
 only when retrying the same request.

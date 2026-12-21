@@ -8,6 +8,8 @@ import { TextInput, ActionButton } from '../ui/controls';
 import { useEffect, useState } from 'react';
 import { SaveSelection } from './ResourceSelections';
 import { ValidateSelection } from '../jobs/Jobs';
+import { ResultPublication } from './ResourcePublication';
+import type { PublicationState } from './publication';
 import { ResourceThumbnail } from './ResourceThumbnail';
 import { ResourceFacets } from './ResourceFacets';
 import { ResourcePreview } from './ResourcePreview';
@@ -24,6 +26,8 @@ export type Resource = {
   set_id: string | null;
   set_title: string | null;
   publication_state: string;
+  publication_targets?: PublicationState[];
+  publication_blocker?: string | null;
   lock_version: number;
   metadata: Record<string, unknown>;
 };
@@ -100,7 +104,7 @@ export function ResourceList() {
           aria-label="Filter Resources"
         >
           <ResourceFacets
-            key={revision}
+            revision={revision}
             {...{ q, setId, filters }}
             change={(value) =>
               setParams({
@@ -148,7 +152,12 @@ export function ResourceList() {
             </p>
           )}
           <ResourceResults
-            key={`${setId}:${q}:${offset}:${filters}:${revision}`}
+            key={`${setId}:${q}:${offset}:${filters}`}
+            revision={revision}
+            onRowChange={() => {
+              setMessage('');
+              setRevision((v) => v + 1);
+            }}
             onPublished={(text) => {
               setMessage(text);
               setRevision((v) => v + 1);
@@ -200,7 +209,11 @@ function ResourceResults({
   offset,
   changePage,
   onPublished,
+  revision,
+  onRowChange,
 }: {
+  revision: number;
+  onRowChange: () => void;
   q: string;
   filters: string;
   setId: string;
@@ -218,7 +231,11 @@ function ResourceResults({
       `${resourceBase}?${new URLSearchParams({ q, ...(filters ? { filters } : {}), offset: String(offset), ...(setId ? { set_id: setId } : {}) })}`
     )
       .then((result) => {
-        if (active) setPage(result);
+        if (!active) return;
+        setPage(result);
+        setSelected((ids) =>
+          ids.filter((id) => result.items.some((row) => row.id === id))
+        );
       })
       .catch(() => {
         if (active) setError(true);
@@ -226,7 +243,7 @@ function ResourceResults({
     return () => {
       active = false;
     };
-  }, [q, setId, offset, retry, filters]);
+  }, [q, setId, offset, retry, filters, revision]);
   if (error)
     return (
       <div role="alert" className={ui.notice}>
@@ -265,8 +282,15 @@ function ResourceResults({
         )}
         {page.can_select && page.total > 0 && (
           <SaveSelection
-            key={JSON.stringify(selected)}
-            onPublished={page.can_publish ? onPublished : undefined}
+            key={JSON.stringify([revision, selected])}
+            onPublished={
+              page.can_publish
+                ? (message) => {
+                    setSelected([]);
+                    onPublished(message);
+                  }
+                : undefined
+            }
             q={q}
             setId={setId}
             filters={filters}
@@ -384,23 +408,34 @@ function ResourceResults({
                     }
                   />
                   <ResourceThumbnail key={item.id} id={item.id} />
-                  <div className="flex min-w-0 flex-1 flex-col gap-0.5 sm:h-24">
-                    <div className="flex items-baseline gap-2">
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5 sm:min-h-24">
+                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                       <span className="shrink-0 text-xs text-text-muted tabular-nums">
                         {(offset + index + 1).toLocaleString()}.
                       </span>
                       <Link
-                        className="min-w-0 text-base font-semibold leading-snug text-active [overflow-wrap:anywhere] hover:underline sm:truncate"
+                        className="min-w-0 flex-1 basis-28 text-base font-semibold leading-snug text-active [overflow-wrap:anywhere] hover:underline sm:truncate"
                         title={String(metadata.dct_title_s)}
                         to={`${resourcePath(item.id)}${browseParams.size ? `?${browseParams}` : ''}`}
                       >
                         {String(metadata.dct_title_s)}
                       </Link>
-                      <span
-                        className={`shrink-0 rounded px-2 py-0.5 text-xs font-semibold ${item.publication_state === 'published' ? 'bg-success-soft text-success' : 'bg-surface-muted text-text-secondary'}`}
-                      >
-                        {item.publication_state}
-                      </span>
+                      <ResultPublication
+                        item={item}
+                        reload={onRowChange}
+                        onSaved={(saved) => {
+                          setPage(
+                            (current) =>
+                              current && {
+                                ...current,
+                                items: current.items.map((row) =>
+                                  row.id === saved.id ? saved : row
+                                ),
+                              }
+                          );
+                          onRowChange();
+                        }}
+                      />
                     </div>
                     {context.length > 0 && (
                       <p

@@ -12,7 +12,7 @@ import { ApiError, request } from '../sets/api';
 import { DiscardDialog } from '../ui/DiscardDialog';
 import { type Resource } from './ResourcePages';
 import { ResourcePublication } from './ResourcePublication';
-import type { PublicationState } from './publication';
+import { usePublicationChange, type PublicationState } from './publication';
 import { ResourceRelationships } from './ResourceRelationships';
 
 export type Distribution = {
@@ -22,8 +22,6 @@ export type Distribution = {
 };
 export type ResourceDetailData = Resource & {
   editable?: boolean;
-  publication_targets?: PublicationState[];
-  publication_blocker?: string | null;
   projection_status?: 'pending' | 'live' | 'removed' | null;
   distributions?: Distribution[];
   source_record: Record<string, unknown> | null;
@@ -219,25 +217,15 @@ function EditorForm({
       'Idempotency-Key': receipt.current.key,
     };
   }
+  const savePublication = usePublicationChange();
   async function changePublication(target: PublicationState) {
     if (!base.publication_targets?.includes(target) || dirty || busy || latest)
       return;
-    const body = JSON.stringify({
-      lock_version: base.lock_version,
-      target,
-    });
     setBusy(true);
     setError(null);
     setSaved(null);
     try {
-      const result = await request<ResourceDetailData>(
-        resourceApiPath(item.id) + '/publication',
-        {
-          method: 'PUT',
-          headers: mutationHeaders(body),
-          body,
-        }
-      );
+      const result = await savePublication(base, target);
       setBase(result);
       onSaved(result);
       setPreview(null);

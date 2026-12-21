@@ -508,3 +508,34 @@ async def test_withdraw_incomplete_legacy_record_and_enforce_scope(api, database
             await conn.execute(update(resources).values(**change))
         assert (await client.get(path)).json()["publication_targets"] == []
         assert (await client.put(url, headers=headers(), json=publish)).status_code == 409
+
+
+async def test_search_result_publication_uses_individual_permissions_and_current_version(
+    api, database_engine
+):
+    client, actors, _, record = await seed(api)
+    url = BASE + "/" + encode_id(record["id"]) + "/publication"
+
+    async def result():
+        page = (await client.get(BASE, params={"q": "Original"})).json()
+        assert not page["can_publish"]  # No bulk-update grant
+        (item,) = page["items"]
+        assert "set_status" not in item["metadata"]
+        return item
+
+    assert (await result())["publication_targets"] == []
+    actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
+    item = await result()
+    assert item["publication_targets"] == ["published", "unpublished"]
+    command = {"lock_version": item["lock_version"], "target": "unpublished"}
+    assert (await client.put(url, headers=headers(), json=command)).status_code == 200
+    assert (await client.put(url, headers=headers(), json=command)).status_code == 409
+    saved = await result()
+    assert saved["publication_state"] == "unpublished"
+    assert saved["publication_targets"] == ["draft", "published"]
+    assert saved["lock_version"] == item["lock_version"] + 1
+    async with database_engine.begin() as conn:
+        await conn.execute(update(sets).values(status="retired"))
+    blocked = await result()
+    assert blocked["publication_targets"] == []
+    assert "retired" in blocked["publication_blocker"]

@@ -10,7 +10,8 @@ After a verified full reindex, operators can set `GEOMG_PROJECTION_BASELINE_END`
 
 ## Resource publication
 
-Choose **Draft**, **Published** or **Unpublished** for a saved Resource.
+Choose **Draft**, **Published** or **Unpublished** directly from a search
+result's state dropdown or use the actions in the Resource editor.
 State changes apply immediately. Only Published appears on the Geoportal.
 **Updating the Geoportal** indicates a pending search and detail refresh.
 

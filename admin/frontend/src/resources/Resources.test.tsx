@@ -295,3 +295,143 @@ it('keeps the filter visible if its Set label cannot load', async () => {
   await screen.findByText('0 Resources · 0 selected on page');
   expect(screen.getByRole('link', { name: 'source-1' })).toBeInTheDocument();
 });
+
+const changeState = { name: 'Publication state for Historic map (map/1)' };
+const draft = {
+  ...resource,
+  publication_targets: ['published', 'unpublished'],
+};
+const live = {
+  ...resource,
+  lock_version: 2,
+  publication_state: 'published',
+  publication_targets: ['draft', 'unpublished'],
+};
+
+it('changes only the chosen row in place, keeping the current page and other checked rows', async () => {
+  let item = draft;
+  const other = {
+    ...resource,
+    id: 'map/2',
+    metadata: { dct_title_s: 'Protected map' },
+    publication_targets: [],
+    publication_blocker: 'Suppressed',
+  };
+  const fetch = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url.endsWith('/facets')) return ok([]);
+    if (options?.method === 'PUT') {
+      item = live;
+      return ok(item);
+    }
+    return ok({
+      items: [item, other],
+      total: 27,
+      offset: 25,
+      limit: 25,
+      can_select: true,
+      can_publish: false,
+    });
+  });
+  vi.stubGlobal('fetch', fetch);
+  render(
+    <MemoryRouter initialEntries={['/resources?q=map&offset=25']}>
+      <ResourceList />
+    </MemoryRouter>
+  );
+  const state = await screen.findByRole('combobox', changeState);
+  expect(state).toHaveValue('draft');
+  expect(screen.getByTitle('Suppressed')).toHaveTextContent('draft');
+  expect(screen.getAllByRole('combobox')).toHaveLength(1);
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/2' }));
+  fireEvent.change(state, { target: { value: 'published' } });
+  expect(state).toBeDisabled();
+  await waitFor(() => expect(state).toHaveValue('published'));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.getByRole('checkbox', { name: 'Select map/2' })).toBeChecked();
+  expect(screen.getByRole('link', { name: 'Historic map' })).toHaveAttribute(
+    'href',
+    '/resources/~bWFwLzE?q=map&offset=25'
+  );
+  const writes = fetch.mock.calls.filter(([, opts]) => opts?.method === 'PUT');
+  expect(writes).toHaveLength(1);
+  expect(writes[0][0]).toBe('/api/v1/admin/resources/~bWFwLzE/publication');
+  expect(JSON.parse(String(writes[0][1]?.body))).toEqual({
+    lock_version: 1,
+    target: 'published',
+  });
+  expect(writes[0][1]?.headers).toMatchObject({
+    'X-GEOMG-Request': '1',
+    'Idempotency-Key': expect.any(String),
+  });
+  expect(
+    fetch.mock.calls.filter(([url]) => url.includes('q=map&offset=25'))
+  ).toHaveLength(2);
+});
+
+it('refreshes filtered results after changing publication and drops rows that no longer match', async () => {
+  let rows = [live];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, options?: RequestInit) => {
+      if (url.endsWith('/facets')) return ok([]);
+      if (options?.method === 'PUT') {
+        rows = [];
+        return ok({ ...draft, lock_version: 3 });
+      }
+      return ok({ items: rows, total: rows.length, offset: 0, limit: 25 });
+    })
+  );
+  render(
+    <MemoryRouter
+      initialEntries={[
+        '/resources?filters=' +
+          encodeURIComponent('{"publication":["published"]}'),
+      ]}
+    >
+      <ResourceList />
+    </MemoryRouter>
+  );
+  const select = await screen.findByRole('combobox', changeState);
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/1' }));
+  fireEvent.change(select, { target: { value: 'draft' } });
+  expect(await screen.findByText(/No Resources match/)).toBeVisible();
+  expect(screen.getByText('0 Resources · 0 selected on page')).toBeVisible();
+});
+
+it('keeps the saved state on a failed row update and reloads a stale version', async () => {
+  let item = draft;
+  const fetch = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url.endsWith('/facets')) return ok([]);
+    if (options?.method === 'PUT') {
+      item = live;
+      return new Response(
+        JSON.stringify({
+          detail: { code: 'stale_version', message: 'Resource changed' },
+        }),
+        { status: 409 }
+      );
+    }
+    return ok({ items: [item], total: 1, offset: 0, limit: 25 });
+  });
+  vi.stubGlobal('fetch', fetch);
+  render(
+    <MemoryRouter>
+      <ResourceList />
+    </MemoryRouter>
+  );
+  const select = await screen.findByRole('combobox', changeState);
+  fetch.mockRejectedValueOnce(new Error('offline'));
+  fireEvent.change(select, { target: { value: 'unpublished' } });
+  expect(await screen.findByRole('alert')).toHaveTextContent('retry');
+  expect(select).toHaveValue('draft');
+  fireEvent.change(select, { target: { value: 'unpublished' } });
+  const refresh = await screen.findByRole('button', {
+    name: 'Refresh results',
+  });
+  expect(select).toBeDisabled();
+  const writes = fetch.mock.calls.filter(([, opts]) => opts?.method === 'PUT');
+  expect(writes[0][1]?.headers).toEqual(writes[1][1]?.headers);
+  fireEvent.click(refresh);
+  await waitFor(() => expect(select).toHaveValue('published'));
+  expect(select).toBeEnabled();
+});
