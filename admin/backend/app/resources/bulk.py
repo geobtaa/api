@@ -189,7 +189,7 @@ def preview_item(row, command, actor):
                     {**row, "id": row["resource_id"]},
                     replacements(row, command),
                     [],
-                    published=row["publication_state"] == "published",
+                    allowed_states=("draft", "published"),
                 )
                 changes = {
                     name: {"before": row[name], "after": value} for name, value in values.items()

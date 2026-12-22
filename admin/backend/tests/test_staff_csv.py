@@ -6,8 +6,11 @@ import json
 from dataclasses import replace
 from uuid import uuid4
 
+import httpx2
 import pytest
 from sqlalchemy import func, select, update
+from test_local_password import local_transport as local_transport
+from test_local_password import signin
 from test_managing_sets import create, headers
 from test_resource_csv import document, resource_upload
 from test_resource_editor import seed
@@ -15,8 +18,11 @@ from test_resources import BASE
 from test_resources import api as resource_api
 
 from app.activity import activity
+from app.identity import passwords
+from app.identity.local_schemas import LocalAccount
 from app.resources.distribution_csv import COLUMNS
-from app.resources.models import distributions, resources
+from app.resources.models import distributions, projection_requests, resources
+from app.sets.models import sets
 from app.sources import service as source_service
 
 api = resource_api
@@ -336,7 +342,7 @@ async def test_legacy_template_and_draft_defaults(api):
             "Accrual Method",
         ],
         *[
-            [f"sample-{i}", "Sample", "eng", "", "published", "Old", "2020-01-01", "Harvest"]
+            [f"sample-{i}", "Sample", "eng", "", "", "Old", "2020-01-01", "Harvest"]
             for i in range(4)
         ],
     )
@@ -351,7 +357,8 @@ async def test_legacy_template_and_draft_defaults(api):
     saved = (await client.get(BASE + "/sample-0")).json()
     assert saved["metadata"]["gbl_mdVersion_s"] == "Aardvark"
     assert "gbl_mdVersion_s" not in saved["source_record"]
-    assert saved["source_record"]["geomg_v1_source"]["Publication State"] == "published"
+    assert saved["source_record"]["geomg_v1_source"]["Code"] == "Old"
+    assert saved["publication_state"] == "draft"
     crosswalk = (await client.get(RESOURCE + "/crosswalk")).text
     assert "b1g_publication_state_s" in crosswalk and "B1G Language,b1g_language_sm" in crosswalk
 
@@ -455,19 +462,22 @@ async def test_optional_set_migration_preserves_saved_pending_drafts(api, databa
         await db.execute(
             text("""INSERT INTO resource_intake_batches
             (id,actor_id,receipt_key,original_csv,headings) VALUES
-            (:id,:actor,:key,'ID,Title','["ID","Title"]')"""),
+            (:id,:actor,:key,'ID,Title,Publication State','["ID","Title","Publication State"]')"""),
             {"id": batch_id, "actor": actor_id, "key": uuid4()},
         )
         await db.execute(
             text("""INSERT INTO resource_intake_drafts
             (batch_id,row_number,resource_id,title,cells) VALUES
-            (:id,1,'before-migration','Saved map','["before-migration","Saved map"]')"""),
+            (:id,1,'before-migration','Saved map',
+             '["before-migration","Saved map","published"]')"""),
             {"id": batch_id},
         )
         await db.run_sync(lambda sync: command.upgrade(alembic_config(sync), "head"))
     res = await client.get(BASE + "/before-migration")
     assert res.status_code == 200, res.text
     assert res.json()["set_id"] is None and res.json()["metadata"]["dct_title_s"] == "Saved map"
+    assert res.json()["publication_state"] == "draft"
+    assert res.json()["source_record"]["geomg_v1_source"]["Publication State"] == "published"
     page = (await client.get(RESOURCE + "/intake/" + str(batch_id))).json()
     assert page["items"][0]["catalog_id"] == "before-migration"
 
@@ -532,6 +542,250 @@ async def test_default_resource_import_creates_and_updates_by_id(api, database_e
     assert hidden["items"][1]["changes"] == {}
 
 
+@pytest.fixture
+async def csv_admin(database_engine, local_transport):
+    # Resolve the standard catalog grants through a real session, without injecting an Actor.
+    account = LocalAccount(
+        email="importer@example.edu",
+        permissions=["identity:manage", "resources:import"],
+        set_ids=None,
+    )
+    setup = await passwords.provision(database_engine, None, account, uuid4(), bootstrap=True)
+    async with httpx2.AsyncClient(
+        transport=local_transport, base_url="https://testserver/admin"
+    ) as client:
+        signed = await signin(client, account.email, setup["setup_code"])
+        assert signed.status_code == 200, signed.text
+        yield client
+
+
+async def test_resource_spreadsheet_updates_existing_states_in_place(
+    api, database_engine, csv_admin
+):
+    # These records belong to another staff member and span two Sets plus unassigned intake.
+    client, _, scope, _ = await seed(api)
+    other = await create(client)
+    new, _ = await preview(
+        client, RESOURCE, None, "ID,Title\nsecond,Second", set_id=other["set_id"]
+    )
+    await apply(client, RESOURCE, new)
+    unassigned, _ = await preview(client, RESOURCE, None, "ID,Title\nthird,Third")
+    await apply(client, RESOURCE, unassigned)
+    async with database_engine.begin() as db:
+        for identifier, state in [("editor/test", "published"), ("second", "unpublished")]:
+            await db.execute(
+                update(resources)
+                .where(resources.c.id == identifier)
+                .values(publication_state=state, b1g_publication_state_s=state)
+            )
+    # Use the actual UI payloads. Do not repair the file with the test CSV builder.
+    exported = await csv_admin.get(RESOURCE + "/export?format=geomg")
+    assert exported.status_code == 200, exported.text
+    rows = list(csv.reader(io.StringIO(exported.text)))
+    for cells in rows[1:]:
+        cells[rows[0].index("Title")] += " revised"
+    payload = {"csv": document(*rows)}
+    # A link from one Set preselects it. Clearing the filter must unblock the same file.
+    scoped = await csv_admin.post(
+        RESOURCE + "/preview", headers=headers(), json={**payload, "set_id": scope["set_id"]}
+    )
+    assert scoped.status_code == 200, scoped.text
+    assert scoped.json()["ready"] == 1
+    assert all("All accessible Resources" in str(r["errors"]) for r in scoped.json()["items"][1:])
+    response = await csv_admin.post(RESOURCE + "/preview", headers=headers(), json=payload)
+    assert response.status_code == 200, response.text
+    plan = response.json()
+    assert [r["outcome"] for r in plan["items"]] == ["update"] * 3, plan
+    assert "published" in str(plan["items"][0]["warnings"])
+    body = {**payload, "preview_hash": plan["preview_hash"], "confirmed": True}
+    key = uuid4()
+    result = await apply(csv_admin, RESOURCE, body, key)
+    assert [r["outcome"] for r in result["items"]] == ["updated"] * 3
+    assert result == await apply(csv_admin, RESOURCE, body, key)
+    async with database_engine.connect() as db:
+        saved = (await db.execute(select(resources).order_by(resources.c.id))).mappings().all()
+        assert [(r["id"], r["set_id"], r["publication_state"]) for r in saved] == [
+            ("editor/test", scope["set_id"], "published"),
+            ("second", other["set_id"], "unpublished"),
+            ("third", None, "draft"),
+        ]
+        assert all(r["lock_version"] == 2 and r["dct_title_s"].endswith(" revised") for r in saved)
+
+
+async def test_csv_creates_and_transitions_all_publication_states(api, database_engine):
+    client, actors, scope, _ = await seed(api)
+    actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
+    states = ("draft", "published", "unpublished", "retired")
+    source = document(
+        [
+            "ID",
+            "Title",
+            "Description",
+            "Language",
+            "B1G Language",
+            "Access Rights",
+            "Provider",
+            "License",
+            "Publication State",
+        ],
+        *[
+            [
+                state,
+                "Map",
+                "County map",
+                "eng",
+                "English",
+                "Public",
+                "Provider",
+                "https://example.org/license",
+                state.title(),
+            ]
+            for state in states
+        ],
+    )
+    body, plan = await preview(client, RESOURCE, None, source, set_id=scope["set_id"])
+    assert plan["ready"] == 4, plan
+    assert [r["changes"]["publication_state"]["after"] for r in plan["items"]] == list(states)
+    await apply(client, RESOURCE, body)
+    # Only change the state, including returning a retired record to draft.
+    transitions = list(zip(states, states[1:] + states[:1], strict=True))
+    source = document(["id", "b1g_publication_state_s"], *transitions)
+    body, plan = await preview(client, RESOURCE, None, source)
+    assert [r["changes"] for r in plan["items"]] == [
+        {"publication_state": {"before": before, "after": after}} for before, after in transitions
+    ]
+    key = uuid4()
+    result = await apply(client, RESOURCE, body, key)
+    assert result == await apply(client, RESOURCE, body, key)
+    _, repeated = await preview(client, RESOURCE, None, source)
+    assert [r["outcome"] for r in repeated["items"]] == ["unchanged"] * 4
+    async with database_engine.connect() as db:
+        saved = (
+            (await db.execute(select(resources).where(resources.c.id.in_(states)))).mappings().all()
+        )
+        assert len(saved) == 4
+        for row in saved:
+            assert (
+                row["publication_state"]
+                == row["b1g_publication_state_s"]
+                == dict(transitions)[row["id"]]
+            )
+            assert row["lock_version"] == 2
+        details = await db.scalars(
+            select(activity.c.details).where(activity.c.correlation_id == key)
+        )
+        assert {(item["from"], item["to"]) for item in details} == set(transitions)
+        assert (
+            await db.scalar(
+                select(func.count())
+                .select_from(projection_requests)
+                .where(projection_requests.c.resource_version == 2)
+            )
+            == 4
+        )
+
+
+async def test_csv_validates_publication_against_final_metadata_and_rechecks_access(api):
+    client, actors, scope, _ = await seed(api)
+    staff = actors[0]
+    publish = "ID,Publication State\neditor/test,published"
+    _, denied = await preview(client, RESOURCE, None, publish)
+    assert "permission" in str(denied["items"][0]["errors"])
+    actors[0] = replace(staff, permissions=staff.permissions | {"resources:edit-published"})
+    _, invalid = await preview(client, RESOURCE, None, publish + "\nnew,unknown")
+    assert invalid["ready"] == 0
+    assert "Before publishing" in str(invalid["items"][0]["errors"])
+    assert "Publication State" in str(invalid["items"][1]["errors"])
+    source = (
+        "ID,Metadata Version,Language,B1G Language,License,Access Rights,publication_state\n"
+        "editor/test,Aardvark,eng,English,https://example.org/license,Public,published"
+    )
+    body, plan = await preview(client, RESOURCE, None, source, set_id=scope["set_id"])
+    assert plan["ready"] == 1, plan
+    actors[0] = staff
+    await apply(client, RESOURCE, body, status=409)
+    actors[0] = replace(staff, permissions=staff.permissions | {"resources:edit-published"})
+    await apply(client, RESOURCE, body)
+    # Removing a required field is allowed when unpublishing in the same row.
+    source = "ID,Provider,Publication State\neditor/test,,unpublished"
+    body, plan = await preview(client, RESOURCE, None, source)
+    assert plan["ready"] == 1
+    await apply(client, RESOURCE, body)
+    _, preserved = await preview(client, RESOURCE, None, "ID,Publication State\neditor/test,")
+    assert preserved["items"][0]["outcome"] == "unchanged"
+    # Files exported before Publication State was added must still work.
+    exported = await client.get(RESOURCE + "/export?format=geomg")
+    header, cells = csv.reader(io.StringIO(exported.text))
+    cells[header.index("Title")] = "Legacy file edit"
+    cells.pop(header.index("Publication State"))
+    header.remove("Publication State")
+    legacy = {"csv": document(header, cells)}
+    result = await client.post(RESOURCE + "/preview", headers=headers(), json=legacy)
+    assert result.status_code == 200
+    assert list(result.json()["items"][0]["changes"]) == ["dct_title_s"]
+
+
+async def test_csv_rejects_blocked_state_changes_without_applying_metadata(api, database_engine):
+    client, actors, _, _ = await seed(api)
+    actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
+    async with database_engine.begin() as db:
+        await db.execute(update(resources).values(gbl_suppressed_b=True))
+    source = (
+        "ID,Title,Publication State\neditor/test,Do not save,unpublished\n"
+        "unassigned,No Set,retired\nready,Ready,draft"
+    )
+    body, plan = await preview(client, RESOURCE, None, source)
+    suppressed, unassigned, ready = plan["items"]
+    assert "suppressed" in str(suppressed["errors"])
+    assert "Set" in str(unassigned["errors"])
+    assert ready["outcome"] == "create" and plan["ready"] == 1
+    await apply(client, RESOURCE, body)
+    async with database_engine.connect() as db:
+        assert dict((await db.execute(select(resources.c.id, resources.c.dct_title_s))).all()) == {
+            "editor/test": "Original title",
+            "ready": "Ready",
+        }
+
+
+async def test_resource_spreadsheet_reports_restrictions_without_exposing_hidden_rows(
+    api, database_engine
+):
+    client, actors, scope, _ = await seed(api)
+    other = await create(client)
+    source = "ID,Title\neditor/test,Edited"
+    staff = actors[0]
+    _, wrong = await preview(client, RESOURCE, None, source, set_id=other["set_id"])
+    assert "All accessible Resources" in str(wrong["items"][0]["errors"])
+    actors[0] = replace(staff, set_ids=frozenset({other["set_id"]}))
+    _, hidden = await preview(client, RESOURCE, None, source)
+    row = hidden["items"][0]
+    assert "access" in str(row["errors"])
+    assert row["set_id"] is None and row["changes"] == {} and scope["set_id"] not in str(row)
+    actors[0] = replace(staff, permissions=staff.permissions - {"sources:read"})
+    _, restricted = await preview(client, RESOURCE, None, source)
+    assert "Source read" in str(restricted["items"][0]["errors"])
+    actors[0] = staff
+    async with database_engine.begin() as db:
+        await db.execute(update(resources).values(publication_state="published"))
+    _, denied = await preview(client, RESOURCE, None, source)
+    assert "permission" in str(denied["items"][0]["errors"])
+    actors[0] = replace(staff, permissions=staff.permissions | {"resources:edit-published"})
+    _, removing = await preview(client, RESOURCE, None, "ID,Title,Provider\neditor/test,Edited,")
+    assert "Provider" in str(removing["items"][0]["errors"])
+    assert removing["ready"] == 0
+    body, plan = await preview(client, RESOURCE, None, source)
+    assert plan["ready"] == 1
+    actors[0] = staff
+    await apply(client, RESOURCE, body, status=409)
+    async with database_engine.begin() as db:
+        await db.execute(
+            update(sets).where(sets.c.set_id == scope["set_id"]).values(status="retired")
+        )
+    _, retired = await preview(client, RESOURCE, None, source)
+    assert "retired" in str(retired["items"][0]["errors"])
+    assert retired["ready"] == 0
+
+
 async def test_default_resource_import_respects_create_and_update_grants(api):
     client, actors = api
     staff = actors[0]
@@ -544,6 +798,7 @@ async def test_default_resource_import_respects_create_and_update_grants(api):
     mixed = "ID,Title\nsolo,Edited\nsecond,Second draft"
     _, protected = await preview(client, RESOURCE, None, mixed)
     assert [r["outcome"] for r in protected["items"]] == ["invalid", "create"]
+    assert "Resource update permission" in str(protected["items"][0]["errors"])
     actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:update"})
     body, planned = await preview(client, RESOURCE, None, mixed)
     assert [r["outcome"] for r in planned["items"]] == ["update", "create"]

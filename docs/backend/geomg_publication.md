@@ -34,7 +34,35 @@ are preserved when changing state.
 Publishing metadata does not change access rights to the underlying data.
 Staff need `resources:read`, `resources:update` and `resources:edit-published`
 within the managing Set's scope. The Set must exist and cannot be retired or
-deleted. Suppressed and retired Resources have no publication action.
+deleted. The publication dropdown is unavailable for suppressed and retired
+Resources.
+
+## Update metadata by CSV
+
+Export the Resources, edit the spreadsheet and keep each ID and Lock Version.
+On **Resources CSV import**, choose **All accessible Resources** for a file
+that spans Sets or includes unassigned Resources. Selecting a Set limits
+updates to that Set and assigns new Resources to it. The Set ID and Source ID
+columns check the current associations. To move a Resource, change its
+managing Set on the Resource page first.
+
+Matching IDs update existing Resources in place. Set **Publication State**
+(`publication_state` or `b1g_publication_state_s`) to `draft`, `published`,
+`unpublished` or `retired`. A blank or omitted state keeps the current state
+for existing IDs and creates drafts for new IDs. Blank editable metadata
+cells clear existing values. Review these changes in the preview.
+
+State changes require `resources:edit-published`, a current managing Set and
+an unsuppressed Resource. Select a Set when creating non-draft Resources.
+Publishing checks the metadata after applying the row's edits. Keep required
+fields populated when editing a published Resource. You can unpublish and
+remove a required value in the same row. Retiring a Resource removes it from
+public search and direct access. CSV can also return a retired Resource to
+another state. A retired managing Set must be restored first.
+
+Only ready rows are applied. Check the row report for blocked IDs before
+retrying. If a version is stale, export again and reapply the edits.
+Keep the original IDs when correcting rows to avoid creating new Resources.
 
 ## Publish groups of Resources
 

@@ -216,7 +216,7 @@ def removed_publication_fields(row, values):
 def publication_problems(row):
     problems = []
     for name in sorted(PUBLICATION_REQUIRED):
-        value = row[name]
+        value = row.get(name)
         entries = value if isinstance(value, list) else [value]
         choices = SCHEMA["properties"][name].get("enum", [])
         if not entries or any(not entry or not entry.strip() for entry in entries):
@@ -394,7 +394,10 @@ async def edit(
                 .all()
             )
             values, links = prepare_changes(
-                row, command, old, published=published, allow_unpublished=True
+                row,
+                command,
+                old,
+                allowed_states=("published",) if published else ("draft", "unpublished"),
             )
         if published:
             missing = removed_publication_fields(row, values)
@@ -510,14 +513,11 @@ async def wait_for_public_read(engine, saved, *, timeout=12):
         return result
 
 
-def prepare_changes(row, command, old, *, published=False, allow_unpublished=False):
+def prepare_changes(row, command, old, *, allowed_states=("draft",), allow_no_changes=False):
     """Validate selective changes against a locked row or preview snapshot."""
     if "dct_title_s" in command.clear_fields:
         raise DomainError(422, "required_field", "Title cannot be cleared")
-    allowed = {"published"} if published else {"draft"}
-    if allow_unpublished and not published:
-        allowed.add("unpublished")
-    if row["publication_state"] not in allowed or row["set_status"] == "retired":
+    if row["publication_state"] not in allowed_states or row["set_status"] == "retired":
         raise DomainError(409, "read_only", "This Resource is read-only for this operation")
     if row["lock_version"] != command.lock_version:
         raise DomainError(
@@ -559,6 +559,6 @@ def prepare_changes(row, command, old, *, published=False, allow_unpublished=Fal
             )
         if [dict(item) for item in old] == links:
             links = None
-    if not values and links is None:
+    if not values and links is None and not allow_no_changes:
         raise DomainError(422, "no_changes", "No changed values to save")
     return values, links

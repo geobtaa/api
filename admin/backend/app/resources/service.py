@@ -314,16 +314,22 @@ def can_change_publication(actor):
     }.issubset(actor.permissions)
 
 
+def publication_blocker(actor, row, set_status):
+    if not can_change_publication(actor):
+        return "You need published-edit permission to change publication."
+    if not row["set_id"] or row["set_deleted"]:
+        return "Assign this Resource to a current Set before changing publication."
+    if set_status == "retired":
+        return "Restore the retired Set before changing publication."
+    if row["gbl_suppressed_b"]:
+        return "Publication cannot change while this Resource is suppressed."
+    return None
+
+
 def publication_options(actor, row, set_status):
     """Expose the same transition and eligibility checks used under the write lock."""
-    if not can_change_publication(actor):
-        return [], "You need published-edit permission to change publication."
-    if not row["set_id"] or row["set_deleted"]:
-        return [], "Assign this Resource to a current Set before changing publication."
-    if set_status == "retired":
-        return [], "Restore the retired Set before changing publication."
-    if row["gbl_suppressed_b"]:
-        return [], "Publication cannot change while this Resource is suppressed."
+    if blocker := publication_blocker(actor, row, set_status):
+        return [], blocker
     states = get_args(PublicationState)
     if row["publication_state"] not in states:
         return [], "Publication cannot change in this Resource state."

@@ -242,11 +242,20 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
         {links
           ? 'Upload one link per row. Add links keeps existing links in order. Replace links uses the complete ordered list in your file for each included Resource.'
           : resourceScope
-            ? 'Use the full Resource CSV template or a complete GBL Admin export. New IDs create drafts. Matching IDs update existing drafts you can edit. On updates, an empty cell clears the field. Choose a Set to place new drafts there and limit updates to that Set. Use pipes between repeatable values under GEOMG headings.'
+            ? 'Use the full Resource CSV template or a complete GBL Admin export. Matching IDs update existing Resources. For editable metadata, an empty cell clears the field on update. Use pipes between repeatable values under GEOMG headings.'
             : 'Use stable IDs to create records. To update records, edit a current export and keep its lock_version column.'}
         {!resourceScope &&
           ' Blank cells preserve stored values. Use a companion __clear column with true to clear a field.'}
       </p>
+      {entity === 'resources' && (
+        <p className={ui.intro}>
+          Choose <strong>All accessible Resources</strong> to update across
+          Sets. Selecting one Set limits updates to that Set and places new
+          Resources there. Use <strong>Publication State</strong> to set draft,
+          published, unpublished or retired. Leave it blank to keep the current
+          state or create a draft. Publication changes require a managing Set.
+        </p>
+      )}
       <div className="mb-4 flex flex-wrap gap-3">
         <a
           className={ui.secondary}
@@ -313,7 +322,7 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
             >
               <option value="">
                 {entity === 'resources'
-                  ? 'No Set for new drafts'
+                  ? 'All accessible Resources (new drafts have no Set)'
                   : 'All accessible Sets'}
               </option>
               {sets
@@ -517,6 +526,15 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
                     </th>
                     <td>{row.outcome}</td>
                     <td>
+                      {entity === 'resources' &&
+                        row.changes.publication_state && (
+                          <p className="font-semibold">
+                            Publication State{' '}
+                            {row.changes.publication_state.before != null &&
+                              `${row.changes.publication_state.before} → `}
+                            {String(row.changes.publication_state.after)}
+                          </p>
+                        )}
                       {row.errors.map((message, i) => (
                         <p key={i}>{message}</p>
                       ))}
