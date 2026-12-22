@@ -513,3 +513,37 @@ it('shows a missing-column error and withdraws the apply action for the rejected
     'id,lock_version\nmap/1,1'
   );
 });
+
+it('shows a deleted origin, destination, inherited Source and move count before applying', async () => {
+  const fetch = setup();
+  fetch.mockImplementationOnce(async () =>
+    ok({
+      ...preview,
+      items: [
+        {
+          ...row,
+          changes: {
+            set_id: {
+              before: 'old',
+              after: 'source-1',
+              before_title: 'Full Harvest',
+              before_deleted: true,
+              after_title: 'Urban Base Layers',
+            },
+            source_id: { before: 'former', after: 'city' },
+          },
+        },
+      ],
+    })
+  );
+  await prepare();
+  expect(
+    screen.getByText('Managing Set Full Harvest (deleted) → Urban Base Layers')
+  ).toBeVisible();
+  expect(screen.getByText('Source ID former → city')).toBeVisible();
+  expect(
+    screen.getByRole('button', {
+      name: 'Apply 1 ready row and move 1 Resource',
+    })
+  ).toBeEnabled();
+});

@@ -132,8 +132,8 @@ def crosswalk(columns):
             "Also accepts b1g_publication_state_s. Use draft, published, unpublished or retired. "
             "Blank keeps the current state or defaults to draft on create."
         ),
-        "set_id": "Optional assertion of the managing Set",
-        "source_id": "Optional assertion of the managing Set's Source",
+        "set_id": "For existing IDs, enter the destination Set ID to move or leave blank to keep.",
+        "source_id": "If supplied, must match the destination Set’s Source.",
         "gbl_mdVersion_s": "Defaults to Aardvark on create. Blank clears the version on update",
         "_csv_encoding": "Keep this marker when editing an exported file",
         "distributions": "Ordered JSON list. A blank cell removes all links on update",

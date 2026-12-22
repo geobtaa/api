@@ -22,10 +22,11 @@ from app.resources.projection import queue_projections
 from app.resources.schemas import DistributionEdit, PublicationState, ResourceUpdate
 from app.resources.search import resource_visible
 from app.resources.validation import PUBLICATION_REQUIRED, TYPES, normalize
+from app.sets import membership
 from app.sets.models import commands, sets
 from app.sets.schemas import SetID
 from app.sets.service import authorize as authorize_sets
-from app.sets.service import get_set
+from app.sets.service import get_set, set_scope, visible
 
 # CSV exchange also supports the legacy state stored in the catalog.
 CSV_STATES = (*get_args(PublicationState), "retired")
@@ -34,7 +35,7 @@ CSV_STATES = (*get_args(PublicationState), "retired")
 class CsvRequest(CsvInput):
     set_id: SetID | None = Field(
         default=None,
-        description="Create in this Set or omit to import Resources without a Set. Scopes updates.",
+        description="Set for new Resources. Scopes updates and explicit moves into this Set.",
     )
     mode: Literal["upsert", "create", "update", "add_links", "replace_links"] = "upsert"
 
@@ -141,7 +142,7 @@ def parse_rows(source, command, actor, *, saved_upload=False):
             if not row["resource_id"].strip() or len(row["resource_id"]) > 512:
                 row["errors"].append("Supply a Resource ID of at most 512 characters")
             if raw.get("set_id"):
-                row["asserted_set"] = raw["set_id"]
+                row["requested_set"] = raw["set_id"]
             if command.set_id and raw.get("set_id") and raw["set_id"] != command.set_id:
                 row["errors"].append(
                     "Set ID differs from the selected Set. Select the matching Set or "
@@ -275,15 +276,16 @@ def authorize_csv(actor, command):
         authorize_sets(actor)
 
 
-def update_restriction(actor, command, record):
+def update_restriction(actor, command, record, requested_set):
     """Explain restrictions only for Resources the actor can see."""
     if record["set_id"] and not {"sets:read", "sources:read"}.issubset(actor.permissions):
         return (
             "Ask an administrator for Set and Source read permissions to update assigned Resources."
         )
-    if record["set_status"] == "retired":
+    moving = requested_set and requested_set != record["set_id"]
+    if record["set_status"] == "retired" and not (moving and record["set_deleted"]):
         return "The managing Set is retired. Ask an administrator to restore it before importing."
-    if command.set_id and record["set_id"] != command.set_id:
+    if command.set_id and (requested_set or record["set_id"]) != command.set_id:
         reason = "belongs to a different Set" if record["set_id"] else "has no managing Set"
         return f"This Resource {reason}. Choose All accessible Resources and preview again."
     if record["publication_state"] == "published":
@@ -306,6 +308,54 @@ def validate_publication(actor, state, record, values):
         problems = editor.publication_problems({**record, **values})
         if problems:
             raise ValueError("Before publishing, complete or correct " + ", ".join(problems) + ".")
+
+
+async def move_destinations(connection, actor, rows, existing):
+    """Resolve only explicit moves of visible records. A selected Set alone is a filter."""
+    moves = {
+        row["resource_id"]: row["requested_set"]
+        for row in rows
+        if row.get("requested_set")
+        and row["resource_id"] in existing
+        and row["requested_set"] != existing[row["resource_id"]]["set_id"]
+        and not row["errors"]
+    }
+    if not moves:
+        return {}
+    destinations = {}
+    busy = set()
+    allowed = membership.has_permission(actor, "resources:associate")
+    if allowed:
+        for group in chunks(sorted(set(moves.values()))):
+            query = select(
+                sets.c.set_id, sets.c.title, sets.c.source_id, sets.c.lock_version, sets.c.status
+            ).where(sets.c.set_id.in_(group), visible(actor))
+            for dest in (await connection.execute(query)).mappings():
+                destinations[dest["set_id"]] = dest
+        for group in chunks(list(moves)):
+            busy.update(await membership.busy_resources(connection, group))
+    resolved = {}
+    for row in rows:
+        rid = row["resource_id"]
+        if rid not in moves:
+            continue
+        dest = destinations.get(moves[rid])
+        current = existing[rid]
+        if not allowed:
+            row["errors"].append(
+                "Changing the managing Set requires Resource association permission."
+            )
+        elif not dest or dest["status"] == "retired":
+            row["errors"].append(
+                "Choose an accessible destination Set that is not deleted or retired."
+            )
+        elif not current["set_id"] and current["publication_state"] != "draft":
+            row["errors"].append("Only an unassigned draft can receive its first Set.")
+        elif rid in busy:
+            row["errors"].append("Finish or cancel active work before reassignment.")
+        else:
+            resolved[rid] = dest
+    return resolved
 
 
 async def plan_rows(connection, actor, command, rows):
@@ -335,6 +385,7 @@ async def plan_rows(connection, actor, command, rows):
                 select(
                     resources,
                     sets.c.status.label("set_status"),
+                    sets.c.title.label("set_title"),
                     sets.c.deleted_at.is_not(None).label("set_deleted"),
                     sets.c.source_id,
                     sets.c.lock_version.label("set_version"),
@@ -342,10 +393,13 @@ async def plan_rows(connection, actor, command, rows):
                 .outerjoin(sets, sets.c.set_id == resources.c.set_id)
                 .where(resources.c.id.in_(identifiers), resource_visible(actor))
             )
+            requested = {row["resource_id"]: row.get("requested_set") for row in chunk}
             identifiers = []
             for record in (await connection.execute(query)).mappings():
                 if metadata_import:
-                    if reason := update_restriction(actor, command, record):
+                    if reason := update_restriction(
+                        actor, command, record, requested[record["id"]]
+                    ):
                         restrictions[record["id"]] = reason
                         continue
                 elif (scope and record["set_id"] != scope.set_id) or (
@@ -373,7 +427,9 @@ async def plan_rows(connection, actor, command, rows):
                 saved_links[link["resource_id"]].append(
                     {name: link[name] for name in ["distribution_type_id", "url", "label"]}
                 )
+    moves = await move_destinations(connection, actor, rows, existing) if metadata_import else {}
     for row in rows:
+        destination = moves.get(row["resource_id"])
         blank_fields = row.pop("blank_fields", [])
         target = existing.get(row["resource_id"])
         creating = command.mode == "create" or (
@@ -397,11 +453,9 @@ async def plan_rows(connection, actor, command, rows):
                     row["lock_version"] = str(target["lock_version"])
             row["set_id"] = target["set_id"]
             row["set_version"] = target["set_version"]
-            row["errors"].extend(source_membership.assertion_errors(row, target["source_id"]))
-            if row.get("asserted_set", target["set_id"]) != target["set_id"]:
-                row["errors"].append(
-                    "Set ID differs from the current managing Set. Use the current export "
-                    "or change the managing Set on the Resource first."
+            if not row["errors"]:
+                row["errors"].extend(
+                    source_membership.assertion_errors(row, (destination or target)["source_id"])
                 )
 
         row.update(
@@ -497,15 +551,23 @@ async def plan_rows(connection, actor, command, rows):
                     )
                 current = target["publication_state"]
                 state = row.get("publication_state", current)
+                effective = target
+                if destination:
+                    effective = {
+                        **target,
+                        "set_id": destination["set_id"],
+                        "set_status": destination["status"],
+                        "set_deleted": False,
+                    }
                 values, links = editor.prepare_changes(
-                    target,
+                    effective,
                     update_command(row),
                     saved_links[row["resource_id"]],
                     allowed_states=CSV_STATES if metadata_import else ("draft",),
-                    allow_no_changes=state != current,
+                    allow_no_changes=state != current or destination is not None,
                 )
                 if state != current:
-                    validate_publication(actor, state, target, values)
+                    validate_publication(actor, state, effective, values)
                     values["publication_state"] = state
                 elif state == "published":
                     missing = editor.removed_publication_fields(target, values)
@@ -518,6 +580,23 @@ async def plan_rows(connection, actor, command, rows):
                 changes = {
                     name: {"before": target[name], "after": value} for name, value in values.items()
                 }
+                if destination:
+                    row["set_id"] = destination["set_id"]
+                    row["destination_version"] = destination["lock_version"]
+                    row["previous_source_id"] = target["source_id"]
+                    row["destination_source_id"] = destination["source_id"]
+                    changes["set_id"] = {
+                        "before": target["set_id"],
+                        "after": destination["set_id"],
+                        "before_title": target["set_title"],
+                        "before_deleted": target["set_deleted"],
+                        "after_title": destination["title"],
+                    }
+                    if target["source_id"] != destination["source_id"]:
+                        changes["source_id"] = {
+                            "before": target["source_id"],
+                            "after": destination["source_id"],
+                        }
                 if links is not None:
                     if "distributions" in blank_fields and not links:
                         row["clear_fields"].append("distributions")
@@ -569,7 +648,7 @@ async def preview(engine, actor, command):
         return await plan(connection, actor, command)
 
 
-async def current_owners(connection, actor, rows):
+async def current_owners(connection, actor, rows, *, for_lock=False):
     owners = {}
     for group in chunks(rows):
         query = (
@@ -577,7 +656,7 @@ async def current_owners(connection, actor, rows):
             .outerjoin(sets, resources.c.set_id == sets.c.set_id)
             .where(resource_visible(actor), resources.c.id.in_([r["resource_id"] for r in group]))
         )
-        if "sets:retired-read" not in actor.permissions:
+        if not for_lock and "sets:retired-read" not in actor.permissions:
             query = query.where(sets.c.status.is_distinct_from("retired"))
         owners.update((await connection.execute(query)).tuples().all())
     return owners
@@ -590,6 +669,15 @@ async def authorize_report(connection, actor, report, command=None):
         raise DomainError(403, "permission_denied", "Resource update permission required")
     if any(row.get("set_id") for row in matched):
         authorize_sets(actor)
+    for row in report["items"]:
+        move = row["changes"].get("set_id")
+        if move and (
+            not membership.has_permission(actor, "resources:associate")
+            or (
+                move["before"] and actor.set_ids is not None and move["before"] not in actor.set_ids
+            )
+        ):
+            raise DomainError(403, "permission_denied", "Set reassignment report unavailable")
     exposed = list(matched)
     if command is not None:
         for row in report["items"]:
@@ -618,9 +706,6 @@ async def commit(engine, actor, command, key, software_version):
     async with engine.begin() as connection:
         await connection.execute(text("SELECT pg_advisory_xact_lock(718443802)"))
         locked = set()
-        if command.set_id:
-            await get_set(connection, actor, command.set_id, lock=True)
-            locked = {command.set_id}
         actor_id = await actor_identity(connection, actor)
         criteria = (
             commands.c.actor_id == actor_id,
@@ -635,17 +720,29 @@ async def commit(engine, actor, command, key, software_version):
             )
         # A committed upload already has validated rows, including historical file layouts.
         parsed = previous["response"]["items"] if previous else parse(command, actor)
-        if not command.set_id and command.mode != "create":
-            # Use the same sorted Set lock order as membership reassignment.
-            owners = await current_owners(connection, actor, parsed)
-            locked = {owner for owner in owners.values() if owner is not None}
-            for group in chunks(sorted(locked)):
-                await connection.execute(
-                    select(sets.c.set_id)
-                    .where(sets.c.set_id.in_(group))
-                    .order_by(sets.c.set_id)
-                    .with_for_update()
+        # Lock both ends of a move in the same order as individual reassignment.
+        owners = {}
+        if command.set_id:
+            locked.add(command.set_id)
+        if command.mode != "create":
+            owners = await current_owners(connection, actor, parsed, for_lock=True)
+            locked.update(owner for owner in owners.values() if owner is not None)
+            if membership.has_permission(actor, "resources:associate"):
+                locked.update(
+                    row["requested_set"]
+                    for row in parsed
+                    if row.get("requested_set") and row["resource_id"] in owners
                 )
+        for group in chunks(sorted(locked)):
+            await connection.execute(
+                select(sets.c.set_id)
+                .where(sets.c.set_id.in_(group), set_scope(actor))
+                .order_by(sets.c.set_id)
+                .with_for_update()
+            )
+        if command.set_id:
+            await get_set(connection, actor, command.set_id)
+        if owners:
             unassigned = sorted(identifier for identifier, owner in owners.items() if owner is None)
             for group in chunks(unassigned):
                 await connection.execute(
@@ -752,6 +849,7 @@ async def apply_rows(
         )
     for chunk in chunks(ready):
         records, sources, links, events = [], [], [], []
+        associations, assigned = [], []
         updates = defaultdict(list)
         replace_links = []
         replacements = {}
@@ -799,7 +897,7 @@ async def apply_rows(
                 values = {
                     name: change["after"]
                     for name, change in row["changes"].items()
-                    if name != "distributions"
+                    if name not in {"distributions", "source_id"}
                 }
                 if "publication_state" in values:
                     values["b1g_publication_state_s"] = values["publication_state"]
@@ -826,6 +924,27 @@ async def apply_rows(
                     "clear_fields": row["clear_fields"],
                     "lock_version": int(row["lock_version"]) + 1,
                 }
+                if move := row["changes"].get("set_id"):
+                    associations.extend(
+                        membership.association_events(
+                            actor,
+                            actor_id,
+                            {
+                                "resource_id": identifier,
+                                "set_id": move["after"],
+                                "source_id": row["destination_source_id"],
+                                "lock_version": details["lock_version"],
+                            },
+                            move["before"],
+                            row["previous_source_id"],
+                            f"Set ID changed in Resource CSV row {row['row']}",
+                            uuid5(key, str(row["row"])),
+                            key,
+                            software_version,
+                        )
+                    )
+                    if move["before"] is None:
+                        assigned.append(identifier)
                 if transition := row["changes"].get("publication_state"):
                     details.update({"from": transition["before"], "to": transition["after"]})
             if desired_links:
@@ -878,6 +997,10 @@ async def apply_rows(
             )
             if enqueue:
                 await queue_projections(connection, [item["target_id"] for item in group])
+        if assigned:
+            await membership.complete_intake_assignments(connection, assigned)
+        if associations:
+            await connection.execute(insert(activity), associations)
         if replace_links:
             await connection.execute(
                 delete(distributions).where(distributions.c.resource_id.in_(replace_links))

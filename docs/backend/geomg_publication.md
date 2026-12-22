@@ -42,9 +42,7 @@ Resources.
 Export the Resources, edit the spreadsheet and keep each ID and Lock Version.
 On **Resources CSV import**, choose **All accessible Resources** for a file
 that spans Sets or includes unassigned Resources. Selecting a Set limits
-updates to that Set and assigns new Resources to it. The Set ID and Source ID
-columns check the current associations. To move a Resource, change its
-managing Set on the Resource page first.
+updates to that Set, including moves into it, and assigns new Resources to it.
 
 Matching IDs update existing Resources in place. Set **Publication State**
 (`publication_state` or `b1g_publication_state_s`) to `draft`, `published`,
@@ -64,6 +62,24 @@ Only ready rows are applied. Check the row report for blocked IDs before
 retrying. If a version is stale, export again and reapply the edits.
 Keep the original IDs when correcting rows to avoid creating new Resources.
 
+### Move existing Resources between Sets
+
+1. In the exported CSV, put the destination **Set ID** on each row to move.
+   Leave **Source ID** blank or enter the destination Set's Source ID. The
+   Resource inherits its Source from the Set. A blank Set ID preserves the
+   current assignment, even if you select a different Set in the dropdown.
+2. Choose **All accessible Resources** or select the destination Set. Preview
+   the file and check the old and new Sets, Source changes and move count.
+3. Apply the ready rows. Export again before making more edits, since each
+   moved Resource now has a new Lock Version.
+
+Staff need `resources:associate`, access to both Sets and the usual Resource
+import and editing permissions. A retained Resource can leave a deleted Set.
+A deleted or retired Set cannot receive Resources. Finish or cancel active
+jobs before moving their Resources. Unassigned drafts can receive their first
+Set. Metadata, publication and Set changes on one row save together in a
+single revision. Both Sets record the move in Activity.
+
 ### Run the CSV browser test locally
 
 With Node 24, npm, Python 3.14, uv and Docker available, run these commands
@@ -79,7 +95,9 @@ Playwright opens the built admin in Chromium, signs in with a temporary
 account, downloads the template and uploads four Resources. It checks
 metadata updates with blank states, transitions across all four states,
 unchanged reimports and duplicate IDs. It verifies the catalog and database
-before deleting the test records through Bulk Actions.
+before deleting the test records through Bulk Actions. A second case exports
+seven published Resources from a deleted Set, changes just the Set and Source
+IDs, then checks the entire CSV after reassignment.
 
 The test uses a fresh schema in the disposable local `geomg_test` database.
 The schema is dropped even when assertions fail. Run `make -C admin test-db-down`

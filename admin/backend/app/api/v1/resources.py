@@ -351,6 +351,9 @@ async def csv_preview(command: CsvRequest, actor: Importer, database: Database):
     published, unpublished or retired. An omitted or blank state keeps the current state
     or creates a draft. State changes require a current managing Set and published-edit
     permission. Publishing validates the metadata after applying the row's edits.
+    For existing IDs an explicit, different Set ID requests reassignment, including
+    from deleted Sets. Both Sets must be in scope and resources:associate is required.
+    Source ID, when present, must match the destination Set's Source.
     An exported Lock Version is honored, otherwise preview pins the version.
     Resource files require the full template or GBL Admin primary export header. A missing column
     rejects the entire file. On updates, blank editable cells clear their fields.

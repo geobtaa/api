@@ -857,3 +857,135 @@ async def test_blank_cells_clear_existing_fields_and_omit_new_values(api):
 
     _, invalid = await preview(client, RESOURCE, None, "ID,Title\neditor/test,")
     assert invalid["items"][0]["errors"] == ["Title cannot be cleared"]
+
+
+async def test_csv_move_rechecks_access_and_set_versions_and_records_both_sides(
+    api, database_engine
+):
+    from test_resource_sources import setup
+
+    client, actors, old, _ = await setup(api)
+    new = await create(client, source_id="Source_A")
+    original, destination = old["set_id"], new["set_id"]
+    staff = actors[0]
+    source = f"ID,Title,Set ID,Source ID,Lock Version\neditor/test,Revised,{destination},Source_A,1"
+    body, report = await preview(client, RESOURCE, None, source)
+    assert report["ready"] == 1
+    changes = report["items"][0]["changes"]
+    assert changes["set_id"]["before"] == original
+    assert changes["set_id"]["after"] == destination
+    assert changes["source_id"] == {"before": "parent", "after": "Source_A"}
+    assert changes["dct_title_s"]["after"] == "Revised"
+
+    for restricted in [
+        replace(staff, permissions=staff.permissions - {"resources:associate"}),
+        replace(staff, set_ids=frozenset({original})),
+        replace(staff, set_ids=frozenset({destination})),
+    ]:
+        actors[0] = restricted
+        _, rejected = await preview(client, RESOURCE, None, source)
+        assert rejected["ready"] == 0 and not rejected["items"][0]["changes"]
+        await apply(client, RESOURCE, body, status=409)
+    actors[0] = staff
+    _, wrong = await preview(client, RESOURCE, None, source.replace("Source_A", "parent"))
+    assert wrong["ready"] == 0 and "Source" in str(wrong["items"][0]["errors"])
+    async with database_engine.begin() as db:
+        await db.execute(update(sets).where(sets.c.set_id == destination).values(lock_version=2))
+    await apply(client, RESOURCE, body, status=409)
+    async with database_engine.begin() as db:
+        assert await db.scalar(select(resources.c.set_id)) == original
+        await db.execute(
+            update(sets)
+            .where(sets.c.set_id == original)
+            .values(status="retired", deleted_at=func.now())
+        )
+    body, plan = await preview(client, RESOURCE, None, source, set_id=destination)
+    assert plan["ready"] == 1
+    key = uuid4()
+    saved = await apply(client, RESOURCE, body, key)
+    assert saved == await apply(client, RESOURCE, body, key)
+    actors[0] = replace(staff, set_ids=frozenset({destination}))
+    await apply(client, RESOURCE, body, key, status=403)
+    async with database_engine.connect() as db:
+        row = (await db.execute(select(resources))).mappings().one()
+        assert (row["set_id"], row["lock_version"], row["dct_title_s"]) == (
+            destination,
+            2,
+            "Revised",
+        )
+        audit = (
+            await db.execute(
+                select(activity.c.set_id, activity.c.details).where(
+                    activity.c.action == "resource.associated", activity.c.correlation_id == key
+                )
+            )
+        ).all()
+        assert {r.set_id for r in audit} == {original, destination}
+        assert all(
+            r.details["previous_source_id"] == "parent" and r.details["source_id"] == "Source_A"
+            for r in audit
+        )
+        assert (
+            await db.scalar(
+                select(func.count())
+                .select_from(projection_requests)
+                .where(projection_requests.c.resource_version == 2)
+            )
+            == 1
+        )
+
+
+async def test_csv_moves_blocked_by_active_jobs_retired_or_deleted_destination(
+    api, database_engine
+):
+    from test_jobs import setup, submit
+
+    client, actors = api
+    job, _ = await setup(api, database_engine, count=1)
+    actors[0] = replace(
+        actors[0],
+        permissions=actors[0].permissions
+        | {"resources:associate", "resources:update", "resources:import"},
+    )
+    dest = (await create(client))["set_id"]
+    source = f"ID,Title,Set ID\nresource-0,Edited,{dest}"
+    body, report = await preview(client, RESOURCE, None, source)
+    assert report["ready"] == 1
+    await submit(client, job)
+    await apply(client, RESOURCE, body, status=409)
+    _, blocked = await preview(client, RESOURCE, None, source)
+    assert "active work" in str(blocked["items"][0]["errors"])
+    for values in [dict(status="retired"), dict(status="active", deleted_at=func.now())]:
+        async with database_engine.begin() as db:
+            await db.execute(update(sets).where(sets.c.set_id == dest).values(**values))
+        _, blocked = await preview(client, RESOURCE, None, source)
+        assert blocked["ready"] == 0 and "destination" in str(blocked["items"][0]["errors"])
+
+
+async def test_csv_assigns_intake_and_publishes_in_one_revision(api, database_engine):
+    client, actors, scope, _ = await seed(api)
+    actors[0] = replace(
+        actors[0],
+        permissions=actors[0].permissions | {"resources:associate", "resources:edit-published"},
+    )
+    body, _ = await preview(client, RESOURCE, None, "ID,Title\nintake,Title")
+    batch = (await apply(client, RESOURCE, body))["batch_id"]
+    source = (
+        "ID,Title,Set ID,Description,Language,B1G Language,Provider,License,Access Rights,"
+        "Publication State,Metadata Version\n"
+        f"intake,Title,{scope['set_id']},Example,eng,English,Test,https://example.org,Public,"
+        "published,Aardvark"
+    )
+    body, plan = await preview(client, RESOURCE, None, source)
+    assert plan["ready"] == 1, plan
+    await apply(client, RESOURCE, body)
+    assert (await client.get(RESOURCE + "/intake/" + batch)).json()["pending"] == 0
+    async with database_engine.connect() as db:
+        row = (
+            (await db.execute(select(resources).where(resources.c.id == "intake"))).mappings().one()
+        )
+        assert (row["set_id"], row["publication_state"], row["lock_version"]) == (
+            scope["set_id"],
+            "published",
+            2,
+        )

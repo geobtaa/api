@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 import uvicorn
 from playwright.async_api import Page, async_playwright, expect
-from sqlalchemy import select
+from sqlalchemy import func, insert, select, update
 from starlette.applications import Starlette
 from starlette.routing import Mount
 from test_api import make_settings
@@ -20,6 +20,8 @@ from app.identity import passwords
 from app.identity.local_schemas import LocalAccount
 from app.main import create_app
 from app.resources.models import resources
+from app.sets.models import sets
+from app.sources.models import sources
 
 pytestmark = pytest.mark.integration
 set_fixture = set_api
@@ -57,7 +59,9 @@ async def admin_url(database_engine):
 @pytest.fixture
 async def page(admin_url, database_engine):
     account = LocalAccount(
-        email="csv@example.edu", permissions=["identity:manage", "resources:import"], set_ids=None
+        email="csv@example.edu",
+        permissions=["identity:manage", "resources:import", "resources:associate"],
+        set_ids=None,
     )
     user = await passwords.provision(database_engine, None, account, uuid4(), bootstrap=True)
     async with async_playwright() as playwright:
@@ -177,3 +181,89 @@ async def test_resource_csv_workflow(page: Page, set_fixture, database_engine, t
     await page.get_by_role("button", name="Delete selected").click()
     await page.get_by_role("button", name="Delete 4 Resources").click()
     await expect(page.get_by_text("0 Resources", exact=True)).to_be_visible()
+
+
+async def test_move_published_resources_out_of_deleted_set(
+    page: Page, set_fixture, database_engine, tmp_path
+):
+    """Reproduce the seven-row Bloomington export with just Set ID and Source ID edited."""
+    client, _ = set_fixture
+    old = await create(client, title="Full Harvest")
+    async with database_engine.begin() as conn:
+        creator = await conn.scalar(select(sources.c.created_by_actor_id))
+        await conn.execute(
+            insert(sources).values(
+                source_id="city",
+                title="City portal",
+                created_by_actor_id=creator,
+                updated_by_actor_id=creator,
+            )
+        )
+    new = await create(client, title="Urban Base Layers", source_id="city")
+    versions = {f"layer-{n}": 4 if n == 3 else 2 for n in range(1, 8)}
+    async with database_engine.begin() as conn:
+        await conn.execute(
+            insert(resources),
+            [
+                dict(
+                    id=rid,
+                    set_id=old["set_id"],
+                    dct_title_s=f"Map {rid}",
+                    dct_description_sm=["City, boundaries"],
+                    publication_state="published",
+                    b1g_publication_state_s="published",
+                    lock_version=version,
+                    created_by_actor_id=creator,
+                )
+                for rid, version in versions.items()
+            ],
+        )
+        await conn.execute(
+            update(sources)
+            .where(sources.c.source_id == old["source_id"])
+            .values(deleted_at=func.now())
+        )
+        await conn.execute(
+            update(sets).where(sets.c.set_id == old["set_id"]).values(deleted_at=func.now())
+        )
+
+    async def export_rows():
+        async with page.expect_download() as download:
+            await page.get_by_role("link", name="Export filtered CSV").click()
+        path = await (await download.value).path()
+        with path.open(encoding="utf-8-sig", newline="") as file:
+            return list(csv.DictReader(file))
+
+    await page.reload()
+    await expect(page.get_by_text("7 Resources", exact=True)).to_be_visible()
+    rows = await export_rows()
+    assert [r["ID"] for r in rows] == list(versions)
+    upload = tmp_path / "resources.csv"
+    with upload.open("w", encoding="utf-8", newline="") as file:
+        writer = csv.DictWriter(file, fieldnames=rows[0].keys())
+        writer.writeheader()
+        for row in rows:
+            assert (row["Set ID"], row["Source ID"]) == (old["set_id"], old["source_id"])
+            row.update({"Set ID": new["set_id"], "Source ID": new["source_id"]})
+            writer.writerow(row)
+
+    await page.get_by_role("link", name="Import CSV").click()
+    await page.get_by_label("CSV file").set_input_files(upload)
+    status = page.get_by_role("region", name="CSV outcomes").get_by_role("status")
+    for label in [None, "Urban Base Layers"]:
+        if label:
+            await page.get_by_role("combobox", name="Set", exact=True).select_option(label=label)
+        await page.get_by_role("button", name="Preview CSV").click()
+        await expect(status).to_have_text("7 records ready. update 7")
+        await expect(
+            page.get_by_text("Managing Set Full Harvest (deleted) → Urban Base Layers")
+        ).to_have_count(7)
+        await expect(page.get_by_text("Source ID parent → city")).to_have_count(7)
+    await page.get_by_role("button", name="Apply 7 ready rows and move 7 Resources").click()
+    await expect(status).to_have_text("7 records applied. updated 7")
+    await page.get_by_role("link", name="Resources", exact=True).click()
+    await expect(page.get_by_text("7 Resources", exact=True)).to_be_visible()
+    saved = await export_rows()
+    for row in rows:
+        row["Lock Version"] = str(versions[row["ID"]] + 1)
+    assert saved == rows
