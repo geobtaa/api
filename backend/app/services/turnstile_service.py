@@ -15,6 +15,8 @@ import jwt
 import redis.asyncio as redis
 from fastapi import Request
 
+from app.services.client_ip import get_client_ip
+
 logger = logging.getLogger(__name__)
 
 TURNSTILE_SITEVERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
@@ -275,11 +277,4 @@ class TurnstileService:
 
 
 def _extract_ip_address(request: Request) -> str | None:
-    forwarded_for = request.headers.get("X-Forwarded-For")
-    if forwarded_for:
-        return forwarded_for.split(",")[0].strip()
-
-    if request.client:
-        return request.client.host
-
-    return None
+    return get_client_ip(request)
