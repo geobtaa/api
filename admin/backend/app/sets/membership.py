@@ -178,6 +178,49 @@ async def complete_intake_assignments(connection, identifiers):
     )
 
 
+async def busy_resources(connection, identifiers):
+    return set(
+        await connection.scalars(
+            select(items.c.resource_id)
+            .join(jobs)
+            .where(items.c.resource_id.in_(identifiers), jobs.c.state.in_(["queued", "running"]))
+        )
+    )
+
+
+def association_events(
+    actor,
+    actor_id,
+    result,
+    source_set_id,
+    previous_source_id,
+    reason,
+    key,
+    correlation_id,
+    software_version,
+):
+    for set_id in (source_set_id, result["set_id"]):
+        if set_id is not None:
+            yield {
+                "id": uuid4(),
+                "set_id": set_id,
+                "actor_id": actor_id,
+                "actor_display_name": actor.display_name,
+                "action": "resource.associated",
+                "software_version": software_version,
+                "correlation_id": correlation_id,
+                "idempotency_key": key,
+                "reason": reason,
+                "resource_id": result["resource_id"],
+                "details": {
+                    "source_set_id": source_set_id,
+                    "target_set_id": result["set_id"],
+                    "previous_source_id": previous_source_id,
+                    **result,
+                },
+            }
+
+
 async def associate(engine, actor, resource_id, command, key, software_version):
     authorize(actor, "resources:associate")
     if not command.confirmed or not command.reason.strip():
@@ -244,12 +287,7 @@ async def associate(engine, actor, resource_id, command, key, software_version):
             )
         if any(root["status"] == "retired" and root["deleted_at"] is None for root in roots):
             raise DomainError(409, "retired", "Restore retired Sets before reassignment")
-        conflicting = await connection.scalar(
-            select(func.count())
-            .select_from(items.join(jobs))
-            .where(items.c.resource_id == resource_id, jobs.c.state.in_(["queued", "running"]))
-        )
-        if conflicting:
+        if await busy_resources(connection, [resource_id]):
             raise DomainError(
                 409, "active_jobs", "Finish or cancel active work before reassignment"
             )
@@ -277,26 +315,21 @@ async def associate(engine, actor, resource_id, command, key, software_version):
             "source_id": sources[command.target_set_id],
             "lock_version": command.resource_version + 1,
         }
-        for set_id in required_ids:
-            await connection.execute(
-                insert(activity).values(
-                    id=uuid4(),
-                    set_id=set_id,
-                    actor_id=actor_id,
-                    actor_display_name=actor.display_name,
-                    action="resource.associated",
-                    software_version=software_version,
-                    correlation_id=correlation_id,
-                    idempotency_key=key,
-                    reason=command.reason,
-                    resource_id=resource_id,
-                    details={
-                        "source_set_id": command.source_set_id,
-                        "target_set_id": str(command.target_set_id),
-                        "previous_source_id": sources.get(command.source_set_id),
-                        **result,
-                    },
+        await connection.execute(
+            insert(activity),
+            list(
+                association_events(
+                    actor,
+                    actor_id,
+                    result,
+                    command.source_set_id,
+                    sources.get(command.source_set_id),
+                    command.reason,
+                    key,
+                    correlation_id,
+                    software_version,
                 )
-            )
+            ),
+        )
         await connection.execute(update(commands).where(*criteria).values(response=result))
         return result

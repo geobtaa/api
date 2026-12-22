@@ -29,7 +29,16 @@ type Row = {
   errors: string[];
   warnings: string[];
   clear_fields: string[];
-  changes: Record<string, { before: unknown; after: unknown }>;
+  changes: Record<
+    string,
+    {
+      before: unknown;
+      after: unknown;
+      before_title?: string;
+      before_deleted?: boolean;
+      after_title?: string;
+    }
+  >;
 };
 export type Preview = {
   batch_id?: string;
@@ -213,7 +222,9 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
     const outcomes = new Map<string, number>(),
       scopes = new Map<string, number>(),
       notices = new Map<string, number>();
+    let moves = 0;
     for (const row of displayed?.items ?? []) {
+      if (entity === 'resources' && row.changes.set_id) moves++;
       outcomes.set(row.outcome, (outcomes.get(row.outcome) ?? 0) + 1);
       if (
         row.set_id &&
@@ -223,8 +234,8 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
       for (const warning of row.warnings)
         notices.set(warning, (notices.get(warning) ?? 0) + 1);
     }
-    return { outcomes, scopes, notices };
-  }, [displayed]);
+    return { outcomes, scopes, notices, moves };
+  }, [displayed, entity]);
   return (
     <main id="main-content" className={ui.page}>
       <Link
@@ -242,11 +253,23 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
         {links
           ? 'Upload one link per row. Add links keeps existing links in order. Replace links uses the complete ordered list in your file for each included Resource.'
           : resourceScope
-            ? 'Use the full Resource CSV template or a complete GBL Admin export. New IDs create drafts. Matching IDs update existing drafts you can edit. On updates, an empty cell clears the field. Choose a Set to place new drafts there and limit updates to that Set. Use pipes between repeatable values under GEOMG headings.'
+            ? 'Use the full Resource CSV template or a complete GBL Admin export. Matching IDs update existing Resources. For editable metadata, an empty cell clears the field on update. Use pipes between repeatable values under GEOMG headings.'
             : 'Use stable IDs to create records. To update records, edit a current export and keep its lock_version column.'}
         {!resourceScope &&
           ' Blank cells preserve stored values. Use a companion __clear column with true to clear a field.'}
       </p>
+      {entity === 'resources' && (
+        <p className={ui.intro}>
+          Choose <strong>All accessible Resources</strong> to update across
+          Sets. Selecting a Set limits updates and moves to that Set and places
+          new Resources there. To move an existing Resource, enter the
+          destination <strong>Set ID</strong> in the CSV. A blank Set ID keeps
+          the current assignment. Leave Source ID blank or use the destination
+          Set’s Source ID. Use <strong>Publication State</strong> to set draft,
+          published, unpublished or retired. Leave it blank to keep the current
+          state or create a draft. Publication changes require a managing Set.
+        </p>
+      )}
       <div className="mb-4 flex flex-wrap gap-3">
         <a
           className={ui.secondary}
@@ -313,7 +336,7 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
             >
               <option value="">
                 {entity === 'resources'
-                  ? 'No Set for new drafts'
+                  ? 'All accessible Resources (new drafts have no Set)'
                   : 'All accessible Sets'}
               </option>
               {sets
@@ -442,6 +465,8 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
               onClick={() => void run(true)}
             >
               {`Apply ${displayed.ready} ready ${links ? 'Resource group' : 'row'}${displayed.ready === 1 ? '' : 's'}`}
+              {summary.moves > 0 &&
+                ` and move ${summary.moves} Resource${summary.moves === 1 ? '' : 's'}`}
             </ActionButton>
           )}
           {summary.notices.size > 0 && (
@@ -517,6 +542,32 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
                     </th>
                     <td>{row.outcome}</td>
                     <td>
+                      {entity === 'resources' && row.changes.set_id && (
+                        <p className="font-semibold">
+                          Managing Set{' '}
+                          {row.changes.set_id.before_title ?? 'Unassigned'}
+                          {row.changes.set_id.before_deleted && ' (deleted)'}
+                          {' → '}
+                          {row.changes.set_id.after_title}
+                        </p>
+                      )}
+                      {entity === 'resources' && row.changes.source_id && (
+                        <p>
+                          Source ID{' '}
+                          {String(row.changes.source_id.before ?? 'Unassigned')}
+                          {' → '}
+                          {String(row.changes.source_id.after)}
+                        </p>
+                      )}
+                      {entity === 'resources' &&
+                        row.changes.publication_state && (
+                          <p className="font-semibold">
+                            Publication State{' '}
+                            {row.changes.publication_state.before != null &&
+                              `${row.changes.publication_state.before} → `}
+                            {String(row.changes.publication_state.after)}
+                          </p>
+                        )}
                       {row.errors.map((message, i) => (
                         <p key={i}>{message}</p>
                       ))}

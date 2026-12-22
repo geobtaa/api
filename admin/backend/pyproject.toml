@@ -28,6 +28,9 @@ dev = [
     "requests>=2.32,<3",
     "ruff==0.16.4",
 ]
+e2e = [
+    "playwright>=1.66.1",
+]
 
 [build-system]
 requires = ["setuptools==84.0.0"]

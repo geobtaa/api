@@ -15,7 +15,10 @@ const row = {
   errors: [],
   warnings: ['Draft only'],
   clear_fields: ['schema_provider_s'],
-  changes: { schema_provider_s: { before: 'Provider', after: null } },
+  changes: {
+    schema_provider_s: { before: 'Provider', after: null },
+    publication_state: { before: 'published', after: 'unpublished' },
+  },
 };
 const preview = {
   preview_hash: 'a'.repeat(64),
@@ -72,8 +75,14 @@ it('previews exact changes and applies only after confirmation, with a downloada
   expect(
     screen.getByText(/an empty cell clears the field/i)
   ).toBeInTheDocument();
+  expect(
+    screen.getByRole('option', { name: /All accessible Resources/ })
+  ).toHaveValue('');
   expect(screen.queryByText(/companion __clear/)).not.toBeInTheDocument();
   await prepare();
+  expect(
+    screen.getByText('Publication State published → unpublished')
+  ).toBeVisible();
   expect(screen.getByText('Bad value')).toBeInTheDocument();
   expect(
     screen.getByText('Fields to clear: schema_provider_s')
@@ -126,6 +135,14 @@ it('retains input and idempotency key after uncertain commit, and invalidates pr
   expect(
     screen.queryByRole('heading', { name: 'Preview changes' })
   ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Preview CSV' }));
+  await screen.findByRole('heading', { name: 'Preview changes' });
+  expect(fetch).toHaveBeenLastCalledWith(
+    '/api/v1/admin/resources/csv/preview',
+    expect.objectContaining({
+      body: JSON.stringify({ csv: 'id,lock_version\nmap/1,1' }),
+    })
+  );
 });
 
 it('previews an uploaded file before staff choose a managing Set', async () => {
@@ -495,4 +512,38 @@ it('shows a missing-column error and withdraws the apply action for the rejected
   expect(screen.getByLabelText('CSV text')).toHaveValue(
     'id,lock_version\nmap/1,1'
   );
+});
+
+it('shows a deleted origin, destination, inherited Source and move count before applying', async () => {
+  const fetch = setup();
+  fetch.mockImplementationOnce(async () =>
+    ok({
+      ...preview,
+      items: [
+        {
+          ...row,
+          changes: {
+            set_id: {
+              before: 'old',
+              after: 'source-1',
+              before_title: 'Full Harvest',
+              before_deleted: true,
+              after_title: 'Urban Base Layers',
+            },
+            source_id: { before: 'former', after: 'city' },
+          },
+        },
+      ],
+    })
+  );
+  await prepare();
+  expect(
+    screen.getByText('Managing Set Full Harvest (deleted) → Urban Base Layers')
+  ).toBeVisible();
+  expect(screen.getByText('Source ID former → city')).toBeVisible();
+  expect(
+    screen.getByRole('button', {
+      name: 'Apply 1 ready row and move 1 Resource',
+    })
+  ).toBeEnabled();
 });

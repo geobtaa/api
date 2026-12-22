@@ -1,6 +1,6 @@
 """GEOMGv1 primary column names, in the supplied export's order.
 
-Administrative columns are accepted as source evidence, never Resource mutations.
+Publication State is editable. Other legacy administrative columns are source evidence.
 """
 
 PRIMARY = {
@@ -53,7 +53,6 @@ PRIMARY = {
     "WxS Identifier": "gbl_wxsIdentifier_s",
 }
 EVIDENCE = {
-    "Publication State",
     "Website Platform",
     "Endpoint URL",
     "Endpoint Description",
@@ -75,6 +74,7 @@ EVIDENCE = {
     "Admin Note",
 }
 EXTRA = {
+    "Publication State": "publication_state",
     "Source ID": "source_id",
     "Metadata Version": "gbl_mdVersion_s",
     "Provenance Statement": "b1g_dct_provenanceStatement_sm",
@@ -89,12 +89,14 @@ LABELS = {name: label for label, name in ALIASES.items()}
 
 
 def field_name(label):
+    if label == "b1g_publication_state_s":
+        return "publication_state"
     if label.endswith("__clear"):
         return ALIASES.get(label[:-7], label[:-7]) + "__clear"
     return ALIASES.get(label, LEGACY_PUBLICATION_FIELDS.get(label, label))
 
 
-# These GEOMGv1 columns describe administration at the time of export.
+# Legacy schema fields excluded from descriptive publication requirements.
 LEGACY_PUBLICATION_FIELDS = {
     "b1g_code_s": "Code",
     "b1g_dateAccessioned_s": "Date Accessioned",
@@ -107,7 +109,8 @@ def validate_header(header, template, *, friendly):
     """Require a complete current template or a complete GBL Admin primary export."""
     present = set(header)
     legacy = set(PRIMARY.values()) | EVIDENCE
-    missing_template = set(template) - present
+    # Exports from before publication editing have no state column.
+    missing_template = set(template) - present - {"publication_state"}
     missing_legacy = legacy - present
     if not missing_template or not missing_legacy:
         return
@@ -125,8 +128,12 @@ def crosswalk(columns):
         "id": "Required Resource ID for create and update",
         "dct_title_s": "Required title. An empty Title cell is invalid",
         "lock_version": "Checks for edits since export. Leave blank to use the version at preview.",
-        "set_id": "Optional assertion of the managing Set",
-        "source_id": "Optional assertion of the managing Set's Source",
+        "publication_state": (
+            "Also accepts b1g_publication_state_s. Use draft, published, unpublished or retired. "
+            "Blank keeps the current state or defaults to draft on create."
+        ),
+        "set_id": "For existing IDs, enter the destination Set ID to move or leave blank to keep.",
+        "source_id": "If supplied, must match the destination Set’s Source.",
         "gbl_mdVersion_s": "Defaults to Aardvark on create. Blank clears the version on update",
         "_csv_encoding": "Keep this marker when editing an exported file",
         "distributions": "Ordered JSON list. A blank cell removes all links on update",
