@@ -64,6 +64,27 @@ Only ready rows are applied. Check the row report for blocked IDs before
 retrying. If a version is stale, export again and reapply the edits.
 Keep the original IDs when correcting rows to avoid creating new Resources.
 
+### Run the CSV browser test locally
+
+With Node 24, npm, Python 3.14, uv and Docker available, run these commands
+from the repository root.
+
+```sh
+make -C admin install
+make -C admin e2e
+```
+
+The GEOMG Admin **Resource CSV end-to-end** CI job runs the same test.
+Playwright opens the built admin in Chromium, signs in with a temporary
+account, downloads the template and uploads four Resources. It checks
+metadata updates with blank states, transitions across all four states,
+unchanged reimports and duplicate IDs. It verifies the catalog and database
+before deleting the test records through Bulk Actions.
+
+The test uses a fresh schema in the disposable local `geomg_test` database.
+The schema is dropped even when assertions fail. Run `make -C admin test-db-down`
+to stop the disposable database after testing.
+
 ## Publish groups of Resources
 
 Source and Set detail pages show state counts for eligible Resources. A Set
