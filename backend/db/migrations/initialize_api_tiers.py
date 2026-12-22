@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 
 
 def initialize_api_tiers():
-    """Initialize the six service tiers with their rate limits."""
+    """Initialize the seven service tiers with their rate limits."""
     try:
         # Get database URL from environment and ensure it's synchronous
         database_url = os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:2345/btaa_ogm_api_test")
@@ -97,6 +97,12 @@ def initialize_api_tiers():
                 "display_name": "Anonymous",
                 "requests_per_minute": 10,
                 "description": "No API Key - lowest priority, 10 requests/minute, encourages registration",
+            },
+            {
+                "tier_name": "btaa_browser_origin",
+                "display_name": "BTAA Browser Origin",
+                "requests_per_minute": 120,
+                "description": "Registered browser applications, 120 requests/minute per visitor IP",
             },
         ]
 

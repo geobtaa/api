@@ -23,30 +23,24 @@ from app.services.analytics_reporting.contract import (  # noqa: E402
 )
 from app.services.analytics_reporting.pipeline import read_catalog  # noqa: E402
 from app.services.analytics_reporting.storage import (  # noqa: E402
-    FIELDS,
     canonical,
     checksum,
     contribution,
     dimensions,
+    reporting_body_sql,
 )
 from db.migrations.analytics_storage import analytics_storage_engine  # noqa: E402
 
 
 def source_records(conn, month, expected):
     """Keep identifiers and fingerprints private. Never write raw tokens or user agents."""
-    fields = ",".join(f"'{field}'" for field in FIELDS)
     sketches = {}
     valid_days = month_day_labels(month)
     for source, timestamp in sorted(SOURCES.items()):
         query = text(f"""
             SELECT r.id, b.body, md5(b.body::text) AS fingerprint
             FROM {source} r CROSS JOIN LATERAL (
-                SELECT coalesce(jsonb_object_agg(key, CASE WHEN key='properties'
-                    THEN jsonb_build_object('constraints', value->'constraints')
-                    ELSE value END), '{{}}'::jsonb)
-                    || jsonb_build_object('qgisAgent', position('qgis' in
-                        lower(coalesce(to_jsonb(r)->>'user_agent',''))) > 0) AS body
-                FROM jsonb_each(to_jsonb(r)) WHERE key IN ({fields})
+                {reporting_body_sql("to_jsonb(r)")}
             ) b WHERE partition_month=:month ORDER BY r.id
         """)
         count = 0
