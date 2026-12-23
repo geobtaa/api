@@ -21,7 +21,7 @@ from app.resources.models import distributions, evidence, imports, resources
 from app.resources.projection import queue_projections
 from app.resources.schemas import DistributionEdit, PublicationState, ResourceUpdate
 from app.resources.search import resource_visible
-from app.resources.validation import PUBLICATION_REQUIRED, TYPES, normalize
+from app.resources.validation import TYPES, normalize
 from app.sets import membership
 from app.sets.models import commands, sets
 from app.sets.schemas import SetID
@@ -396,16 +396,17 @@ async def plan_rows(connection, actor, command, rows):
             requested = {row["resource_id"]: row.get("requested_set") for row in chunk}
             identifiers = []
             for record in (await connection.execute(query)).mappings():
-                if metadata_import:
-                    if reason := update_restriction(
-                        actor, command, record, requested[record["id"]]
-                    ):
-                        restrictions[record["id"]] = reason
-                        continue
-                elif (scope and record["set_id"] != scope.set_id) or (
-                    record["set_status"] == "retired"
-                    and "sets:retired-read" not in actor.permissions
+                # Distribution files cannot move Resources. Keep out-of-scope IDs private.
+                if not metadata_import and (
+                    (scope and record["set_id"] != scope.set_id)
+                    or (
+                        record["set_status"] == "retired"
+                        and "sets:retired-read" not in actor.permissions
+                    )
                 ):
+                    continue
+                if reason := update_restriction(actor, command, record, requested[record["id"]]):
+                    restrictions[record["id"]] = reason
                     continue
                 existing[record["id"]] = record
                 identifiers.append(record["id"])
@@ -485,9 +486,7 @@ async def plan_rows(connection, actor, command, rows):
                 record = create_record(row)
                 record.pop("geomg_v1_source", None)
                 values, _, errors, warnings = normalize(
-                    record,
-                    publication_required=PUBLICATION_REQUIRED,
-                    publication_labels=csv_format.LABELS,
+                    record, publication_labels=csv_format.LABELS
                 )
                 if errors:
                     outcome = "invalid"
@@ -563,7 +562,7 @@ async def plan_rows(connection, actor, command, rows):
                     effective,
                     update_command(row),
                     saved_links[row["resource_id"]],
-                    allowed_states=CSV_STATES if metadata_import else ("draft",),
+                    allowed_states=CSV_STATES if metadata_import else ("draft", "published"),
                     allow_no_changes=state != current or destination is not None,
                 )
                 if state != current:

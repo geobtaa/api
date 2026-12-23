@@ -351,7 +351,7 @@ async def test_legacy_template_and_draft_defaults(api):
     row = report["items"][0]
     assert row["changes"]["gbl_mdVersion_s"]["after"] == "Aardvark"
     assert "gbl_mdVersion_s" not in row["supplied_fields"]
-    assert any("For publication" in w and "B1G Language" in w for w in row["warnings"])
+    assert "For publication, supply: Access Rights, Description" in row["warnings"]
     assert not any("Missing publication-schema" in w for w in row["warnings"])
     await apply(client, RESOURCE, body)
     saved = (await client.get(BASE + "/sample-0")).json()
@@ -416,6 +416,50 @@ async def test_distribution_group_import_roundtrip_and_preview_binding(api, data
         assert list(
             await db.scalars(select(distributions.c.label).order_by(distributions.c.position))
         ) == ["B", "New"]
+
+
+@pytest.mark.parametrize("mode", ["add_links", "replace_links"])
+async def test_distribution_import_rechecks_published_edit_access(api, database_engine, mode):
+    client, actors, scope, _ = await seed(api)
+    staff = actors[0]
+    publisher = replace(staff, permissions=staff.permissions | {"resources:edit-published"})
+    async with database_engine.begin() as db:
+        await db.execute(
+            update(resources).values(
+                publication_state="published", b1g_publication_state_s="published"
+            )
+        )
+    source = document(COLUMNS, ["editor/test", "download", "https://example.org/new", "New"])
+    actors[0] = publisher
+    other = await create(client)
+    _, outside = await preview(client, RESOURCE, mode, source, set_id=other["set_id"])
+    assert outside["ready"] == 0 and outside["items"][0]["changes"] == {}
+    assert scope["set_id"] not in str(outside["items"][0])
+    body, plan = await preview(client, RESOURCE, mode, source, set_id=scope["set_id"])
+    assert plan["ready"] == 1, plan
+    assert "Changes will be public" in str(plan["items"][0]["warnings"])
+    actors[0] = staff
+    _, denied = await preview(client, RESOURCE, mode, source)
+    assert denied["ready"] == 0 and "permission" in str(denied["items"][0]["errors"])
+    await apply(client, RESOURCE, body, status=409)
+    actors[0] = publisher
+    await apply(client, RESOURCE, body)
+    async with database_engine.begin() as db:
+        assert (
+            await db.execute(
+                select(
+                    resources.c.publication_state,
+                    resources.c.b1g_publication_state_s,
+                    resources.c.lock_version,
+                )
+            )
+        ).one() == ("published", "published", 2)
+        assert await db.scalar(select(func.max(projection_requests.c.resource_version))) == 2
+        labels = await db.scalars(select(distributions.c.label).order_by(distributions.c.position))
+        assert list(labels) == ([None, "New"] if mode == "add_links" else ["New"])
+        await db.execute(update(resources).values(gbl_suppressed_b=True))
+    _, blocked = await preview(client, RESOURCE, mode, source)
+    assert blocked["ready"] == 0 and "suppressed" in str(blocked["items"][0]["errors"])
 
 
 async def test_intake_failed_assignment_rolls_back_and_rechecks_asserted_set(api, monkeypatch):
@@ -634,10 +678,10 @@ async def test_csv_creates_and_transitions_all_publication_states(api, database_
                 "Map",
                 "County map",
                 "eng",
-                "English",
+                "",
                 "Public",
-                "Provider",
-                "https://example.org/license",
+                "",
+                "",
                 state.title(),
             ]
             for state in states
@@ -706,8 +750,20 @@ async def test_csv_validates_publication_against_final_metadata_and_rechecks_acc
     await apply(client, RESOURCE, body, status=409)
     actors[0] = replace(staff, permissions=staff.permissions | {"resources:edit-published"})
     await apply(client, RESOURCE, body)
+    source = "ID,Provider,License,B1G Language\neditor/test,,,"
+    body, plan = await preview(client, RESOURCE, None, source)
+    assert plan["ready"] == 1, plan
+    assert set(plan["items"][0]["clear_fields"]) == {
+        "schema_provider_s",
+        "dct_license_sm",
+        "b1g_language_sm",
+    }
+    await apply(client, RESOURCE, body)
+    saved = next(csv.DictReader(io.StringIO((await client.get(RESOURCE + "/export")).text)))
+    assert saved["publication_state"] == "published"
+    assert saved["schema_provider_s"] == saved["dct_license_sm"] == saved["b1g_language_sm"] == ""
     # Removing a required field is allowed when unpublishing in the same row.
-    source = "ID,Provider,Publication State\neditor/test,,unpublished"
+    source = "ID,Language,Publication State\neditor/test,,unpublished"
     body, plan = await preview(client, RESOURCE, None, source)
     assert plan["ready"] == 1
     await apply(client, RESOURCE, body)
@@ -770,8 +826,8 @@ async def test_resource_spreadsheet_reports_restrictions_without_exposing_hidden
     _, denied = await preview(client, RESOURCE, None, source)
     assert "permission" in str(denied["items"][0]["errors"])
     actors[0] = replace(staff, permissions=staff.permissions | {"resources:edit-published"})
-    _, removing = await preview(client, RESOURCE, None, "ID,Title,Provider\neditor/test,Edited,")
-    assert "Provider" in str(removing["items"][0]["errors"])
+    _, removing = await preview(client, RESOURCE, None, "ID,Title,Description\neditor/test,Edited,")
+    assert "Description" in str(removing["items"][0]["errors"])
     assert removing["ready"] == 0
     body, plan = await preview(client, RESOURCE, None, source)
     assert plan["ready"] == 1

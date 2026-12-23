@@ -337,13 +337,13 @@ async def test_published_preview_confirmation_and_pending_projection(
             .values(
                 publication_state="published",
                 b1g_publication_state_s="published",
-                dct_language_sm=["English"],
+                dct_language_sm=None if legacy_gaps else ["eng"],
                 dct_accessRights_s="Public",
                 dct_license_sm=["license"],
                 b1g_code_s="test",
                 b1g_dct_accrualMethod_s="Manual",
                 b1g_dateAccessioned_s=date.today(),
-                b1g_language_sm=None if legacy_gaps else ["English"],
+                b1g_language_sm=["English"],
             )
         )
     body = {"lock_version": 1, "values": {"dct_title_s": "Published edit"}}
@@ -352,11 +352,11 @@ async def test_published_preview_confirmation_and_pending_projection(
     ).status_code == 403
     actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
     assert (await client.patch(path, headers=headers(), json=body)).status_code == 409
-    removed = {**body, "clear_fields": ["dct_license_sm"]}
+    removed = {**body, "clear_fields": ["dct_accessRights_s"]}
     rejected = await client.post(path + "/published-edits/preview", headers=headers(), json=removed)
     assert rejected.status_code == 422
     if legacy_gaps:
-        repaired = {**body, "values": {"b1g_language_sm": ["English"]}}
+        repaired = {**body, "values": {"dct_language_sm": ["eng"]}}
         improved = await client.post(
             path + "/published-edits/preview", headers=headers(), json=repaired
         )
@@ -408,13 +408,12 @@ async def test_publication_round_trip_and_receipts(api, database_engine):
     incomplete = await client.put(url, headers=headers(), json=publish)
     assert incomplete.status_code == 422
     assert incomplete.json()["detail"]["code"] == "publication_incomplete"
-    assert "Licenses" in incomplete.text and "Metadata version" in incomplete.text
+    assert "Languages" in incomplete.text and "Metadata version" in incomplete.text
+    assert "Licenses" not in incomplete.text and "Language labels" not in incomplete.text
     complete = {
         "gbl_mdVersion_s": "Aardvark",
         "dct_language_sm": ["eng"],
         "dct_accessRights_s": "Restricted",
-        "dct_license_sm": ["https://example.org/license"],
-        "b1g_language_sm": ["English"],
     }
     draft = await patch(client, {"lock_version": 1, "values": complete})
     assert draft.status_code == 200, draft.text

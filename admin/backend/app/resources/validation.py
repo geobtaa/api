@@ -12,8 +12,12 @@ from app.resources.models import resources
 CONTRACT_ROOT = Path(__file__).resolve().parents[2] / "contracts"
 VOCABULARY = json.loads((CONTRACT_ROOT / "distribution_types.json").read_text())
 SCHEMA = json.loads((CONTRACT_ROOT / "ogm-aardvark-btaa.schema.json").read_text())
-# GEOMGv1 administrative fields are import evidence, not staff-entered metadata.
-PUBLICATION_REQUIRED = set(SCHEMA["required"]) - LEGACY_PUBLICATION_FIELDS.keys()
+# The frozen schema includes legacy administration and fields optional in GEOMG.
+PUBLICATION_REQUIRED = (
+    set(SCHEMA["required"])
+    - LEGACY_PUBLICATION_FIELDS.keys()
+    - {"schema_provider_s", "dct_license_sm", "b1g_language_sm"}
+)
 TYPES = {item["uri"]: item["id"] for item in VOCABULARY}
 # Administrative legacy values survive solely as import evidence.
 DESCRIPTIVE_B1G = {
@@ -62,7 +66,7 @@ def validate_array(column, value):
         raise ValueError("integer array values must fit PostgreSQL's 32-bit range")
 
 
-def normalize(record, *, publication_required=None, publication_labels=None):
+def normalize(record, *, publication_labels=None):
     errors, warnings, values, distributions = [], [], {}, []
     identifier = record.get("id")
     if (
@@ -143,10 +147,7 @@ def normalize(record, *, publication_required=None, publication_labels=None):
         except (ValueError, TypeError, AttributeError) as exc:
             errors.append(f"{name}: {exc}")
     # A draft can preserve incomplete legacy metadata; it is never publication-ready by implication.
-    missing = sorted(
-        set(SCHEMA["required"] if publication_required is None else publication_required)
-        - record.keys()
-    )
+    missing = sorted(PUBLICATION_REQUIRED - record.keys())
     if missing:
         if publication_labels is None:
             warnings.append("Missing publication-schema fields: " + ", ".join(missing))

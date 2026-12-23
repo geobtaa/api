@@ -208,9 +208,9 @@ def validate_fields(command):
 
 def removed_publication_fields(row, values):
     """Legacy published records may be incomplete, but edits cannot drop required values."""
-    return [
-        name for name in SCHEMA["required"] if name in values and row[name] and not values[name]
-    ]
+    return sorted(
+        name for name in PUBLICATION_REQUIRED if name in values and row[name] and not values[name]
+    )
 
 
 def publication_problems(row):
