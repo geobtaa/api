@@ -19,7 +19,7 @@ from test_managing_sets import create
 from app.identity import passwords
 from app.identity.local_schemas import LocalAccount
 from app.main import create_app
-from app.resources.models import resources
+from app.resources.models import distributions, resources
 from app.sets.models import sets
 from app.sources.models import sources
 
@@ -115,10 +115,7 @@ async def test_resource_csv_workflow(page: Page, set_fixture, database_engine, t
                         "Title": f"{label} {rid}",
                         "Description": "Synthetic, temporary import check",
                         "Language": "eng",
-                        "B1G Language": "English",
                         "Access Rights": "Public",
-                        "Provider": "GEOMG test",
-                        "License": "https://example.org/license",
                         "Metadata Version": "Aardvark",
                         "Publication State": state,
                     }
@@ -175,6 +172,30 @@ async def test_resource_csv_workflow(page: Page, set_fixture, database_engine, t
         assert row["set_id"] == scope["set_id"]
         assert row["publication_state"] == row["b1g_publication_state_s"] == state
         assert row["lock_version"] == 3
+
+    # Import a link without unpublishing the Resource or filling optional metadata.
+    await page.get_by_role("link", name="Import CSV").click()
+    await page.get_by_role("link", name="Import Distribution links").click()
+    await expect(page.get_by_role("heading", name="Distributions CSV import")).to_be_visible()
+    links = tmp_path / "links.csv"
+    links.write_text(
+        "friendlier_id,reference_type,distribution_url,label\n"
+        f"{IDS[0]},download,https://example.org/map,Download map\n",
+        encoding="utf-8",
+    )
+    await page.get_by_label("CSV file").set_input_files(links)
+    await page.get_by_role("button", name="Preview CSV").click()
+    await expect(outcomes.get_by_text("1 added", exact=False)).to_be_visible()
+    await page.get_by_role("button", name="Apply 1 ready Resource group").click()
+    await expect(outcomes.get_by_role("heading", name="Import results")).to_be_visible()
+    async with database_engine.connect() as conn:
+        assert (
+            await conn.scalar(
+                select(distributions.c.url).where(distributions.c.resource_id == IDS[0])
+            )
+            == "https://example.org/map"
+        )
+    await check_catalog(page, "Changed", CHANGED)
 
     await page.get_by_role("checkbox", name="Select all Resources on this page").check()
     await page.get_by_role("button", name="Bulk Actions").click()

@@ -29,8 +29,7 @@ async def fixture(api, engine, size=2):
                 gbl_mdVersion_s="Aardvark",
                 dct_language_sm=["eng"],
                 dct_accessRights_s="Public",
-                dct_license_sm=["https://example.org/license"],
-                b1g_language_sm=["English"],
+                schema_provider_s=None,
             )
         )
         row = dict((await conn.execute(select(resources))).mappings().one())
@@ -99,11 +98,11 @@ async def test_incomplete_blocks_entire_group_and_draft_removal_survives_edit(ap
     client, _, url, rid = await fixture(api, database_engine)
     async with database_engine.begin() as conn:
         await conn.execute(
-            update(resources).where(resources.c.id == "map-1").values(dct_license_sm=[])
+            update(resources).where(resources.c.id == "map-1").values(dct_language_sm=[])
         )
     change = await command(client, SOURCE, "published")
     result = await client.put(SOURCE, headers=headers(), json=change)
-    assert result.status_code == 422 and "map-1" in result.text and "Licenses" in result.text
+    assert result.status_code == 422 and "map-1" in result.text and "Languages" in result.text
     assert (await client.get(SOURCE)).json()["counts"] == {"draft": 2}
     change = await command(client, url, "published")
     assert (await client.put(url, headers=headers(), json=change)).status_code == 200

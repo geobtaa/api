@@ -16,6 +16,9 @@ catalog. DEC-005 remains the authority for production types, constraints,
 triggers, downstream envelopes, and before/after reconciliation.
 
 Draft import validates input types against these Resource columns and reports
-missing required schema properties and enum differences. It is not a complete
+missing [GEOMG publication fields](../../../docs/backend/geomg_publication.md#required-metadata)
+and enum differences. The frozen schema includes legacy administrative fields,
+Provider, License and B1G Language in its required list. GEOMG excludes these
+from publication checks in `app/resources/validation.py`. It is not a complete
 JSON Schema/publication validator. Incomplete legacy metadata may be saved as a
 draft with evidence; it is not certified for public delivery.

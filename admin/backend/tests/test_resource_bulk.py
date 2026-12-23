@@ -318,12 +318,12 @@ async def test_published_bulk_permission_and_required_fields(api, database_engin
     selection = (await start(api, database_engine, count=4))["selection_id"]
     async with database_engine.begin() as conn:
         await conn.execute(
-            update(resources).values(publication_state="published", dct_license_sm=["A"])
+            update(resources).values(publication_state="published", dct_language_sm=["eng"])
         )
         await conn.execute(
             update(resources)
             .where(resources.c.id == "resource-1")
-            .values(dct_license_sm=["A", "B"])
+            .values(dct_language_sm=["eng", "spa"])
         )
         await conn.execute(
             update(resources).where(resources.c.id == "resource-2").values(gbl_suppressed_b=True)
@@ -333,7 +333,7 @@ async def test_published_bulk_permission_and_required_fields(api, database_engin
             .where(resources.c.id == "resource-3")
             .values(publication_state="unpublished")
         )
-    payload = {"selection_id": selection, "remove_values": {"dct_license_sm": ["A"]}}
+    payload = {"selection_id": selection, "remove_values": {"dct_language_sm": ["eng"]}}
     path = await preview(client, payload)
     assert (await client.get(path)).json()["totals"] == {"read_only": 4}
     actor[0] = PUBLISHER
@@ -343,10 +343,10 @@ async def test_published_bulk_permission_and_required_fields(api, database_engin
     assert (await apply(client, path)).status_code == 200
     assert (await client.get(path)).json()["totals"] == {"read_only": 4}
     actor[0] = PUBLISHER
-    path = await preview(client, {"selection_id": selection, "clear_fields": ["dct_license_sm"]})
+    path = await preview(client, {"selection_id": selection, "clear_fields": ["dct_language_sm"]})
     assert (await client.get(path)).json()["totals"] == {"read_only": 4}
     path = await preview(
-        client, {"selection_id": selection, "values": {"schema_provider_s": "New"}}
+        client, {"selection_id": selection, "values": {"dct_accessRights_s": "Public"}}
     )
     assert (await apply(client, path)).status_code == 200
     assert (await client.get(path)).json()["totals"] == {"read_only": 2, "changed": 2}

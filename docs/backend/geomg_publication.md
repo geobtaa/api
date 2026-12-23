@@ -80,6 +80,19 @@ jobs before moving their Resources. Unassigned drafts can receive their first
 Set. Metadata, publication and Set changes on one row save together in a
 single revision. Both Sets record the move in Activity.
 
+### Import Distribution links
+
+On **Resources CSV import**, choose **Import Distribution links**. Use one row
+per link with the columns `friendlier_id`, `reference_type`, `distribution_url`
+and `label`. Enter the Resource ID in `friendlier_id`. **Add links** keeps
+existing links and appends new ones. **Replace links** uses the complete list
+in file order for each included Resource.
+
+Both modes support drafts and published Resources. Published edits require
+`resources:edit-published`, a managing Set and an unsuppressed Resource.
+Review the public changes in the preview. Applying the file preserves the
+publication state and queues a Geoportal refresh.
+
 ### Run the CSV browser test locally
 
 With Node 24, npm, Python 3.14, uv and Docker available, run these commands
@@ -94,7 +107,8 @@ The GEOMG Admin **Resource CSV end-to-end** CI job runs the same test.
 Playwright opens the built admin in Chromium, signs in with a temporary
 account, downloads the template and uploads four Resources. It checks
 metadata updates with blank states, transitions across all four states,
-unchanged reimports and duplicate IDs. It verifies the catalog and database
+unchanged reimports and duplicate IDs. It imports a Distribution for a published
+Resource with blank optional fields and verifies the catalog and database
 before deleting the test records through Bulk Actions. A second case exports
 seven published Resources from a deleted Set, changes just the Set and Source
 IDs, then checks the entire CSV after reassignment.
@@ -137,9 +151,12 @@ Publishing and republishing check the saved ID and the following fields.
 | Editor tab | Required fields |
 | --- | --- |
 | Description | Title, Descriptions, Languages, Metadata version (`Aardvark`) |
-| People & subjects | Provider |
-| Rights | Access rights (`Public` or `Restricted`), Licenses |
-| Additional metadata | Language labels |
+| Rights | Access rights (`Public` or `Restricted`) |
+
+**Provider**, **License** and **B1G Language** (Language labels) are optional.
+You can leave these cells blank when publishing or clear them on a published
+Resource. The separate **Language** field (`dct_language_sm`) remains required
+for publication.
 
 These checks use the same required descriptive fields as Resource CSV import.
 Legacy administrative columns such as Code, Date Accessioned and Accrual Method
