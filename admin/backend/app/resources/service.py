@@ -16,6 +16,7 @@ from app.resources import profile, source_membership
 from app.resources.association_models import resource_licensed_accesses as access
 from app.resources.models import distributions, evidence, imports, projection_requests, resources
 from app.resources.projection import queue_projections
+from app.resources.relationships import warn_unresolved
 from app.resources.schemas import (
     ImportCommit,
     ImportPreview,
@@ -77,6 +78,15 @@ async def plan(connection, actor, command: ImportRequest):
                 warnings=warnings,
             )
         )
+    await warn_unresolved(
+        connection,
+        actor,
+        (
+            (item.resource_id, record, item.warnings)
+            for item, record in zip(outcomes, command.records, strict=True)
+            if not item.errors
+        ),
+    )
     hash_value = digest(
         {
             "request": command.model_dump(mode="json", exclude={"preview_hash", "confirmed"}),

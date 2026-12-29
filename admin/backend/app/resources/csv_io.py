@@ -21,6 +21,7 @@ from app.resources import csv_format, distribution_csv, editor, service, source_
 from app.resources.models import distributions, evidence, imports, resources
 from app.resources.profile import EDITABLE, PROFILE, stored_value
 from app.resources.projection import queue_projections
+from app.resources.relationships import warn_unresolved
 from app.resources.schemas import DistributionEdit, PublicationState, ResourceUpdate
 from app.resources.search import resource_visible
 from app.resources.validation import TYPES, normalize
@@ -690,6 +691,15 @@ async def plan_rows(connection, actor, command, rows):
                 )
         except (ValueError, ValidationError) as exc:
             row["errors"].append(str(exc))
+    await warn_unresolved(
+        connection,
+        actor,
+        (
+            (r["resource_id"], r["values"], r["warnings"])
+            for r in rows
+            if r["outcome"] in {"create", "update"}
+        ),
+    )
     result = {
         "items": rows,
         "ready": sum(row["outcome"] in {"create", "update"} for row in rows),

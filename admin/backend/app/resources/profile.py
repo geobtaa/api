@@ -5,9 +5,12 @@ import math
 import re
 from datetime import date, datetime
 from pathlib import Path
+from typing import get_args
 
 from shapely import from_wkt, get_coordinates
 from shapely.errors import GEOSException
+
+from app.sources.schemas import Contributor
 
 # Library of Congress ISO 639-2. Accept bibliographic and terminological codes.
 LANGUAGE_ROWS = json.loads(
@@ -26,6 +29,8 @@ PROFILE = {
     )
 }
 SECTIONS = list(dict.fromkeys(f["section"] for f in PROFILE.values()))
+MEDIATORS = [name for name in get_args(Contributor) if name != "BTAA-GIN"]
+RELATIONSHIPS = {name for name, field in PROFILE.items() if field["section"] == "Relationships"}
 SPECIAL = {"id", "source_id", "set_id", "b1g_publication_state_s"}
 EDITABLE = {
     name
@@ -188,14 +193,9 @@ def derive(values, old, errors, warnings):
             break
     if len(values.get("gbl_indexYear_im") or []) > 500:
         warnings.append("Index Year: review unusually large year list")
-    for name in (
-        "dct_isPartOf_sm",
-        "pcdm_memberOf_sm",
-        "dct_isVersionOf_sm",
-        "dct_source_sm",
-        "dct_replaces_sm",
-        "dct_relation_sm",
-    ):
+    if any(value not in MEDIATORS for value in values.get("b1g_dct_mediator_sm") or []):
+        warnings.append("Mediator: institution is outside the participating library list")
+    for name in sorted(RELATIONSHIPS):
         if values.get("id") in (values.get(name) or []):
             warnings.append(f"{LABELS[name]}: self-reference")
     dates = [values.get(k, old.get(k)) for k in ("b1g_dateAccessioned_dt", "b1g_dateRetired_dt")]

@@ -18,6 +18,7 @@ from app.resources.bulk_models import actions, executions, items, results
 from app.resources.models import resources
 from app.resources.profile import stored_value
 from app.resources.projection import queue_projections
+from app.resources.relationships import warn_unresolved
 from app.resources.schemas import ResourceUpdate
 from app.resources.search import resource_visible
 from app.resources.selection_models import selection_items
@@ -283,10 +284,23 @@ async def preview(engine, actor, key, *, command=None, reverts=None):
         )
         stream = await conn.stream(current_rows(query.subquery(), actor, columns))
         async for chunk in stream.mappings().partitions(CHUNK):
-            await conn.execute(
-                insert(items),
-                [dict(action_id=action_id, **preview_item(row, command, actor)) for row in chunk],
+            planned = [
+                dict(action_id=action_id, **preview_item(row, command, actor)) for row in chunk
+            ]
+            await warn_unresolved(
+                conn,
+                actor,
+                (
+                    (
+                        row["resource_id"],
+                        {name: diff["after"] for name, diff in row["changes"].items()},
+                        row["warnings"],
+                    )
+                    for row in planned
+                    if row["status"] == "ready"
+                ),
             )
+            await conn.execute(insert(items), planned)
         await selections.readable(conn, actor, selection_id)
         return {"id": action_id}
 

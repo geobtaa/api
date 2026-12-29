@@ -185,7 +185,9 @@ requires URL-safe values. Legacy intake continues to accept historical IDs.
 
 The OGM preview converts a single year range and preserves multiple ranges
 pending agreement on the mapping. Suggestions use a bounded sample of
-visible catalog values. The mediator suggestions are not an authoritative
-institution roster. Self-references are flagged. Unresolved relationship
-IDs remain available for review in Relationships. Do not treat a successful
+visible catalog values. Mediators use the participating libraries from the
+shared Source vocabulary. Review that list against the
+[BTAA-GIN institutions](https://gin.btaa.org/team/institutions/) when membership changes.
+Self-references and unresolved IDs produce warnings. Resolution checks only
+records visible to the current editor. Do not treat a successful
 save as certification of a complete OGM export.

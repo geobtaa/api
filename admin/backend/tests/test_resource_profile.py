@@ -233,3 +233,28 @@ async def test_independent_source_permission_conflict_and_clear(api, database_en
     clear = {**change, "resource_version": version + 1, "target_source_id": None}
     assert (await client.put(path + "/set", headers=headers(), json=clear)).status_code == 200
     assert (await client.get(path)).json()["source_id"] is None
+
+
+@pytest.mark.integration
+async def test_relationship_and_institution_warnings_preserve_staged_metadata(api, database_engine):
+    client, actors = api
+    rows = await catalog(client, database_engine, Random(10), 4)
+    actors[0] = replace(actors[0], permissions=CATALOG_EDITOR_PERMISSIONS)
+    values = {
+        "b1g_dct_mediator_sm": ["Future library"],
+        "dct_relation_sm": ["atlas-001", "future-map"],
+    }
+    edited = await client.patch(
+        BASE + "/atlas-000",
+        headers=headers(),
+        json={"lock_version": rows["atlas-000"]["lock_version"], "values": values},
+    )
+    assert edited.status_code == 200, edited.text
+    saved = edited.json()
+    assert all(saved["metadata"][name] == value for name, value in values.items())
+    assert any("not found" in w for w in saved["quality_warnings"])
+    assert any("Mediator" in w for w in saved["quality_warnings"])
+    _, plan = await preview(
+        client, RESOURCE, None, "ID,Relation,Mediator\nnew,atlas-001,University of Minnesota"
+    )
+    assert not any("not found" in w or "Mediator" in w for w in plan["items"][0]["warnings"])

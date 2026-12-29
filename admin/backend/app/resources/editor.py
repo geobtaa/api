@@ -15,7 +15,8 @@ from app.resources.association_models import resource_licensed_accesses as acces
 from app.resources.create import can_create
 from app.resources.distributions import save_links
 from app.resources.models import distributions, projection_requests, resources
-from app.resources.profile import CHOICES, EDITABLE, LABELS, PROFILE, SECTIONS
+from app.resources.profile import CHOICES, EDITABLE, LABELS, MEDIATORS, PROFILE, SECTIONS
+from app.resources.relationships import warn_unresolved
 from app.resources.schemas import PublicationChange, ResourceDetailResponse
 from app.resources.search import resource_visible
 from app.resources.service import (
@@ -98,6 +99,9 @@ async def suggested_contract(engine, actor):
             if field["control"] != "Autocomplete (free entry)":
                 continue
             name = field["name"]
+            if name == "b1g_dct_mediator_sm":
+                field["suggestions"] = MEDIATORS
+                continue
             if name == "dct_language_sm":
                 field["suggestions"] = [
                     value
@@ -440,6 +444,7 @@ async def edit(
         )
         # Read on the same transaction so success evidence and the saved view agree.
         result = jsonable_encoder(await detail(engine, actor, identifier, connection=connection))
+        await warn_unresolved(connection, actor, [(identifier, values, warnings)])
         result["quality_warnings"] = warnings
         await connection.execute(
             pg_insert(commands).values(
