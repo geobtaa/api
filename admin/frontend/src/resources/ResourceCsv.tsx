@@ -115,6 +115,8 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
   const navigate = useNavigate();
   const [managingSet, setSet] = useState(params.get('set_id') ?? '');
   const [sets, setSets] = useState<SetRecord[]>([]);
+  const [setsFailed, setSetsFailed] = useState(false);
+  const [setsAttempt, setSetsAttempt] = useState(0);
   const [mode, setMode] = useState(initialModes[entity]);
   const [source, setSource] = useState('');
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -137,10 +139,10 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
           !controller.signal.aborted &&
           !(err instanceof ApiError && err.code === 'forbidden')
         )
-          setError('Could not load Sets. Reload to retry.');
+          setSetsFailed(true);
       });
     return () => controller.abort();
-  }, [resourceScope]);
+  }, [resourceScope, setsAttempt]);
   function reset() {
     fileRead.current++;
     setPage(0);
@@ -315,6 +317,20 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
           </a>
         )}
       </div>
+      {setsFailed && (
+        <div className={ui.notice} role="alert">
+          Could not load Sets.{' '}
+          <ActionButton
+            className={ui.secondary}
+            onClick={() => {
+              setSetsFailed(false);
+              setSetsAttempt((n) => n + 1);
+            }}
+          >
+            Retry loading Sets
+          </ActionButton>
+        </div>
+      )}
       {error && (
         <p className={ui.notice} role="alert" ref={alert} tabIndex={-1}>
           {error}
@@ -340,6 +356,12 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
                   ? 'All accessible Resources (new drafts have no Set)'
                   : 'All accessible Sets'}
               </option>
+              {managingSet &&
+                !sets.some((item) => item.set_id === managingSet) && (
+                  <option value={managingSet} disabled>
+                    Set ID {managingSet}
+                  </option>
+                )}
               {sets
                 .filter((item) => item.status !== 'retired')
                 .map((item) => (

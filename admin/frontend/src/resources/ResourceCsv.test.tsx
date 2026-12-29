@@ -204,16 +204,31 @@ it('accepts a CSV file and reports unreadable files', async () => {
   );
   fireEvent.change(input, { target: { files: [] } });
 });
-it('reports Set loading failure', async () => {
-  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+it('retries Set loading without losing pasted CSV or changing the scope', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue(ok({ items: [managingSet], total: 1 }))
+  );
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={['/resources/csv?set_id=source-1']}>
       <ResourceCsv />
     </MemoryRouter>
   );
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'Could not load Sets'
   );
+  const scope = screen.getByRole('combobox', { name: 'Set' });
+  expect(scope).toHaveValue('source-1');
+  const source = screen.getByLabelText('CSV text');
+  fireEvent.change(source, { target: { value: 'ID,Title\n1,Map' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Retry loading Sets' }));
+  await screen.findByRole('option', { name: 'Fixture collection' });
+  expect(scope).toHaveValue('source-1');
+  expect(source).toHaveValue('ID,Title\n1,Map');
+  expect(screen.queryByRole('alert')).toBeNull();
 });
 it('exports all filtered results or selected IDs and clears selection on page changes', async () => {
   vi.stubGlobal(

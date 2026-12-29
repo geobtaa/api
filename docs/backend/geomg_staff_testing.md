@@ -96,6 +96,25 @@ This suite checks the admin app, API and database. The local schema has no
 Geoportal worker. A successful save does not prove that public search or
 detail has caught up.
 
+### Test recovery from an interruption
+
+Each browser seed also runs seven cases in `admin/backend/tests/staff_recovery.py`.
+The seed varies the records, Set membership and publication mix. Every seed
+exercises every fault so a rare interruption stays covered.
+
+| Interruption | Expected recovery |
+| --- | --- |
+| Temporary failure fetching Sets or Resource detail | Retry on the same screen. Preserve pasted CSV and Set scope or return to the filtered search. |
+| Temporary failure previewing or applying CSV | Keep the spreadsheet. Retry and verify exactly one update. |
+| Temporary failure fetching group publication counts | Reopen Bulk Actions and publish the original selection. |
+| Lost response after a CSV import or group publication committed | Repeat the action. Compare the saved catalog after the first commit and after retry, including versions and untouched records. |
+
+The browser intercepts one request on the local test server. For temporary
+failures it returns HTTP 503 before the handler runs. For lost responses it
+waits for the real save to succeed, then drops the response. Each test
+checks that the interruption actually occurred. Use the browser replay
+command above with the failing seed to reproduce it.
+
 ## Extend coverage in order of risk
 
 Use the following as a proposed backlog. Validate priorities with a short

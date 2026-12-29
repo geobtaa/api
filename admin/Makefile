@@ -38,7 +38,7 @@ staff-sessions: ## Run 100 simulated catalog sessions (replay with GEOMG_SEEDS=1
 e2e: ## Exercise CSV and staff workflows in Chromium (GEOMG_SEEDS=614,615)
 	cd frontend && VITE_ADMIN_BASE=/admin/ npm run build
 	cd backend && uv run --frozen --extra dev --extra e2e playwright install $(PLAYWRIGHT_INSTALL_FLAGS) --only-shell chromium
-	UV_NO_SYNC=1 sh scripts/run_backend_tests.sh tests/resource_csv_browser.py tests/staff_browser.py
+	UV_NO_SYNC=1 sh scripts/run_backend_tests.sh tests/resource_csv_browser.py tests/staff_browser.py tests/staff_recovery.py
 
 backend-coverage: ## Run backend tests with HTML and XML coverage reports
 	sh scripts/run_backend_tests.sh --cov=app --cov-report=term-missing --cov-report=html:coverage_html_report --cov-report=xml --cov-fail-under=90

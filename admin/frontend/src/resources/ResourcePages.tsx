@@ -1,5 +1,5 @@
 import { CatalogDeletion } from '../ui/CatalogDeletion';
-import { appUrl } from '../api';
+import { ApiError, appUrl } from '../api';
 import { ResourceAssets } from '../assets-management/AssetsPage';
 import { showWorkManagement } from '../config/features';
 import { resourcePath, resourceApiPath, decodeId } from '../urlIds';
@@ -619,22 +619,41 @@ function geoportalResourceUrl(id: string) {
 
 function ResourceRecord({ id }: { id: string }) {
   const [item, setItem] = useState<ResourceDetailData | null>(null);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
     request<ResourceDetailData>(resourceApiPath(id))
       .then((value) => {
         if (active) setItem(value);
       })
-      .catch(() => {
-        if (active) setError(true);
+      .catch((err) => {
+        if (active)
+          setError(err instanceof ApiError ? err.code : 'unavailable');
       });
     return () => {
       active = false;
     };
-  }, [id]);
-  if (error)
+  }, [id, attempt]);
+  if (error === 'not_found' || error === 'forbidden')
     return <p role="alert">Resource unavailable or outside your access.</p>;
+  if (error)
+    return (
+      <div role="alert" className={ui.notice}>
+        {error === 'unauthenticated'
+          ? 'Sign in to continue.'
+          : 'Could not load this Resource.'}{' '}
+        <ActionButton
+          className={ui.secondary}
+          onClick={() => {
+            setError('');
+            setAttempt((n) => n + 1);
+          }}
+        >
+          Retry
+        </ActionButton>
+      </div>
+    );
   if (!item) return <p role="status">Loading Resource…</p>;
   return (
     <>
