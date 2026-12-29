@@ -32,7 +32,7 @@ from app.resources.validation import (
     normalize,
 )
 from app.sets.models import commands, sets
-from app.sets.service import visible
+from app.sets.service import set_scope
 
 GROUPS = {
     "Description": [
@@ -229,7 +229,7 @@ def publication_problems(row):
 def prepare_publication(actor, row, command):
     if row["lock_version"] != command.lock_version:
         raise DomainError(409, "stale_version", "This Resource changed. Review the latest version.")
-    targets, blocker = publication_options(actor, row, row["set_status"])
+    targets, blocker = publication_options(actor, row)
     if command.target not in targets:
         raise DomainError(
             409, "read_only", blocker or "This publication transition is unavailable."
@@ -289,7 +289,7 @@ async def edit(
         if set_id is not None:
             await connection.execute(
                 select(sets.c.set_id)
-                .where(sets.c.set_id == set_id, visible(actor))
+                .where(sets.c.set_id == set_id, set_scope(actor))
                 .with_for_update()
             )
         row = (
@@ -298,7 +298,6 @@ async def edit(
                     select(
                         resources,
                         sets.c.status.label("set_status"),
-                        sets.c.deleted_at.is_not(None).label("set_deleted"),
                     )
                     .outerjoin(sets, resources.c.set_id == sets.c.set_id)
                     .where(
@@ -319,15 +318,11 @@ async def edit(
                 raise DomainError(
                     403, "permission_denied", "Published Resource editing permission required"
                 )
-            if (
-                row["publication_state"] != "published"
-                or row["gbl_suppressed_b"]
-                or row["set_status"] == "retired"
-            ):
+            if row["publication_state"] != "published" or row["set_status"] == "retired":
                 raise DomainError(
                     409,
                     "read_only",
-                    "Choose an unsuppressed published Resource outside retired Sets",
+                    "Choose a published Resource outside retired Sets",
                 )
             actor_id = await actor_identity(connection, actor)
             preview_operation = f"published-preview:{identifier}"
@@ -518,7 +513,7 @@ def prepare_changes(row, command, old, *, allowed_states=("draft",), allow_no_ch
     """Validate selective changes against a locked row or preview snapshot."""
     if "dct_title_s" in command.clear_fields:
         raise DomainError(422, "required_field", "Title cannot be cleared")
-    if row["publication_state"] not in allowed_states or row["set_status"] == "retired":
+    if row["publication_state"] not in allowed_states:
         raise DomainError(409, "read_only", "This Resource is read-only for this operation")
     if row["lock_version"] != command.lock_version:
         raise DomainError(
@@ -560,6 +555,8 @@ def prepare_changes(row, command, old, *, allowed_states=("draft",), allow_no_ch
             )
         if [dict(item) for item in old] == links:
             links = None
+    if row["set_status"] == "retired" and (values or links is not None):
+        raise DomainError(409, "read_only", "Restore the retired Set before editing metadata.")
     if not values and links is None and not allow_no_changes:
         raise DomainError(422, "no_changes", "No changed values to save")
     return values, links

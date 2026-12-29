@@ -351,10 +351,10 @@ async def test_published_bulk_permission_and_required_fields(api, database_engin
         client, {"selection_id": selection, "values": {"dct_accessRights_s": "Public"}}
     )
     assert (await apply(client, path)).status_code == 200
-    assert (await client.get(path)).json()["totals"] == {"read_only": 2, "changed": 2}
+    assert (await client.get(path)).json()["totals"] == {"read_only": 1, "changed": 3}
     # Reverting must not strip a newly supplied publication requirement.
     undo = (await client.post(path + "/reversions", headers=headers())).json()
-    assert (await client.get(BASE + "/" + undo["id"])).json()["totals"] == {"read_only": 2}
+    assert (await client.get(BASE + "/" + undo["id"])).json()["totals"] == {"read_only": 3}
 
 
 async def test_invalid_bulk_list_operations(api, database_engine):

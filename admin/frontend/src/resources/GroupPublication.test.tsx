@@ -14,7 +14,7 @@ it('shows exclusions, preserves retry keys and reloads counts after a change', a
       json({
         counts: { published: 2, draft: 1 },
         excluded: 1,
-        exclusion_reasons: { Suppressed: 1 },
+        exclusion_reasons: { 'Retired Resource': 1 },
         revision: 'one',
       })
     )
@@ -31,7 +31,7 @@ it('shows exclusions, preserves retry keys and reloads counts after a change', a
     />
   );
   expect(await screen.findByText(/1 ineligible/)).toBeVisible();
-  expect(screen.getByText('1 · Suppressed')).toBeVisible();
+  expect(screen.getByText('1 · Retired Resource')).toBeVisible();
   fireEvent.change(screen.getByRole('combobox'), {
     target: { value: 'draft' },
   });

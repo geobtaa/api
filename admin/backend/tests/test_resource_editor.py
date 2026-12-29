@@ -485,10 +485,7 @@ async def test_withdraw_incomplete_legacy_record_and_enforce_scope(api, database
     actors[0] = staff
     async with database_engine.begin() as conn:
         await conn.execute(update(sets).values(status="retired"))
-    assert (await client.get(path)).json()["publication_targets"] == []
-    assert (await client.put(url, headers=headers(), json=unpublish)).status_code == 409
-    async with database_engine.begin() as conn:
-        await conn.execute(update(sets).values(status="active"))
+    assert "unpublished" in (await client.get(path)).json()["publication_targets"]
     result = await client.put(url, headers=headers(), json=unpublish)
     assert result.status_code == 200, result.text
     from app.resources.editor import wait_for_public_read
@@ -504,8 +501,8 @@ async def test_withdraw_incomplete_legacy_record_and_enforce_scope(api, database
     assert (await client.put(url, headers=headers(), json=publish)).status_code == 422
     async with database_engine.begin() as conn:
         await conn.execute(update(resources).values(gbl_suppressed_b=True))
-    assert (await client.get(path)).json()["publication_targets"] == []
-    assert (await client.put(url, headers=headers(), json=publish)).status_code == 409
+    assert "published" in (await client.get(path)).json()["publication_targets"]
+    assert (await client.put(url, headers=headers(), json=publish)).status_code == 422
     async with database_engine.begin() as conn:
         await conn.execute(update(resources).values(gbl_suppressed_b=False, set_id=None))
     assert "published" in (await client.get(path)).json()["publication_targets"]
@@ -513,6 +510,35 @@ async def test_withdraw_incomplete_legacy_record_and_enforce_scope(api, database
     draft = await client.put(url, headers=headers(), json={**publish, "target": "draft"})
     assert draft.status_code == 200, draft.text
     assert draft.json()["set_id"] is None
+
+
+async def test_suppressed_resource_in_deleted_set_can_change_publication(api, database_engine):
+    client, actors, scope, record = await seed(api)
+    actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
+    path = BASE + "/" + encode_id(record["id"])
+    async with database_engine.begin() as conn:
+        await conn.execute(update(sets).values(deleted_at=func.now()))
+        await conn.execute(
+            update(resources).values(
+                gbl_suppressed_b=True,
+                gbl_mdVersion_s="Aardvark",
+                dct_language_sm=["eng"],
+                dct_accessRights_s="Public",
+            )
+        )
+    for version, state in enumerate(("published", "unpublished", "draft"), 1):
+        item = (await client.get(path)).json()
+        assert state in item["publication_targets"]
+        result = await client.put(
+            path + "/publication",
+            headers=headers(),
+            json={"target": state, "lock_version": version},
+        )
+        assert result.status_code == 200, result.text
+        saved = result.json()
+        assert saved["publication_state"] == saved["metadata"]["b1g_publication_state_s"] == state
+        assert saved["metadata"]["gbl_suppressed_b"] is True
+        assert saved["set_deleted"] and saved["set_id"] == scope["set_id"]
 
 
 async def test_published_standalone_metadata_edit_requires_review_and_permission(
@@ -563,6 +589,6 @@ async def test_search_result_publication_uses_individual_permissions_and_current
     assert saved["lock_version"] == item["lock_version"] + 1
     async with database_engine.begin() as conn:
         await conn.execute(update(sets).values(status="retired"))
-    blocked = await result()
-    assert blocked["publication_targets"] == []
-    assert "retired" in blocked["publication_blocker"]
+    retired_set = await result()
+    assert retired_set["publication_targets"] == ["draft", "published"]
+    assert retired_set["publication_blocker"] is None

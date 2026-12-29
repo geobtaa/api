@@ -214,12 +214,8 @@ async def page(engine, actor, selection_id, offset, limit):
                             selection_items,
                             resources.c.lock_version.label("current_version"),
                             resources.c.publication_state,
-                            resources.c.gbl_suppressed_b,
-                            sets.c.status.label("set_status"),
-                            sets.c.deleted_at.is_not(None).label("set_deleted"),
                         )
                         .join(resources, resources.c.id == selection_items.c.resource_id)
-                        .outerjoin(sets, sets.c.set_id == resources.c.set_id)
                         .where(selection_items.c.selection_id == selection_id)
                         .order_by(selection_items.c.resource_id)
                         .offset(offset)
@@ -248,7 +244,7 @@ async def page(engine, actor, selection_id, offset, limit):
             )
             items = []
             for row in rows:
-                _, blocker = publication_options(actor, row, row["set_status"])
+                _, blocker = publication_options(actor, row)
                 items.append({**row, "publication_blocker": blocker})
             return {
                 "items": items,

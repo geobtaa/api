@@ -90,7 +90,8 @@ it('shows saved/current versions, paginates and hides results after revocation',
           set_id: 'scope',
           resource_version: 1,
           current_version: 2,
-          publication_blocker: 'This Resource is suppressed.',
+          publication_blocker:
+            'Publication cannot change while this Resource is retired.',
         },
         {
           resource_id: 'two',
@@ -113,7 +114,11 @@ it('shows saved/current versions, paginates and hides results after revocation',
     </MemoryRouter>
   );
   await screen.findByText('Changed since selection');
-  expect(screen.getByText('This Resource is suppressed.')).toBeVisible();
+  expect(
+    screen.getByText(
+      'Publication cannot change while this Resource is retired.'
+    )
+  ).toBeVisible();
   expect(
     screen.queryByRole('button', { name: 'Validate saved selection' })
   ).not.toBeInTheDocument();
@@ -254,7 +259,7 @@ it('shows exclusion counts and lets staff inspect the same saved selection', asy
         counts: { draft: 195 },
         revision: 'snapshot',
         excluded: 3,
-        exclusion_reasons: { Suppressed: 2, 'Retired Set': 1 },
+        exclusion_reasons: { 'Retired Resource': 3 },
       })
     );
   vi.stubGlobal('fetch', fetch);
@@ -272,8 +277,7 @@ it('shows exclusion counts and lets staff inspect the same saved selection', asy
   fireEvent.click(screen.getByText('Select all 198 matches'));
   fireEvent.click(await screen.findByText('Bulk Actions'));
   expect(await screen.findByText('3 ineligible')).toBeVisible();
-  expect(screen.getByText('2 · Suppressed')).toBeVisible();
-  expect(screen.getByText('1 · Retired Set')).toBeVisible();
+  expect(screen.getByText('3 · Retired Resource')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Set as Draft' })).toBeDisabled();
   expect(screen.queryByText('Delete selected')).toBeNull();
@@ -297,7 +301,7 @@ it.each([true, false])(
         json({
           counts: {},
           excluded: 198,
-          exclusion_reasons: { Suppressed: 198 },
+          exclusion_reasons: { 'Retired Resource': 198 },
           revision: 'snapshot',
         })
       )

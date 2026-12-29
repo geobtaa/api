@@ -499,6 +499,30 @@ function chooseState(value: string) {
   fireEvent.change(publicationSelect(), { target: { value } });
 }
 
+it('publishes suppressed Resources with read-only metadata and explains search visibility', async () => {
+  const { fetch } = setup({ canPublish: true, editable: false });
+  await ready();
+  fetch.mockResolvedValueOnce(
+    ok({
+      ...initial,
+      editable: false,
+      metadata: { ...initial.metadata, gbl_suppressed_b: true },
+      publication_state: 'published',
+      publication_targets: ['draft', 'unpublished'],
+      projection_status: 'live',
+      lock_version: 2,
+    })
+  );
+  chooseState('published');
+  expect(
+    await screen.findByText(
+      /Hidden from Geoportal search. Accessible by direct link/
+    )
+  ).toBeVisible();
+  expect(publicationSelect()).toHaveDisplayValue('Published');
+  expect(publicationSelect()).toBeEnabled();
+});
+
 it('changes the saved publication state immediately without a dialog', async () => {
   const { fetch, saved } = setup({ canPublish: true });
   await ready();

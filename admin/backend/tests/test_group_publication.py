@@ -51,12 +51,15 @@ async def test_source_and_set_changes_are_atomic_scoped_and_replayable(api, data
     client, actors, url, rid = await fixture(api, database_engine, 3)
     async with database_engine.begin() as conn:
         await conn.execute(
-            update(resources).where(resources.c.id == "map-2").values(gbl_suppressed_b=True)
+            update(resources).where(resources.c.id == "map-2").values(publication_state="retired")
         )
     summary = (await client.get(SOURCE)).json()
     assert summary["counts"] == {"draft": 2} and summary["excluded"] == 1
     stale = await command(client, SOURCE, "published")
     change = await command(client, url, "published")
+    # Retiring a Set after preview leaves the same Resources eligible.
+    async with database_engine.begin() as conn:
+        await conn.execute(update(sets).values(status="retired"))
     key = headers()
     for _ in range(2):
         result = await client.put(url, headers=key, json=change)
@@ -183,7 +186,7 @@ async def test_all_matches_standalone_publication_and_intake_scope(api, database
         )
 
 
-async def test_mixed_sets_and_standalone_show_reasons_and_skip_blocked(api, database_engine):
+async def test_mixed_selection_excludes_only_retired_resources(api, database_engine):
     client, _, _, rid = await fixture(api, database_engine, 8)
     await create(client, set_id="old")
     await create(client, set_id="removed")
@@ -209,27 +212,26 @@ async def test_mixed_sets_and_standalone_show_reasons_and_skip_blocked(api, data
     path = BASE + "/selections/" + saved.json()["selection_id"]
     url = path + "/publication"
     summary = (await client.get(url)).json()
-    assert summary["counts"] == {"draft": 3}
-    assert summary["excluded"] == 5
+    assert summary["counts"] == {"draft": 7}
+    assert summary["excluded"] == 1
     items = (await client.get(path)).json()["items"]
     reasons = {item["resource_id"]: item["publication_blocker"] for item in items}
-    assert "retired" in reasons["map-2"]
-    assert "suppressed" in reasons["map-3"]
-    assert "deleted" in reasons["map-6"]
     assert "retired" in reasons["map-7"]
-    assert summary["exclusion_reasons"] == {
-        reasons["map-2"]: 1,
-        reasons["map-3"]: 2,
-        reasons["map-6"]: 1,
-        reasons["map-7"]: 1,
-    }
-    assert reasons["map-1"] is None
+    assert summary["exclusion_reasons"] == {reasons.pop("map-7"): 1}
+    assert all(reason is None for reason in reasons.values())
     result = await client.put(
         url, headers=headers(), json={"target": "published", "revision": summary["revision"]}
     )
-    assert result.json()["changed"] == 3
+    assert result.json()["changed"] == 7
     async with database_engine.connect() as conn:
-        published = await conn.scalars(
-            select(resources.c.id).where(resources.c.publication_state == "published")
+        published = dict(
+            (
+                await conn.execute(
+                    select(resources.c.id, resources.c.gbl_suppressed_b).where(
+                        resources.c.publication_state == "published"
+                    )
+                )
+            ).all()
         )
-        assert set(published) == {rid, "map-1", "map-5"}
+        assert set(published) == {rid, *(f"map-{i}" for i in range(1, 7))}
+        assert {key for key, suppressed in published.items() if suppressed} == {"map-3", "map-4"}

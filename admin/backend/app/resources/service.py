@@ -264,7 +264,7 @@ async def serialize(connection, actor, rows):
         }
         if refs:
             metadata["dct_references_s"] = json.dumps(refs)
-        targets, blocker = publication_options(actor, row, row["set_status"])
+        targets, blocker = publication_options(actor, row)
         result.append(
             {
                 "id": row["id"],
@@ -314,22 +314,10 @@ def can_change_publication(actor):
     }.issubset(actor.permissions)
 
 
-def publication_blocker(actor, row, set_status):
+def publication_options(actor, row):
+    """Publication depends on the Resource state and staff access, independent of discovery."""
     if not can_change_publication(actor):
-        return "You need published-edit permission to change publication."
-    if row["set_deleted"]:
-        return "The managing Set was deleted. Reassign this Resource before changing publication."
-    if set_status == "retired":
-        return "Restore the retired Set before changing publication."
-    if row["gbl_suppressed_b"]:
-        return "Publication cannot change while this Resource is suppressed."
-    return None
-
-
-def publication_options(actor, row, set_status):
-    """Expose the same transition and eligibility checks used under the write lock."""
-    if blocker := publication_blocker(actor, row, set_status):
-        return [], blocker
+        return [], "You need published-edit permission to change publication."
     states = get_args(PublicationState)
     if row["publication_state"] not in states:
         return [], f"Publication cannot change while this Resource is {row['publication_state']}."
@@ -405,7 +393,6 @@ async def detail(engine, actor, identifier, connection=None):
                 row["publication_state"] in ("draft", "unpublished")
                 or (
                     row["publication_state"] == "published"
-                    and not row["gbl_suppressed_b"]
                     and "resources:edit-published" in actor.permissions
                 )
             )

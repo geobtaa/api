@@ -147,7 +147,7 @@ export function SetPage({
                         </>
                       )}
                     </div>
-                    {contract.can_publish && item.status !== 'retired' && (
+                    {contract.can_publish && (
                       <GroupPublication
                         key={item.set_id}
                         scope="Resources in this Set"

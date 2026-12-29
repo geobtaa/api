@@ -355,7 +355,7 @@ it('shows colored badges and applies a Bulk Actions command to only the checked 
     metadata: { dct_title_s: 'Protected map' },
     publication_state: 'unpublished',
     publication_targets: [],
-    publication_blocker: 'Suppressed',
+    publication_blocker: 'Published-edit permission required',
   };
   const fetch = vi.fn(async (url: string, options?: RequestInit) => {
     if (url.endsWith('/facets')) return ok([]);
@@ -383,7 +383,9 @@ it('shows colored badges and applies a Bulk Actions command to only the checked 
     'bg-text-secondary/10',
     'text-text-secondary'
   );
-  expect(screen.getByTitle('Suppressed')).toHaveTextContent('Unpublished');
+  expect(
+    screen.getByTitle('Published-edit permission required')
+  ).toHaveTextContent('Unpublished');
   expect(screen.getByText('Unpublished')).toHaveClass(
     'ml-auto',
     'bg-danger-soft',
@@ -396,7 +398,7 @@ it('shows colored badges and applies a Bulk Actions command to only the checked 
   expect(
     screen.queryByRole('button', { name: 'Publish' })
   ).not.toBeInTheDocument();
-  expect(screen.getByText('Suppressed')).toBeVisible();
+  expect(screen.getByText('Published-edit permission required')).toBeVisible();
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/2' }));
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/1' }));
   const menu = screen.getByRole('button', bulkActions);
