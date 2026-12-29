@@ -3,14 +3,18 @@ import { useNavigate } from 'react-router';
 import { ApiError, request } from '../api';
 import { DeleteDialog } from '../ui/CatalogDeletion';
 import { BulkSetDialog } from './BulkSetDialog';
+import { PublicationDialog } from './PublicationDialog';
 import { ActionButton } from '../ui/controls';
 import { ui } from '../ui/styles';
 import type { Resource } from './ResourcePages';
 import type { SavedSelection } from './ResourceSelections';
 import {
+  affectedCount,
+  excludedLabel,
+  publicationVerb,
   useGroupPublicationChange,
   usePublicationChange,
-  type PublicationState,
+  type PublicationAction,
   type PublicationSummary,
 } from './publication';
 
@@ -50,6 +54,7 @@ export function BulkActionsMenu({
   const [open, setOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [moving, setMoving] = useState(false);
+  const [review, setReview] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const [group, setGroup] = useState<PublicationSummary | null>(null);
@@ -61,7 +66,7 @@ export function BulkActionsMenu({
   const saveGroup = useGroupPublicationChange();
   const navigate = useNavigate();
   const publish = single
-    ? !!single.publication_targets?.length
+    ? single.can_restore || !!single.publication_targets?.length
     : canPublishGroup;
   useEffect(() => {
     if (!open) return;
@@ -100,7 +105,7 @@ export function BulkActionsMenu({
     }
   }
 
-  async function run(action: PublicationState | 'edit' | 'review') {
+  async function run(action: PublicationAction | 'edit' | 'review') {
     if (saving) return;
     setOpen(false);
     setSaving(true);
@@ -115,7 +120,7 @@ export function BulkActionsMenu({
         );
       } else if (single) {
         const result = await saveOne(single, action);
-        const verb = action === 'draft' ? 'moved to draft' : action;
+        const verb = publicationVerb(action);
         onPublished(`${result.metadata.dct_title_s ?? single.id} ${verb}.`);
       } else if (group) {
         onPublished(
@@ -131,9 +136,6 @@ export function BulkActionsMenu({
   const stale =
     error &&
     ['stale_version', 'stale_selection', 'stale_preview'].includes(error.code);
-  const eligible = group
-    ? Object.values(group.counts).reduce((sum, n) => sum + n, 0)
-    : 0;
   return (
     <>
       <div
@@ -189,11 +191,11 @@ export function BulkActionsMenu({
                   <p role="status" className="px-3 py-2">
                     Loading counts…
                   </p>
-                ) : (
+                ) : single?.can_restore ? null : (
                   actions.map(([target, label]) => {
                     const enabled = single
                       ? single.publication_targets?.includes(target)
-                      : group && eligible > (group.counts[target] ?? 0);
+                      : group && affectedCount(group, target) > 0;
                     return (
                       <ActionButton
                         key={target}
@@ -207,10 +209,21 @@ export function BulkActionsMenu({
                     );
                   })
                 )}
+                {(single?.can_restore || (group?.restorable ?? 0) > 0) && (
+                  <ActionButton
+                    className={item}
+                    onClick={() => {
+                      setOpen(false);
+                      setReview(true);
+                    }}
+                  >
+                    Restore to Draft
+                  </ActionButton>
+                )}
                 {!!group?.excluded && (
                   <div className="px-3 py-1 text-xs text-text-secondary">
                     <strong>
-                      {group.excluded.toLocaleString()} ineligible
+                      {group.excluded.toLocaleString()} {excludedLabel(group)}
                     </strong>
                     <ul className="my-1 list-disc space-y-1 pl-4">
                       {Object.entries(group.exclusion_reasons ?? {}).map(
@@ -231,7 +244,7 @@ export function BulkActionsMenu({
                 )}
               </div>
             )}
-            {single?.publication_blocker && (
+            {single?.publication_blocker && !single.can_restore && (
               <p className="px-3 py-1 text-xs text-text-secondary">
                 {single.publication_blocker}
               </p>
@@ -278,6 +291,26 @@ export function BulkActionsMenu({
           </div>
         )}
       </div>
+      {review && (group || single?.can_restore) && (
+        <PublicationDialog
+          scope={
+            single
+              ? `${single.metadata.dct_title_s ?? 'Resource'} (${single.id})`
+              : allMatches
+                ? `All ${allMatches.total.toLocaleString()} matches across all pages`
+                : `${selected.length.toLocaleString()} Resources selected on this page`
+          }
+          summary={group ?? undefined}
+          cancel={() => {
+            setReview(false);
+            trigger.current?.focus();
+          }}
+          confirm={() => {
+            setReview(false);
+            void run('restore');
+          }}
+        />
+      )}
       {moving && (
         <BulkSetDialog
           count={allMatches?.total ?? selected.length}

@@ -1,12 +1,15 @@
-import { useEffect, useState } from 'react';
-import { request } from '../api';
+import { useEffect, useRef, useState } from 'react';
+import { ApiError, request } from '../api';
+import { PublicationDialog } from './PublicationDialog';
 import { ActionButton, SelectControl } from '../ui/controls';
 import { ui } from '../ui/styles';
 import {
+  affectedCount,
+  excludedLabel,
   useGroupPublicationChange,
   type PublicationSummary,
   publicationActions,
-  type PublicationState,
+  type PublicationAction,
 } from './publication';
 
 export function GroupPublication({
@@ -19,8 +22,10 @@ export function GroupPublication({
   onChanged?: (message: string) => void;
 }) {
   const [summary, setSummary] = useState<PublicationSummary | null>(null);
-  const [target, setTarget] = useState<PublicationState | ''>('');
+  const [target, setTarget] = useState<PublicationAction | ''>('');
   const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   const [retry, setRetry] = useState(0);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
@@ -48,9 +53,10 @@ export function GroupPublication({
   const counts = summary?.counts ?? {};
   const total =
     (counts.published ?? 0) + (counts.unpublished ?? 0) + (counts.draft ?? 0);
-  const affected = target ? total - (counts[target] ?? 0) : 0;
+  const affected = summary && target ? affectedCount(summary, target) : 0;
   async function change() {
     if (!summary || !target || !affected || busy) return;
+    setReview(false);
     setBusy(true);
     setStatus('');
     setError('');
@@ -60,6 +66,10 @@ export function GroupPublication({
       onChanged?.(message);
       refresh();
     } catch (e) {
+      if (e instanceof ApiError && e.code === 'stale_preview') {
+        setTarget('');
+        setSummary(null);
+      }
       setError((e as Error).message);
     } finally {
       setBusy(false);
@@ -79,7 +89,10 @@ export function GroupPublication({
               {(counts.published ?? 0).toLocaleString()} published ·{' '}
               {(counts.unpublished ?? 0).toLocaleString()} unpublished
               {summary.excluded > 0 && (
-                <> · {summary.excluded.toLocaleString()} ineligible</>
+                <>
+                  {' '}
+                  · {summary.excluded.toLocaleString()} {excludedLabel(summary)}
+                </>
               )}
               {Object.entries(summary.exclusion_reasons ?? {}).map(
                 ([reason, count]) => (
@@ -93,7 +106,7 @@ export function GroupPublication({
           {!summary && !error && <span role="status"> Loading counts…</span>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {summary && total > 0 && (
+          {summary && (total > 0 || summary.restorable > 0) && (
             <>
               <label>
                 <span className="sr-only">New publication state</span>
@@ -101,36 +114,47 @@ export function GroupPublication({
                   value={target}
                   disabled={busy}
                   onChange={(e) =>
-                    setTarget(e.target.value as PublicationState | '')
+                    setTarget(e.target.value as PublicationAction | '')
                   }
                 >
                   <option value="">Change state…</option>
-                  <option value="draft" disabled={counts.draft === total}>
+                  <option
+                    value="draft"
+                    disabled={!total || counts.draft === total}
+                  >
                     Draft
                   </option>
                   <option
                     value="published"
-                    disabled={counts.published === total}
+                    disabled={!total || counts.published === total}
                   >
                     Published
                   </option>
                   <option
                     value="unpublished"
-                    disabled={counts.unpublished === total}
+                    disabled={!total || counts.unpublished === total}
                   >
                     Unpublished
                   </option>
+                  {summary.restorable > 0 && (
+                    <option value="restore">Restore to Draft</option>
+                  )}
                 </SelectControl>
               </label>
               {target && (
                 <ActionButton
+                  ref={trigger}
                   className={ui.primary}
                   disabled={busy || !affected}
-                  onClick={change}
+                  onClick={() =>
+                    target === 'restore' ? setReview(true) : void change()
+                  }
                 >
                   {busy
                     ? 'Saving…'
-                    : publicationActions[target] +
+                    : (target === 'restore'
+                        ? 'Restore to Draft'
+                        : publicationActions[target]) +
                       ' (' +
                       affected.toLocaleString() +
                       ')'}
@@ -147,6 +171,17 @@ export function GroupPublication({
           </ActionButton>
         </div>
       </div>
+      {review && summary && target && (
+        <PublicationDialog
+          scope={scope}
+          summary={summary}
+          cancel={() => {
+            setReview(false);
+            trigger.current?.focus();
+          }}
+          confirm={change}
+        />
+      )}
       {status && (
         <p className="mt-2" role="status">
           {status}

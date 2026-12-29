@@ -302,6 +302,8 @@ async def serialize(connection, actor, rows):
                 "publication_state": row["publication_state"],
                 "publication_targets": targets,
                 "publication_blocker": blocker,
+                "can_restore": row["publication_state"] == "retired"
+                and can_change_publication(actor),
                 "lock_version": row["lock_version"],
                 "metadata": jsonable_encoder(metadata),
             }
@@ -345,6 +347,8 @@ def publication_options(actor, row):
     """Publication depends on the Resource state and staff access, independent of discovery."""
     if not can_change_publication(actor):
         return [], "You need published-edit permission to change publication."
+    if row["publication_state"] == "retired":
+        return [], "Use Restore to Draft for retired Resources."
     states = get_args(PublicationState)
     if row["publication_state"] not in states:
         return [], f"Publication cannot change while this Resource is {row['publication_state']}."

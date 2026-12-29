@@ -77,6 +77,7 @@ class ResourceResponse(BaseModel):
     publication_state: str
     publication_targets: list[PublicationState] = []
     publication_blocker: str | None = None
+    can_restore: bool = False
     lock_version: int
     metadata: dict[str, Any]
 
@@ -95,10 +96,22 @@ class ResourcePage(BaseModel):
     limit: int
 
 
-class PublicationChange(BaseModel):
+class PublicationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    lock_version: int = Field(strict=True, ge=1)
     target: PublicationState
+    restore_retired: bool = Field(
+        default=False, strict=True, description="Restore only retired Resources to draft."
+    )
+
+    @model_validator(mode="after")
+    def restore_to_draft_only(self):
+        if self.restore_retired and self.target != "draft":
+            raise ValueError("Retired Resources can only be restored to draft.")
+        return self
+
+
+class PublicationChange(PublicationRequest):
+    lock_version: int = Field(strict=True, ge=1)
 
 
 class ResourceDetailResponse(ResourceResponse):

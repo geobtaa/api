@@ -13,7 +13,7 @@ import { ApiError, request } from '../sets/api';
 import { DiscardDialog } from '../ui/DiscardDialog';
 import { type Resource } from './ResourcePages';
 import { ResourcePublication } from './ResourcePublication';
-import { usePublicationChange, type PublicationState } from './publication';
+import { usePublicationChange, type PublicationAction } from './publication';
 import { ResourceRelationships } from './ResourceRelationships';
 import { ResourceSetField } from './ResourceSetField';
 
@@ -263,9 +263,12 @@ function EditorForm({
     };
   }
   const savePublication = usePublicationChange();
-  async function changePublication(target: PublicationState) {
-    if (!base.publication_targets?.includes(target) || dirty || busy || latest)
-      return;
+  async function changePublication(target: PublicationAction) {
+    const allowed =
+      target === 'restore'
+        ? base.can_restore
+        : base.publication_targets?.includes(target);
+    if (!allowed || dirty || busy || latest) return;
     setOperation('publication');
     setError(null);
     setSaved(null);

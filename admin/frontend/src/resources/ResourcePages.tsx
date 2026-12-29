@@ -26,6 +26,7 @@ export type Resource = {
   set_id: string | null;
   set_title: string | null;
   publication_state: string;
+  can_restore?: boolean;
   publication_targets?: PublicationState[];
   publication_blocker?: string | null;
   lock_version: number;
