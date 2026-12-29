@@ -540,3 +540,39 @@ it('allows publication changes on a retired Set while keeping the Set read-only'
   expect(screen.getByRole('option', { name: 'Published' })).toBeEnabled();
   expect(screen.queryByRole('link', { name: 'Edit Set' })).toBeNull();
 });
+
+it('moves the existing Set to a new Source and reloads its detail and editor (#616)', async () => {
+  let saved = item;
+  const { router } = setup('/sets/State_Maps/edit', (url, options) => {
+    if (url.includes('/admin/contracts/'))
+      return ok({ ...contract, change_source: true });
+    if (url.startsWith('/api/v1/admin/sources?'))
+      return ok(page([{ source_id: 'other', title: 'Other portal' }]));
+    if (options?.method === 'PATCH') {
+      expect(JSON.parse(String(options.body))).toEqual({
+        lock_version: 1,
+        source_id: 'other',
+      });
+      saved = {
+        ...item,
+        source_id: 'other',
+        source_title: 'Other portal',
+        lock_version: 2,
+      };
+    }
+    return ok(saved);
+  });
+  await screen.findByText('Current Source Parent portal');
+  click('Choose Source');
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Other portal — other' })
+  );
+  click('Save Set');
+  await waitFor(() => expect(saved.source_id).toBe('other'));
+  await act(() => router.navigate('/sets/State_Maps'));
+  expect(
+    await screen.findByRole('link', { name: /Other portal/ })
+  ).toHaveAttribute('href', '/sources/other');
+  await act(() => router.navigate('/sets/State_Maps/edit'));
+  expect(await screen.findByText('Current Source Other portal')).toBeVisible();
+});

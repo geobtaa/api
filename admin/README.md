@@ -106,7 +106,9 @@ deletes the owned descendants, including Resources below a previously deleted
 Set. A Set representative owned by another Set is outside the cascade.
 Resolve open Tasks before deleting their Set. The confirmation lists the Sets
 that need attention. A Source-only deletion keeps those Sets and Tasks accessible.
-Resources can be reassigned from a deleted Set, including a retired Set. Staff
+Resources can be reassigned from a deleted Set, including a retired Set, with
+the editor **Set** field, **Bulk Actions → Change Set** or CSV (see
+[GEOMG publication](../docs/backend/geomg_publication.md)). Staff
 with asset write access can still attach or remove files in its private inbox.
 
 GEOMG records one timezone-aware `deleted_at` timestamp for the operation.

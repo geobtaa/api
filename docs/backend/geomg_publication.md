@@ -52,11 +52,25 @@ On **Resources CSV import**, choose **All accessible Resources** for a file
 that spans Sets or includes unassigned Resources. Selecting a Set limits
 updates to that Set, including moves into it, and assigns new Resources to it.
 
+For a targeted update, include **ID**, **Lock Version** and just the columns
+you want to edit. Omitted columns keep existing values. A blank editable
+metadata cell clears its value, and a blank **Distributions** cell removes
+all links. A new Resource needs an ID and a Title. Review changes in preview.
+
+Keep **CSV Encoding** when editing an export. A title like `'90s street map`
+keeps its apostrophe. The exporter adds a protective apostrophe before
+`=`, `+`, `-`, `@`, tab, carriage return, newline or another apostrophe.
+Import removes that extra character in marked rows. To enter a literal
+apostrophe before one of those characters, double the apostrophe.
+
+Local catalog editors can import spreadsheets, change Set assignments and
+make bulk edits within their existing access scope. These grants do not
+include deleting Resources or managing staff accounts.
+
 Matching IDs update existing Resources in place. Set **Publication State**
 (`publication_state` or `b1g_publication_state_s`) to `draft`, `published`,
 `unpublished` or `retired`. A blank or omitted state keeps the current state
-for existing IDs and creates drafts for new IDs. Blank editable metadata
-cells clear existing values. Review these changes in the preview.
+for existing IDs and creates drafts for new IDs.
 
 State changes require `resources:edit-published`. Existing standalone
 Resources can change state. When importing a new Resource without a Set,
@@ -72,23 +86,65 @@ Only ready rows are applied. Check the row report for blocked IDs before
 retrying. If a version is stale, export again and reapply the edits.
 Keep the original IDs when correcting rows to avoid creating new Resources.
 
-### Move existing Resources between Sets
+## Assign, change or clear a Resource's Set
 
-1. In the exported CSV, put the destination **Set ID** on each row to move.
-   Leave **Source ID** blank or enter the destination Set's Source ID. The
-   Resource inherits its Source from the Set. A blank Set ID preserves the
+Set assignment is optional. A Resource without a Set is a standalone
+Resource. Changing the Set never changes the Resource ID, metadata or
+publication state, and needs no confirmation or written reason.
+
+- **One Resource:** the **Set** field at the top of the Resource editor shows
+  the current Set and its Source. Choose **Change Set** (or **Assign Set**)
+  and pick a Set, or choose **Remove from Set** to make the Resource
+  standalone. Editing pauses while the Set saves and the Resource reloads.
+  Unsaved metadata edits stay in the form and save onto the new version.
+  If someone else saved the Resource in the meantime, the editor
+  shows its usual comparison first. The Set pickers include retired Sets for
+  staff with `sets:retired-read`.
+- **Many Resources:** on the Resources page, check rows or use
+  **Select all … matches**, then choose **Bulk Actions → Change Set**. The
+  dialog saves the selection when it opens. If that fails, choose
+  **Retry selection** before picking a destination Set or **Remove from Sets**.
+  The system skips Resources that have active jobs or have changed since
+  the selection was saved. It lists their IDs and the reason for each skip.
+  The rest move in one save. Resources already in the destination keep
+  their versions.
+- **CSV:** see the next section.
+
+Any publication state can move, including into or out of a retired Set.
+Metadata edits inside a retired Set remain read-only, so move the Resource
+out first if it needs edits. A deleted Set cannot receive Resources, but its
+retained Resources can leave it. Staff need `resources:associate` and access
+to the current and destination Sets. Standalone Resources are visible only to
+their creator and to staff with `resources:intake-manage`, so removing a Set
+is refused when it would hide the Resource from you: the editor shows the
+reason, Bulk Actions lists the row as excluded and CSV marks the row blocked.
+Ask the creator or an intake manager, or move it to another Set instead. Each Set involved records a
+`resource.associated` Activity entry naming the Resource.
+
+API: `PUT /resources/{id}/set` takes `source_set_id` (current Set or null),
+`target_set_id` (destination or null to clear) and `resource_version`.
+`PUT /resources/selections/{selection_id}/set` takes `target_set_id` and
+returns `changed`, `unchanged`, `excluded`, `exclusion_reasons` and up to 200
+`exclusions` rows. Older clients may still send `reason` and `confirmed`;
+`confirmed` is ignored and a nonblank `reason` is kept in Activity.
+
+### Move existing Resources between Sets with CSV
+
+1. In the exported CSV, put the destination **Set ID** on each row to move,
+   or `(none)` to make the Resource standalone. A blank Set ID keeps the
    current assignment, even if you select a different Set in the dropdown.
-2. Choose **All accessible Resources** or select the destination Set. Preview
-   the file and check the old and new Sets, Source changes and move count.
+   Leave **Source ID** blank or enter the destination Set's Source ID. When
+   clearing, the exported Source ID may stay as it was. The Resource inherits
+   its Source from the Set.
+2. Choose **All accessible Resources** (required for `(none)` and for moves
+   out of the selected Set) or select the destination Set. Preview the file
+   and check the old and new Sets, Source changes and move count.
 3. Apply the ready rows. Export again before making more edits, since each
    moved Resource now has a new Lock Version.
 
-Staff need `resources:associate`, access to both Sets and the usual Resource
-import and editing permissions. A retained Resource can leave a deleted Set.
-A deleted or retired Set cannot receive Resources. Finish or cancel active
-jobs before moving their Resources. Unassigned drafts can receive their first
-Set. Metadata, publication and Set changes on one row save together in a
-single revision. Both Sets record the move in Activity.
+The usual Resource import and editing permissions also apply. Finish or
+cancel active jobs before moving their Resources. Metadata, publication and
+Set changes on one row save together in a single revision.
 
 ### Import Distribution links
 
@@ -103,7 +159,7 @@ Both modes support drafts and published Resources. Published edits require
 Review the public changes in the preview. Applying the file preserves the
 publication state and queues a Geoportal refresh.
 
-### Run the CSV browser test locally
+### Run the CSV and staff browser tests locally
 
 With Node 24, npm, Python 3.14, uv and Docker available, run these commands
 from the repository root.
@@ -113,7 +169,7 @@ make -C admin install
 make -C admin e2e
 ```
 
-The GEOMG Admin **Resource CSV end-to-end** CI job runs the same test.
+The GEOMG Admin **Resource CSV end-to-end** CI job runs these tests.
 Playwright opens the built admin in Chromium, signs in with a temporary
 account, downloads the template and uploads four Resources. It checks
 metadata updates with blank states, transitions across all four states,
@@ -123,7 +179,9 @@ before deleting the test records through Bulk Actions. A second case exports
 seven published Resources from a deleted Set, changes just the Set and Source
 IDs, then checks the entire CSV after reassignment.
 
-The test uses a fresh schema in the disposable local `geomg_test` database.
+The [staff workflow tests](geomg_staff_testing.md) also combine publication,
+selection, export, stale spreadsheet recovery and Set changes across tabs.
+Each test uses a fresh schema in the disposable local `geomg_test` database.
 The schema is dropped even when assertions fail. Run `make -C admin test-db-down`
 to stop the disposable database after testing.
 
@@ -176,9 +234,19 @@ Resource. The separate **Language** field (`dct_language_sm`) remains required
 for publication.
 
 These checks use the same required descriptive fields as Resource CSV import.
-Legacy administrative columns such as Code, Date Accessioned and Accrual Method
-are import evidence. Staff can unpublish an incomplete record and fill in the
-missing metadata before republishing.
+Date Accessioned and Accrual Method remain import evidence. Staff can unpublish
+an incomplete record and fill in the missing metadata before republishing.
+
+### Resource Code
+
+**Code** (`b1g_code_s`) is optional text. Edit it under **Additional metadata**
+or in CSV. Use the **Code** filter to find exact matches, including leading
+zeros. Clearing the field preserves the original upload history.
+
+The `resource_code_01` migration recovers nonblank text codes from earlier
+imports for undeleted Resources with a missing Code and no recorded edit to
+that field. It advances each affected Resource's Lock Version and queues its
+new version for indexing. Export again before editing affected rows.
 
 ## Staff API
 

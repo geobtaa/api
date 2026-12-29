@@ -9,6 +9,7 @@ from itertools import chain
 from typing import Any, Literal, get_args
 from uuid import UUID, uuid4, uuid5
 
+from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import bindparam, delete, func, insert, select, text, update
 
@@ -18,7 +19,9 @@ from app.domain import DomainError
 from app.identity.actors import actor_identity
 from app.resources import csv_format, distribution_csv, editor, service, source_membership
 from app.resources.models import distributions, evidence, imports, resources
+from app.resources.profile import EDITABLE, PROFILE, stored_value
 from app.resources.projection import queue_projections
+from app.resources.relationships import warn_unresolved
 from app.resources.schemas import DistributionEdit, PublicationState, ResourceUpdate
 from app.resources.search import resource_visible
 from app.resources.validation import TYPES, normalize
@@ -27,9 +30,25 @@ from app.sets.models import commands, sets
 from app.sets.schemas import SetID
 from app.sets.service import authorize as authorize_sets
 from app.sets.service import get_set, set_scope, visible
+from app.sources.models import sources as source_table
 
 # CSV exchange also supports the legacy state stored in the catalog.
 CSV_STATES = (*get_args(PublicationState), "retired")
+# Set ID sentinel that makes an existing Resource standalone. A blank Set ID keeps the
+# current Set. Parentheses are not valid in Set IDs, so this never names a real Set.
+CLEAR_SET = "(none)"
+STANDALONE = {
+    "set_id": None,
+    "title": None,
+    "source_id": None,
+    "lock_version": None,
+    "status": None,
+}
+
+
+def wanted_set(requested):
+    """Map a requested Set ID cell to its destination; None means standalone."""
+    return None if requested == CLEAR_SET else requested
 
 
 class CsvRequest(CsvInput):
@@ -86,7 +105,12 @@ def parse_rows(source, command, actor, *, saved_upload=False):
     csv.field_size_limit(sys.maxsize)
     definitions = fields(actor)
     template = columns(actor)
-    allowed = set(template)
+    allowed = set(template) | {
+        "publication_state",
+        "distributions",
+        "gbl_mdVersion_s",
+        "b1g_language_sm",
+    }
     allowed |= {name + "__clear" for name in [*definitions, "distributions"]}
     try:
         lines = iter(source)
@@ -97,9 +121,7 @@ def parse_rows(source, command, actor, *, saved_upload=False):
         }
         header = [csv_format.field_name(name) for name in original_header]
         allowed |= csv_format.EVIDENCE
-        if not saved_upload:
-            csv_format.validate_header(header, template, friendly=bool(friendly_fields))
-        elif "id" not in header:
+        if "id" not in header:
             raise ValueError("Missing Resource ID column")
         if len(header) != len(set(header)) or set(header) - allowed:
             raise ValueError("Use unique supported column names, including id")
@@ -121,10 +143,7 @@ def parse_rows(source, command, actor, *, saved_upload=False):
             if encoding not in {"", "apostrophe-v1", "geomg-v1"}:
                 row["errors"].append("Unsupported CSV encoding")
             if encoding in {"apostrophe-v1", "geomg-v1"}:
-                raw = {
-                    name: value[1:] if value.startswith("'") else value
-                    for name, value in raw.items()
-                }
+                raw = {name: csv_format.decode_cell(value) for name, value in raw.items()}
             if command.mode in {"update", "upsert"}:
                 row["blank_fields"] = [name for name in blank_candidates if raw[name] == ""]
             row["resource_id"] = raw.get("id", "")
@@ -142,7 +161,8 @@ def parse_rows(source, command, actor, *, saved_upload=False):
             if not row["resource_id"].strip() or len(row["resource_id"]) > 512:
                 row["errors"].append("Supply a Resource ID of at most 512 characters")
             if raw.get("set_id"):
-                row["requested_set"] = raw["set_id"]
+                requested = raw["set_id"].strip()
+                row["requested_set"] = CLEAR_SET if requested.lower() == CLEAR_SET else requested
             if command.set_id and raw.get("set_id") and raw["set_id"] != command.set_id:
                 row["errors"].append(
                     "Set ID differs from the selected Set. Select the matching Set or "
@@ -153,9 +173,9 @@ def parse_rows(source, command, actor, *, saved_upload=False):
                 if clear not in {"", "true", "false"}:
                     row["errors"].append(f"{name}__clear: use true or false")
                 if name == "source_id" and clear == "true":
-                    row["errors"].append(
-                        "source_id is derived from the managing Set and cannot be cleared"
-                    )
+                    if value:
+                        row["errors"].append("Cannot both clear and set Source")
+                    row["source_id"] = None
                     continue
                 if clear == "true":
                     if value != "":
@@ -172,7 +192,10 @@ def parse_rows(source, command, actor, *, saved_upload=False):
                     kind = definitions.get(name, {}).get("kind")
                     if kind in {"list", "integer_list"} or name == "distributions":
                         if (
-                            name in friendly_fields
+                            (
+                                name in friendly_fields
+                                or (name == "gbl_dateRange_drsim" and not value.startswith("["))
+                            )
                             and name != "distributions"
                             and not (encoding == "geomg-v1" and value.startswith("["))
                         ):
@@ -203,7 +226,7 @@ def parse_rows(source, command, actor, *, saved_upload=False):
                             raise ValueError("duplicate Distribution type/URL")
                         row[name] = links
                     elif name == "source_id":
-                        row["source_id"] = value
+                        row["source_id"] = wanted_set(value)
                     else:
                         row["values"][name] = value
                 except (ValueError, TypeError) as exc:
@@ -232,8 +255,11 @@ def create_record(row):
     record = {"id": row["resource_id"], **row["values"]}
     if "source_id" in row:
         record["source_id"] = row["source_id"]
-    if row.get("legacy_source"):
-        record["geomg_v1_source"] = row["legacy_source"]
+    legacy = dict(row.get("legacy_source", {}))
+    if "b1g_code_s" in row["values"]:
+        legacy["Code"] = row["values"]["b1g_code_s"]
+    if legacy:
+        record["geomg_v1_source"] = legacy
     if "distributions" in row:
         references = {}
         uris = {value: key for key, value in TYPES.items()}
@@ -282,9 +308,6 @@ def update_restriction(actor, command, record, requested_set):
         return (
             "Ask an administrator for Set and Source read permissions to update assigned Resources."
         )
-    moving = requested_set and requested_set != record["set_id"]
-    if moving and record["set_status"] == "retired" and not record["set_deleted"]:
-        return "The managing Set is retired. Ask an administrator to restore it before importing."
     if command.set_id and (requested_set or record["set_id"]) != command.set_id:
         reason = "belongs to a different Set" if record["set_id"] else "has no managing Set"
         return f"This Resource {reason}. Choose All accessible Resources and preview again."
@@ -309,20 +332,23 @@ def validate_publication(actor, state, record, values):
 async def move_destinations(connection, actor, rows, existing):
     """Resolve only explicit moves of visible records. A selected Set alone is a filter."""
     moves = {
-        row["resource_id"]: row["requested_set"]
+        row["resource_id"]: wanted_set(row["requested_set"])
         for row in rows
         if row.get("requested_set")
         and row["resource_id"] in existing
-        and row["requested_set"] != existing[row["resource_id"]]["set_id"]
+        and wanted_set(row["requested_set"]) != existing[row["resource_id"]]["set_id"]
         and not row["errors"]
     }
     if not moves:
         return {}
-    destinations = {}
+    destinations = {None: STANDALONE}
+    actor_id = (
+        await membership.existing_actor_id(connection, actor) if None in moves.values() else None
+    )
     busy = set()
     allowed = membership.has_permission(actor, "resources:associate")
     if allowed:
-        for group in chunks(sorted(set(moves.values()))):
+        for group in chunks(sorted(set(moves.values()) - {None})):
             query = select(
                 sets.c.set_id, sets.c.title, sets.c.source_id, sets.c.lock_version, sets.c.status
             ).where(sets.c.set_id.in_(group), visible(actor))
@@ -336,19 +362,21 @@ async def move_destinations(connection, actor, rows, existing):
         if rid not in moves:
             continue
         dest = destinations.get(moves[rid])
-        current = existing[rid]
         if not allowed:
             row["errors"].append(
                 "Changing the managing Set requires Resource association permission."
             )
-        elif not dest or dest["status"] == "retired":
+        elif not dest:
             row["errors"].append(
-                "Choose an accessible destination Set that is not deleted or retired."
+                f"Choose an accessible destination Set that is not deleted, or {CLEAR_SET} "
+                "to make the Resource standalone."
             )
-        elif not current["set_id"] and current["publication_state"] != "draft":
-            row["errors"].append("Only an unassigned draft can receive its first Set.")
         elif rid in busy:
             row["errors"].append("Finish or cancel active work before reassignment.")
+        elif dest is STANDALONE and not membership.keeps_standalone_access(
+            actor, actor_id, existing[rid]["created_by_actor_id"]
+        ):
+            row["errors"].append(membership.STANDALONE_ACCESS)
         else:
             resolved[rid] = dest
     return resolved
@@ -383,7 +411,9 @@ async def plan_rows(connection, actor, command, rows):
                     sets.c.status.label("set_status"),
                     sets.c.title.label("set_title"),
                     sets.c.deleted_at.is_not(None).label("set_deleted"),
-                    sets.c.source_id,
+                    func.coalesce(sets.c.source_id, resources.c.standalone_source_id).label(
+                        "source_id"
+                    ),
                     sets.c.lock_version.label("set_version"),
                 )
                 .outerjoin(sets, sets.c.set_id == resources.c.set_id)
@@ -425,6 +455,27 @@ async def plan_rows(connection, actor, command, rows):
                     {name: link[name] for name in ["distribution_type_id", "url", "label"]}
                 )
     moves = await move_destinations(connection, actor, rows, existing) if metadata_import else {}
+    requested_sources = {r["source_id"] for r in rows if r.get("source_id")}
+    available = set()
+    if requested_sources and "sources:read" in actor.permissions:
+        for group in chunks(sorted(requested_sources)):
+            available.update(
+                await connection.scalars(
+                    select(source_table.c.source_id).where(
+                        source_table.c.source_id.in_(group), source_table.c.deleted_at.is_(None)
+                    )
+                )
+            )
+    source_changes = [
+        rid
+        for row in rows
+        if (rid := row["resource_id"]) in existing
+        and "source_id" in row
+        and existing[rid]["source_id"] != row["source_id"]
+    ]
+    busy_sources = set()
+    for group in chunks(source_changes):
+        busy_sources.update(await membership.busy_resources(connection, group))
     for row in rows:
         destination = moves.get(row["resource_id"])
         blank_fields = row.pop("blank_fields", [])
@@ -432,6 +483,17 @@ async def plan_rows(connection, actor, command, rows):
         creating = command.mode == "create" or (
             command.mode == "upsert" and row["resource_id"] not in occupied
         )
+        change_source = False
+        if creating and not scope:
+            if row.get("source_id") and row["source_id"] not in available:
+                row["errors"].append("Choose an accessible Source")
+            # Legacy create-only intake keeps Set cells as assertions for assignment.
+            if (
+                command.mode != "create"
+                and row.get("requested_set")
+                and wanted_set(row["requested_set"])
+            ):
+                row["errors"].append("Select the matching Set for new Resources")
         if creating and scope:
             if scope.status == "retired":
                 row["errors"].append("Choose a non-retired Set for new Resources.")
@@ -442,9 +504,7 @@ async def plan_rows(connection, actor, command, rows):
             for name in blank_fields:
                 if name == "distributions":
                     row["distributions"] = []
-                elif name not in row["clear_fields"] and (
-                    target[name] is not None or name == "dct_title_s"
-                ):
+                elif name not in row["clear_fields"] and (target[name] is not None):
                     row["clear_fields"].append(name)
             if command.mode == "upsert":
                 row["matched_version"] = target["lock_version"]
@@ -452,11 +512,23 @@ async def plan_rows(connection, actor, command, rows):
                     row["lock_version"] = str(target["lock_version"])
             row["set_id"] = target["set_id"]
             row["set_version"] = target["set_version"]
-            if not row["errors"]:
+            if destination is STANDALONE:
+                destination = {**destination, "source_id": target["source_id"]}
+            if (destination or target)["set_id"]:
                 row["errors"].extend(
                     source_membership.assertion_errors(row, (destination or target)["source_id"])
                 )
-
+            elif "source_id" in row and row["source_id"] != target["source_id"]:
+                if not membership.has_permission(actor, "resources:associate"):
+                    row["errors"].append("Changing Source requires association permission")
+                elif row["resource_id"] in busy_sources:
+                    row["errors"].append("Finish or cancel active work before reassignment.")
+                elif row["source_id"] and row["source_id"] not in available:
+                    row["errors"].append("Choose an accessible Source")
+                elif destination:
+                    destination["source_id"] = row["source_id"]
+                else:
+                    change_source = True
         row.update(
             outcome="invalid",
             changes={},
@@ -476,11 +548,6 @@ async def plan_rows(connection, actor, command, rows):
             if creating:
                 if row["clear_fields"]:
                     raise ValueError("Clear columns apply only to updates")
-                if "gbl_mdVersion_s" not in row["values"]:
-                    row["values"]["gbl_mdVersion_s"] = "Aardvark"
-                    row["warnings"].append(
-                        "Metadata Version defaults to Aardvark for new Resources."
-                    )
                 record = create_record(row)
                 record.pop("geomg_v1_source", None)
                 values, _, errors, warnings = normalize(
@@ -507,6 +574,13 @@ async def plan_rows(connection, actor, command, rows):
                     name: {"before": None, "after": value} for name, value in row["values"].items()
                 }
                 if outcome == "create":
+                    row["changes"].update(
+                        {
+                            k: {"before": None, "after": v}
+                            for k, v in values.items()
+                            if k not in {"id"}
+                        }
+                    )
                     row["changes"]["publication_state"] = {"before": None, "after": state}
                 if "distributions" in row:
                     row["changes"]["distributions"] = {"before": [], "after": row["distributions"]}
@@ -550,7 +624,8 @@ async def plan_rows(connection, actor, command, rows):
                     update_command(row),
                     saved_links[row["resource_id"]],
                     allowed_states=CSV_STATES if metadata_import else ("draft", "published"),
-                    allow_no_changes=state != current or destination is not None,
+                    allow_no_changes=state != current or destination is not None or change_source,
+                    warnings=row["warnings"],
                 )
                 if state != current:
                     validate_publication(actor, state, effective, values)
@@ -566,6 +641,11 @@ async def plan_rows(connection, actor, command, rows):
                 changes = {
                     name: {"before": target[name], "after": value} for name, value in values.items()
                 }
+                if change_source:
+                    changes["source_id"] = {
+                        "before": target["source_id"],
+                        "after": row["source_id"],
+                    }
                 if destination:
                     row["set_id"] = destination["set_id"]
                     row["destination_version"] = destination["lock_version"]
@@ -611,10 +691,20 @@ async def plan_rows(connection, actor, command, rows):
                 )
         except (ValueError, ValidationError) as exc:
             row["errors"].append(str(exc))
+    await warn_unresolved(
+        connection,
+        actor,
+        (
+            (r["resource_id"], r["values"], r["warnings"])
+            for r in rows
+            if r["outcome"] in {"create", "update"}
+        ),
+    )
     result = {
         "items": rows,
         "ready": sum(row["outcome"] in {"create", "update"} for row in rows),
     }
+    result = jsonable_encoder(result)
     result["preview_hash"] = service.digest(
         {
             "request": command.model_dump(mode="json", exclude={"preview_hash", "confirmed"}),
@@ -665,6 +755,10 @@ async def authorize_report(connection, actor, report, command=None):
         authorize_sets(actor)
     for row in report["items"]:
         move = row["changes"].get("set_id")
+        if "source_id" in row["changes"] and not membership.has_permission(
+            actor, "resources:associate"
+        ):
+            raise DomainError(403, "permission_denied", "Source reassignment report unavailable")
         if move and (
             not membership.has_permission(actor, "resources:associate")
             or (
@@ -723,9 +817,11 @@ async def commit(engine, actor, command, key, software_version):
             locked.update(owner for owner in owners.values() if owner is not None)
             if membership.has_permission(actor, "resources:associate"):
                 locked.update(
-                    row["requested_set"]
+                    wanted_set(row["requested_set"])
                     for row in parsed
-                    if row.get("requested_set") and row["resource_id"] in owners
+                    if row.get("requested_set")
+                    and wanted_set(row["requested_set"])
+                    and row["resource_id"] in owners
                 )
         for group in chunks(sorted(locked)):
             await connection.execute(
@@ -783,7 +879,11 @@ def columns(actor, format="technical"):
         ordered += [name for name in names if name not in ordered]
         ordered += ["set_id", "lock_version", "distributions", "_csv_encoding"]
         return [csv_format.LABELS[name] for name in ordered]
-    return ["_csv_encoding", "id", "set_id", "lock_version", *names, "distributions"]
+    return [
+        name
+        for name in PROFILE
+        if name in EDITABLE or name in {"id", "set_id", "source_id", "b1g_publication_state_s"}
+    ] + ["lock_version", "_csv_encoding"]
 
 
 async def export(
@@ -858,6 +958,11 @@ async def apply_rows(
                     {
                         **values,
                         "set_id": command.set_id,
+                        **(
+                            {"standalone_source_id": row["source_id"]}
+                            if not command.set_id and row.get("source_id")
+                            else {}
+                        ),
                         "created_by_actor_id": actor_id,
                         "publication_state": state,
                         "b1g_publication_state_s": state,
@@ -889,10 +994,16 @@ async def apply_rows(
                 action = "resources.imported"
             else:
                 values = {
-                    name: change["after"]
+                    name: stored_value(name, change["after"])
                     for name, change in row["changes"].items()
                     if name not in {"distributions", "source_id"}
                 }
+                if "set_id" in values:
+                    values["standalone_source_id"] = (
+                        None if values["set_id"] else row["destination_source_id"]
+                    )
+                elif "source_id" in row["changes"]:
+                    values["standalone_source_id"] = row["source_id"]
                 if "publication_state" in values:
                     values["b1g_publication_state_s"] = values["publication_state"]
                 names = tuple(sorted(values))
@@ -937,7 +1048,7 @@ async def apply_rows(
                             software_version,
                         )
                     )
-                    if move["before"] is None:
+                    if move["before"] is None and move["after"] is not None:
                         assigned.append(identifier)
                 if transition := row["changes"].get("publication_state"):
                     details.update({"from": transition["before"], "to": transition["after"]})

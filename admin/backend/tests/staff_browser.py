@@ -1,0 +1,248 @@
+"""Replayable staff journeys. Run with make -C admin e2e GEOMG_SEEDS=614,615."""
+
+import csv
+import json
+import os
+from random import Random
+from urllib.parse import urlencode, urljoin
+
+import pytest
+from playwright.async_api import expect
+from staff_catalog import catalog, verify
+from test_managing_sets import api as set_api
+
+from app.identity.local_schemas import CATALOG_EDITOR_PERMISSIONS
+
+pytest_plugins = ("browser_support",)
+pytestmark = pytest.mark.integration
+set_fixture = set_api
+SEEDS = [int(value) for value in os.environ.get("GEOMG_SEEDS", "614").split(",")]
+ACTIONS = {"published": "Publish", "unpublished": "Unpublish", "draft": "Set as Draft"}
+MANAGER = ["identity:manage", "resources:import", "resources:associate", "resources:bulk-update"]
+
+
+async def search(page, size):
+    await page.get_by_role("link", name="Resources", exact=True).click()
+    await page.get_by_label("Search title or Resource ID").fill("atlas-")
+    await page.get_by_role("button", name="Search", exact=True).click()
+    nav = page.get_by_role("navigation", name="Resource pagination top")
+    await expect(nav).to_contain_text(f"1–25 of {size}")
+
+
+async def export(page, name, ids, expected):
+    async with page.expect_download() as download:
+        await page.get_by_role("link", name=name).click()
+    path = await (await download.value).path()
+    with path.open(encoding="utf-8-sig", newline="") as file:
+        rows = list(csv.DictReader(file))
+    for row in rows:
+        record = expected[row["id"]]
+        assert row["dct_title_s"] == record["dct_title_s"]
+        assert row["b1g_code_s"] == record["b1g_code_s"]
+        assert row["set_id"] == (record["set_id"] or "")
+        assert row["lock_version"] == str(record["lock_version"])
+        assert row["b1g_publication_state_s"] == record["publication_state"]
+        assert json.loads(row["dct_subject_sm"]) == record["dct_subject_sm"]
+    assert sorted(r["id"] for r in rows) == sorted(ids)
+    return {r["id"]: r for r in rows}
+
+
+async def publish(page, rng, scope, ids, expected):
+    if scope == "all":
+        await page.get_by_role("button", name=f"Select all {len(ids)} matches").click()
+        await expect(page.get_by_text(f"All {len(ids)} selected", exact=True)).to_be_visible()
+    elif scope == "page":
+        await page.get_by_role("checkbox", name="Select all Resources on this page").check()
+    else:
+        await page.get_by_role("checkbox", name=f"Select {ids[0]}", exact=True).check()
+
+    eligible = [rid for rid in ids if expected[rid]["publication_state"] != "retired"]
+    target = rng.choice([s for s in ACTIONS if s != expected[eligible[0]]["publication_state"]])
+    changed = [rid for rid in eligible if expected[rid]["publication_state"] != target]
+    print(f"{scope}: {len(ids)} selected, {len(changed)} → {target}, first {changed[0]}")
+    menu = page.get_by_role("button", name="Bulk Actions")
+    await menu.click()
+    if excluded := len(ids) - len(eligible):
+        await expect(page.get_by_text(f"{excluded} ineligible", exact=True)).to_be_visible()
+        await expect(
+            page.get_by_text(
+                "Publication cannot change while this Resource is retired.", exact=False
+            )
+        ).to_be_visible()
+    rows = await export(page, "Export selected CSV", ids, expected)
+    await menu.click()
+    await page.get_by_role("button", name=ACTIONS[target], exact=True).click()
+    # The menu changes its label to Saving… before the request has committed.
+    # Single saves wait up to 12s for a projector. The isolated schema has no worker.
+    await expect(page.get_by_role("button", name="Dismiss message")).to_be_visible(timeout=20000)
+    await expect(page.get_by_role("button", name="Clear selection")).to_be_hidden()
+    for rid in changed:
+        expected[rid]["publication_state"] = target
+        expected[rid]["b1g_publication_state_s"] = target
+        expected[rid]["lock_version"] += 1
+    item = page.get_by_role("listitem").filter(
+        has=page.get_by_role("checkbox", name=f"Select {changed[0]}", exact=True)
+    )
+    await expect(item.get_by_text(target.title(), exact=True)).to_be_visible()
+    await page.reload()
+    await expect(item.get_by_text(target.title(), exact=True)).to_be_visible()
+    return rows[changed[0]]
+
+
+async def preview(page, path, row):
+    with path.open("w", encoding="utf-8", newline="") as file:
+        writer = csv.DictWriter(file, fieldnames=row.keys())
+        writer.writeheader()
+        writer.writerow(row)
+    await page.get_by_role("link", name="Import CSV").click()
+    await page.get_by_label("CSV file").set_input_files(path)
+    await page.get_by_role("button", name="Preview CSV").click()
+    return page.get_by_role("region", name="CSV outcomes").get_by_role("status")
+
+
+@pytest.mark.parametrize(
+    "browser_permissions", [pytest.param(sorted(CATALOG_EDITOR_PERMISSIONS), id="editor")]
+)
+async def test_source_filtered_export_and_published_updates(page, set_fixture, database_engine):
+    """GEOMG #103, #107 and #114. Follow both paths from a 25-row page to 112 matches."""
+    expected = await catalog(set_fixture[0], database_engine, Random(103), 112, assigned_only=True)
+    ids = sorted(rid for rid in expected if rid != "outside-search")
+    await page.get_by_role("link", name="Resources", exact=True).click()
+    filters = urlencode({"filters": json.dumps({"source": ["parent"]})})
+    await page.goto(urljoin(page.url, "?" + filters))
+    await expect(page.get_by_role("navigation", name="Resource pagination top")).to_contain_text(
+        "1–25 of 112"
+    )
+    for page_first in (False, True):
+        if page_first:
+            await page.get_by_role("checkbox", name="Select all Resources on this page").check()
+        await page.get_by_role("button", name="Select all 112 matches").click()
+        await expect(page.get_by_text("All 112 selected", exact=True)).to_be_visible()
+        await page.get_by_role("button", name="Bulk Actions").click()
+        await export(page, "Export selected CSV", ids, expected)
+        await page.get_by_role("button", name="Clear selection").click()
+
+    published = [rid for rid in ids if expected[rid]["publication_state"] == "published"]
+    lines = ["ID,Lock Version,Title,Provider,License,B1G Language"]
+    for rid in (published[0], published[-1]):
+        row = expected[rid]
+        title = f"Revised {rid}"
+        lines.append(f"{rid},{row['lock_version']},{title},,,")
+        row["dct_title_s"] = title
+        row["lock_version"] += 1
+    await page.get_by_role("link", name="Import CSV").click()
+    await page.get_by_label("CSV text").fill("\n".join(lines))
+    await page.get_by_role("button", name="Preview CSV").click()
+    await page.get_by_role("button", name="Apply 2 ready rows").click()
+    await expect(page.get_by_role("heading", name="Import results")).to_be_visible()
+    await verify(database_engine, expected)
+
+
+@pytest.mark.parametrize("browser_permissions", [pytest.param(MANAGER, id="manager")])
+@pytest.mark.parametrize("seed", SEEDS)
+async def test_staff_round_trip(page, set_fixture, database_engine, tmp_path, seed):
+    rng = Random(seed)
+    size = 198 if seed == 614 else rng.choice([26, 49, 50, 51, 198])
+    print(f"Replay: make -C admin e2e GEOMG_SEEDS={seed} ({size} matches)")
+    expected = await catalog(set_fixture[0], database_engine, rng, size)
+    ids = sorted(rid for rid in expected if rid.startswith("atlas-"))
+    await search(page, size)
+    assigned = [
+        rid
+        for rid in ids[:25]
+        if expected[rid]["set_id"] and expected[rid]["publication_state"] != "retired"
+    ]
+    selections = {"one": [rng.choice(assigned)], "page": ids[:25], "all": ids}
+    for scope in rng.sample(list(selections), len(selections)):
+        before = await publish(page, rng, scope, selections[scope], expected)
+        await verify(database_engine, expected)
+        if scope == "one":
+            stale = before
+
+    # A spreadsheet saved before a publication change must not undo that change.
+    rid = stale["id"]
+    destination = "north" if stale["set_id"] == "south" else "south"
+    edits = {"dct_title_s": f"Revised, Québec {rid}", "set_id": destination}
+    print(f"Reassign {rid} to {destination}: stale export, then fresh export")
+    status = await preview(page, tmp_path / "old.csv", stale | edits)
+    await expect(status).to_have_text("0 records ready. conflict 1")
+    await expect(page.get_by_text("Lock Version is stale.", exact=False)).to_be_visible()
+    await expect(page.get_by_role("button", name="Apply 0 ready rows")).to_be_disabled()
+    await verify(database_engine, expected)
+
+    await search(page, size)
+    fresh = await export(page, "Export filtered CSV", ids, expected)
+    status = await preview(page, tmp_path / "fresh.csv", fresh[rid] | edits)
+    await expect(status).to_have_text("1 records ready. update 1")
+    await page.get_by_role("button", name="Apply 1 ready row and move 1 Resource").click()
+    await expect(status).to_have_text("1 records applied. updated 1")
+    expected[rid].update(set_id=destination, dct_title_s=edits["dct_title_s"])
+    expected[rid]["lock_version"] += 1
+    await verify(database_engine, expected)
+    await search(page, size)
+    saved = await export(page, "Export filtered CSV", ids, expected)
+    fresh[rid].update(edits | {"lock_version": str(expected[rid]["lock_version"])})
+    assert saved == fresh
+
+
+@pytest.mark.parametrize(
+    "browser_permissions", [pytest.param(sorted(CATALOG_EDITOR_PERMISSIONS), id="editor")]
+)
+async def test_catalog_editor_can_publish_move_and_import(
+    page, set_fixture, database_engine, tmp_path
+):
+    expected = await catalog(set_fixture[0], database_engine, Random(1), 26)
+    await search(page, 26)
+    await publish(page, Random(1), "one", ["atlas-000"], expected)
+    ids = [rid for rid in expected if rid.startswith("atlas-")]
+    await publish(page, Random(2), "all", ids, expected)
+    await verify(database_engine, expected)
+    changes = {"ID": "atlas-000", "Code": "001-A", "Title": "'90s street map", "Set ID": "south"}
+    status = await preview(page, tmp_path / "edited.csv", changes | {"CSV Encoding": "geomg-v1"})
+    await expect(status).to_have_text("1 records ready. update 1")
+    await page.get_by_role("button", name="Apply 1 ready row and move 1 Resource").click()
+    await expect(status).to_have_text("1 records applied. updated 1")
+    expected["atlas-000"].update(set_id="south", b1g_code_s="001-A", dct_title_s=changes["Title"])
+    expected["atlas-000"]["lock_version"] += 1
+    await verify(database_engine, expected)
+
+
+@pytest.mark.parametrize(
+    "browser_permissions", [pytest.param(sorted(CATALOG_EDITOR_PERMISSIONS), id="editor")]
+)
+async def test_set_move_skips_record_changed_in_another_tab(page, set_fixture, database_engine):
+    expected = await catalog(set_fixture[0], database_engine, Random(618), 26)
+    await search(page, 26)
+    other = await page.context.new_page()
+    await other.goto(page.url)
+    await other.get_by_role("link", name="Map atlas-000", exact=True).click()
+    await page.get_by_role("button", name="Select all 26 matches").click()
+    await page.get_by_role("button", name="Bulk Actions").click()
+    await page.get_by_role("button", name="Change Set").click()
+    dialog = page.get_by_role("dialog", name="Change Set for 26 Resources")
+    destination = dialog.get_by_role("button", name="South (south)")
+    await expect(destination).to_be_enabled()
+
+    # Clear one assignment after the snapshot. The batch must preserve this newer edit.
+    await other.get_by_role("button", name="Remove from Set", exact=True).click()
+    await expect(other.get_by_text("None (standalone)", exact=True)).to_be_visible()
+    expected["atlas-000"]["set_id"] = None
+    expected["atlas-000"]["standalone_source_id"] = "parent"
+    expected["atlas-000"]["lock_version"] += 1
+    await verify(database_engine, expected)
+    await other.close()
+
+    await destination.click()
+    await expect(
+        page.get_by_text("atlas-000 (Changed since the selection was saved)", exact=False)
+    ).to_be_visible()
+    moved = 0
+    for rid, row in expected.items():
+        if rid not in {"atlas-000", "outside-search"} and row["set_id"] != "south":
+            row["set_id"] = "south"
+            row["lock_version"] += 1
+            moved += 1
+    await expect(
+        page.get_by_text(f"Moved {moved} Resources to South.", exact=False)
+    ).to_be_visible()
+    await verify(database_engine, expected)

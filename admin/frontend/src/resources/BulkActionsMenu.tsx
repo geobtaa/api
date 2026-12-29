@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { ApiError, request } from '../api';
 import { DeleteDialog } from '../ui/CatalogDeletion';
+import { BulkSetDialog } from './BulkSetDialog';
 import { ActionButton } from '../ui/controls';
 import { ui } from '../ui/styles';
 import type { Resource } from './ResourcePages';
@@ -25,6 +26,7 @@ export function BulkActionsMenu({
   single,
   allMatches,
   canPublishGroup,
+  canAssociate,
   bulk,
   canSelect,
   selected,
@@ -36,6 +38,7 @@ export function BulkActionsMenu({
   single?: Resource;
   allMatches: SavedSelection | null;
   canPublishGroup?: boolean;
+  canAssociate?: boolean;
   bulk: boolean;
   canSelect: boolean;
   selected: string[];
@@ -46,6 +49,7 @@ export function BulkActionsMenu({
 }) {
   const [open, setOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [moving, setMoving] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const [group, setGroup] = useState<PublicationSummary | null>(null);
@@ -232,6 +236,17 @@ export function BulkActionsMenu({
                 {single.publication_blocker}
               </p>
             )}
+            {canAssociate && (
+              <ActionButton
+                className={item}
+                onClick={() => {
+                  setOpen(false);
+                  setMoving(true);
+                }}
+              >
+                Change Set
+              </ActionButton>
+            )}
             {bulk && (
               <ActionButton className={item} onClick={() => void run('edit')}>
                 Edit metadata
@@ -263,6 +278,20 @@ export function BulkActionsMenu({
           </div>
         )}
       </div>
+      {moving && (
+        <BulkSetDialog
+          count={allMatches?.total ?? selected.length}
+          getSelection={snapshot}
+          cancel={() => {
+            setMoving(false);
+            trigger.current?.focus();
+          }}
+          done={(message) => {
+            setMoving(false);
+            onPublished(message);
+          }}
+        />
+      )}
       {deleting && onDelete && (
         <DeleteDialog
           kind="resources"

@@ -24,6 +24,7 @@ FILTER_DESCRIPTION = (
 FACETS = {
     "imports": ("Imports", "import_id"),
     "publication": ("Publication state", "publication_state"),
+    "code": ("Code", "b1g_code_s"),
     "resource_class": ("Resource class", "gbl_resourceClass_sm"),
     "resource_type": ("Resource type", "gbl_resourceType_sm"),
     "is_harvested": ("Is harvested", "b1g_isHarvested_b"),
@@ -53,6 +54,7 @@ FACETS = {
 SIDEBAR_FACETS = (
     "imports",
     "publication",
+    "code",
     "resource_class",
     "resource_type",
     "is_harvested",
@@ -73,7 +75,7 @@ DATE_FACETS = {"last_harvested", "date_accessioned", "date_retired", "date_creat
 
 def facet_column(field):
     if field == "source":
-        return sets.c.source_id
+        return func.coalesce(sets.c.source_id, resources.c.standalone_source_id).label("source_id")
     if field == "imports":
         local_import = (
             select(cast(evidence.c.import_id, String))

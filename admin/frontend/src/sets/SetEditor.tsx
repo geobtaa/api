@@ -297,7 +297,8 @@ function SetForm({
   const changed = (Object.keys(labels) as (keyof Fields)[]).filter(
     (name) => JSON.stringify(draft[name]) !== JSON.stringify(savedFields[name])
   );
-  const dirty = changed.length > 0 || (!item && source !== null);
+  const sourceChanged = source !== (item?.source_id ?? null);
+  const dirty = changed.length > 0 || sourceChanged;
   const blocker = useBlocker(() => (dirty || busy) && !allow.current);
   useBeforeUnload((event) => {
     if (dirty || busy) {
@@ -331,6 +332,7 @@ function SetForm({
       item
         ? {
             ...Object.fromEntries(changed.map((name) => [name, values[name]])),
+            ...(sourceChanged ? { source_id: source } : {}),
             lock_version: item.lock_version,
           }
         : { ...values, source_id: source }
@@ -352,6 +354,7 @@ function SetForm({
       );
       receipt.current = null;
       setItem(result);
+      setSource(result.source_id);
       setDraft(fields(result));
       setLatest(null);
       setConflicted(false);
@@ -393,6 +396,7 @@ function SetForm({
     if (keep)
       for (const name of changed) Object.assign(next, { [name]: draft[name] });
     setDraft(next);
+    if (!keep || !sourceChanged) setSource(latest!.source_id);
     setItem(latest);
     setLatest(null);
     setConflicted(false);
@@ -451,6 +455,14 @@ function SetForm({
         <section className={ui.notice} aria-label="Set conflict comparison">
           <h2>Review saved version {latest.lock_version}</h2>
           <dl className={ui.definitionList}>
+            {sourceChanged && (
+              <div>
+                <dt>Source</dt>
+                <dd>
+                  Saved {latest.source_id}, selected {source}
+                </dd>
+              </div>
+            )}
             {changed.map((name) => (
               <div key={name}>
                 <dt>{labels[name]}</dt>
@@ -487,7 +499,7 @@ function SetForm({
             className="grid grid-cols-1 items-start gap-x-5 gap-y-4 md:grid-cols-2"
           >
             <legend className="sr-only">Set fields</legend>
-            {item ? (
+            {item && !contract.change_source ? (
               <p className="m-0 md:col-span-2">
                 Source:{' '}
                 {item.source_deleted ? (
@@ -501,12 +513,13 @@ function SetForm({
             ) : (
               <div id="set-source_id" tabIndex={-1} className="md:col-span-2">
                 <p>
-                  A Source is required. The Source cannot be changed after
-                  creation.
+                  A Source is required.{' '}
+                  {item && <span>Current Source {item.source_title}</span>}
                 </p>
                 <SourcePicker
                   value={source}
-                  saved={null}
+                  saved={item?.source_id ?? null}
+                  required
                   canRead={true}
                   canUse={canEdit}
                   change={setSource}
@@ -659,7 +672,7 @@ function SetForm({
           <div className={ui.actions}>
             <ActionButton
               className={ui.primary}
-              disabled={!canEdit || busy || (!!item && !dirty)}
+              disabled={!canEdit || busy || (!!item && (!dirty || !source))}
             >
               {busy ? 'Saving…' : 'Save Set'}
             </ActionButton>

@@ -31,7 +31,11 @@ type Item = {
   status: string;
   changes: Record<string, { before: unknown; after: unknown }>;
 };
-type Detail = Page<Item> & Summary & { totals: Record<string, number> };
+type Detail = Page<Item> &
+  Summary & {
+    warnings?: Record<string, number>;
+    totals: Record<string, number>;
+  };
 const statuses: Record<string, string> = {
   ready: 'Ready',
   changed: 'Changed',
@@ -390,6 +394,11 @@ function Review({ id }: { id: string }) {
                 stay the same. Published changes will appear on the Geoportal.
               </p>
             )}
+            {Object.entries(data.warnings ?? {}).map(([message, count]) => (
+              <p key={message} className={ui.notice}>
+                {message} ({count})
+              </p>
+            ))}
             {data.totals.read_only > 0 && (
               <p className={ui.notice}>
                 Read-only Resources are skipped. Check permissions, publication

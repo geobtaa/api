@@ -155,37 +155,98 @@ async def test_large_place_array_and_explicit_empty_subject_round_trip(api):
 
 
 @pytest.mark.parametrize("format", ["technical", "geomg", "gbl-admin"])
-async def test_complete_resource_header_required_before_any_row_can_be_imported(api, format):
-    from app.resources import csv_format
-
+async def test_partial_headers_keep_validation_for_required_ids(api, format):
     client, _, scope, _ = await seed(api)
-    if format == "gbl-admin":
-        header = [*csv_format.PRIMARY, *sorted(csv_format.EVIDENCE)]
-    else:
-        template = await client.get(BASE + "/csv/template", params={"format": format})
-        header = next(csv.reader(io.StringIO(template.text)))
-    header.reverse()
-    values = {"id": "header-test", "dct_title_s": "Example map"}
-    row = [values.get(csv_format.field_name(name), "") for name in header]
-    original = {"csv": document(header, row), "set_id": scope["set_id"]}
-    accepted = await client.post(BASE + "/csv/preview", headers=headers(), json=original)
-    assert accepted.status_code == 200 and accepted.json()["ready"] == 1
-
-    missing = {
-        "technical": ["id", "schema_provider_s"],
-        "geomg": ["Provider", "Distributions"],
-        "gbl-admin": ["Provider", "Admin Note"],
+    header = {
+        "technical": ["id", "dct_title_s"],
+        "geomg": ["ID", "Title"],
+        "gbl-admin": ["ID", "Title", "Harvest Workflow"],
     }[format]
-    keep = [i for i, heading in enumerate(header) if heading not in missing]
-    incomplete = {**original, "csv": document([header[i] for i in keep], [row[i] for i in keep])}
+    row = ["header-test", "Example map", "Legacy"][: len(header)]
+    payload = {"set_id": scope["set_id"], "csv": document(header, row)}
+    accepted = await client.post(BASE + "/csv/preview", headers=headers(), json=payload)
+    assert accepted.status_code == 200, accepted.text
+    plan = accepted.json()
+    assert plan["ready"] == 1
+    assert "gbl_mdVersion_s" not in plan["items"][0]["values"]
+
     for endpoint in ("preview", "import"):
-        body = dict(incomplete)
+        body = {**payload, "csv": document(header[1:], row[1:])}
         if endpoint == "import":
-            body.update(confirmed=True, preview_hash=accepted.json()["preview_hash"])
+            body.update(confirmed=True, preview_hash=plan["preview_hash"])
         result = await client.post(BASE + "/csv/" + endpoint, headers=headers(), json=body)
         assert result.status_code == 422
         error = result.json()["detail"]
-        assert error["code"] == "invalid_csv"
-        assert "Missing columns" in error["message"]
-        assert all(name in error["message"] for name in missing)
-    assert (await client.get(BASE + "/header-test")).status_code == 404
+        assert error["code"] == "invalid_csv" and "ID" in error["message"]
+
+    payload["csv"] = document(["ID"], ["missing-title"])
+    invalid = await client.post(BASE + "/csv/preview", headers=headers(), json=payload)
+    assert invalid.json()["ready"] == 1
+
+
+async def import_sheet(client, source):
+    payload = {"csv": source}
+    result = await client.post(BASE + "/csv/preview", headers=headers(), json=payload)
+    assert result.status_code == 200, result.text
+    plan = result.json()
+    assert plan["ready"] == len(plan["items"]), plan
+    body = {**payload, "confirmed": True, "preview_hash": plan["preview_hash"]}
+    applied = await client.post(BASE + "/csv/import", headers=headers(), json=body)
+    assert applied.status_code == 200, applied.text
+    return plan["items"]
+
+
+async def test_omitted_cells_preserve_provider_and_links_but_empty_cells_clear(api):
+    client, _, _, record = await seed(api)
+    rid = record["id"]
+    await import_sheet(client, document(["ID", "Title"], [rid, "New title"]))
+    url = BASE + "/" + encode_id(rid)
+    saved = (await client.get(url)).json()
+    assert saved["metadata"]["schema_provider_s"] == "Provider"
+    assert saved["distributions"][0]["url"] == "https://example.org/original"
+    await import_sheet(client, document(["ID", "Provider", "Distributions"], [rid, "", ""]))
+    cleared = (await client.get(url)).json()
+    assert cleared["metadata"]["dct_title_s"] == "New title"
+    assert "schema_provider_s" not in cleared["metadata"] and cleared["distributions"] == []
+
+
+@pytest.mark.parametrize("format", ["geomg", "technical"])
+async def test_literal_apostrophes_survive_edit_and_formula_safe_export(api, format):
+    client, _, _, _ = await seed(api)
+    url = BASE + "/csv/export?format=" + format
+    header, row = csv.reader(io.StringIO((await client.get(url)).text))
+    title = header.index("Title" if format == "geomg" else "dct_title_s")
+    subjects = header.index("Subject" if format == "geomg" else "dct_subject_sm")
+    row[title] = "'90s street map"
+    row[subjects] = "'Twas|O'Brien" if format == "geomg" else json.dumps(["'Twas", "O'Brien"])
+    (item,) = await import_sheet(client, document(header, row))
+    assert item["changes"]["dct_title_s"]["after"] == "'90s street map"
+    assert item["changes"]["dct_subject_sm"]["after"] == ["'Twas", "O'Brien"]
+    exported = (await client.get(url)).text
+    _, saved = csv.reader(io.StringIO(exported))
+    assert saved[title] == "''90s street map"
+    previewed = await client.post(BASE + "/csv/preview", headers=headers(), json={"csv": exported})
+    assert previewed.json()["items"][0]["outcome"] == "unchanged"
+
+
+async def test_resource_code_csv_edit_filter_and_clear(api):
+    client, _, _, record = await seed(api)
+    contract = (await client.get("/api/v1/admin/contracts/resources")).json()
+    assert any(f["name"] == "b1g_code_s" and f["label"] == "Code" for f in contract["fields"])
+    rid = record["id"]
+    url = BASE + "/" + encode_id(rid)
+    edit = {"lock_version": 1, "values": {"b1g_code_s": "001-A"}}
+    saved = await client.patch(url, headers=headers(), json=edit)
+    assert saved.json()["metadata"]["b1g_code_s"] == "001-A"
+    await import_sheet(client, document(["ID", "Title"], [rid, "Revised"]))
+    params = {"filters": json.dumps({"code": ["001-A"]})}
+    assert (await client.get(BASE, params=params)).json()["total"] == 1
+    for fmt, label in [("geomg", "Code"), ("technical", "b1g_code_s")]:
+        exported = await client.get(BASE + "/csv/export", params={**params, "format": fmt})
+        (row,) = csv.DictReader(io.StringIO(exported.text))
+        assert row[label] == "001-A"
+    await import_sheet(client, document(["ID", "Code"], [rid, "002-B"]))
+    assert (await client.get(BASE, params=params)).json()["total"] == 0
+    assert (await client.get(url)).json()["metadata"]["b1g_code_s"] == "002-B"
+    await import_sheet(client, document(["id", "b1g_code_s"], [rid, ""]))
+    assert "b1g_code_s" not in (await client.get(url)).json()["metadata"]

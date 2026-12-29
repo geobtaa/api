@@ -144,5 +144,66 @@ async def test_candidates_are_scoped_derived_and_bounded(api):
     ).json()
     assert next_page["items"][0]["id"] == "visible"
     assert next_page["items"][0]["b1g_code_s"] == "01a-01"
-    assert next_page["items"][0]["code_origin"] == "import_evidence"
+    assert next_page["items"][0]["code_origin"] == "resource"
     assert next_page["next_cursor"] is None
+
+
+@pytest.mark.integration
+async def test_historical_codes_migrate_once_and_stay_cleared(api, database_engine):
+    from alembic import command
+    from conftest import alembic_config
+    from sqlalchemy import select, update
+
+    from app.resources.models import evidence, projection_requests, resources
+
+    client, _, scope, _ = await setup(api)
+    records = [
+        {"id": "json-code", "dct_title_s": "JSON", "b1g_code_s": "0007"},
+        {"id": "csv-code", "dct_title_s": "CSV", "geomg_v1_source": {"Code": "A-1"}},
+        {"id": "preserve", "dct_title_s": "Saved", "b1g_code_s": "old"},
+    ]
+    body, _ = await preview(client, scope, records)
+    assert (await client.post(BASE + "/imports", json=body, headers=headers())).status_code == 200
+
+    async def migrate(conn):
+        await conn.run_sync(lambda db: command.downgrade(alembic_config(db), "set_metadata_01"))
+        await conn.run_sync(lambda db: command.upgrade(alembic_config(db), "head"))
+
+    async with database_engine.begin() as conn:
+        await conn.execute(
+            update(resources).where(resources.c.id == "json-code").values(b1g_code_s=None)
+        )
+        await conn.execute(
+            update(resources).where(resources.c.id == "preserve").values(b1g_code_s="current")
+        )
+        await migrate(conn)
+        rows = await conn.execute(
+            select(resources.c.id, resources.c.b1g_code_s, resources.c.lock_version)
+        )
+        assert {rid: (code, version) for rid, code, version in rows if rid != "editor/test"} == {
+            "json-code": ("0007", 2),
+            "csv-code": ("A-1", 2),
+            "preserve": ("current", 1),
+        }
+        assert set(
+            await conn.scalars(
+                select(projection_requests.c.resource_id).where(
+                    projection_requests.c.resource_version == 2
+                )
+            )
+        ) == {"json-code", "csv-code"}
+        assert (
+            await conn.scalar(
+                select(evidence.c.source_record).where(evidence.c.resource_id == "json-code")
+            )
+            == records[0]
+        )
+
+    clear = {"lock_version": 2, "clear_fields": ["b1g_code_s"]}
+    assert (
+        await client.patch(BASE + "/json-code", headers=headers(), json=clear)
+    ).status_code == 200
+    async with database_engine.begin() as conn:
+        await migrate(conn)
+    candidates = (await client.get(BASE + "/source-candidates")).json()["items"]
+    assert next(r for r in candidates if r["id"] == "json-code")["b1g_code_s"] is None

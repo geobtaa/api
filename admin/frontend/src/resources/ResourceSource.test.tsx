@@ -5,7 +5,7 @@ import { ResourceEditor } from './ResourceEditor';
 import contract from './editor.contract.fixture.json';
 
 afterEach(() => vi.unstubAllGlobals());
-it('shows the Source inherited from the managing Set without independent assignment controls', async () => {
+it('shows the Set and its inherited Source without independent Source controls', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => new Response(JSON.stringify(contract)))
@@ -45,7 +45,9 @@ it('shows the Source inherited from the managing Set without independent assignm
     'href',
     '/sets/one-of-many'
   );
-  expect(screen.getByText(/Inherited from managing Set/)).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'Change Set' })
+  ).not.toBeInTheDocument();
   expect(
     screen.queryByRole('button', { name: 'Choose Source' })
   ).not.toBeInTheDocument();

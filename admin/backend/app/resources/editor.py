@@ -4,16 +4,19 @@ import asyncio
 from uuid import uuid4
 
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy import ARRAY, Boolean, Integer, func, insert, select, update
+from sqlalchemy import ARRAY, Boolean, Integer, delete, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.activity import activity
 from app.domain import DomainError
 from app.identity.actors import actor_identity
+from app.resources.association_models import resource_licensed_accesses as access
 from app.resources.create import can_create
 from app.resources.distributions import save_links
 from app.resources.models import distributions, projection_requests, resources
+from app.resources.profile import CHOICES, EDITABLE, LABELS, MEDIATORS, PROFILE, SECTIONS
+from app.resources.relationships import warn_unresolved
 from app.resources.schemas import PublicationChange, ResourceDetailResponse
 from app.resources.search import resource_visible
 from app.resources.service import (
@@ -24,9 +27,7 @@ from app.resources.service import (
     verified_projection,
 )
 from app.resources.validation import (
-    DESCRIPTIVE_B1G,
     PUBLICATION_REQUIRED,
-    SCHEMA,
     TYPES,
     VOCABULARY,
     normalize,
@@ -35,110 +36,9 @@ from app.sets.models import commands, sets
 from app.sets.service import set_scope
 
 GROUPS = {
-    "Description": [
-        "dct_title_s",
-        "dct_alternative_sm",
-        "dct_description_sm",
-        "gbl_resourceClass_sm",
-        "gbl_resourceType_sm",
-        "dct_format_s",
-        "dct_language_sm",
-        "gbl_displayNote_sm",
-        "gbl_mdVersion_s",
-    ],
-    "People & subjects": [
-        "dct_creator_sm",
-        "dct_publisher_sm",
-        "schema_provider_s",
-        "dct_subject_sm",
-        "dcat_theme_sm",
-        "dcat_keyword_sm",
-    ],
-    "Place & time": [
-        "dct_spatial_sm",
-        "locn_geometry",
-        "dcat_bbox",
-        "dcat_centroid",
-        "dct_temporal_sm",
-        "dct_issued_s",
-        "gbl_indexYear_im",
-        "gbl_dateRange_drsim",
-        "gbl_georeferenced_b",
-    ],
-    "Rights": [
-        "dct_accessRights_s",
-        "dct_rights_sm",
-        "dct_rightsHolder_sm",
-        "dct_license_sm",
-    ],
-    "Relationships": [
-        "dct_relation_sm",
-        "pcdm_memberOf_sm",
-        "dct_isPartOf_sm",
-        "dct_source_sm",
-        "dct_isVersionOf_sm",
-        "dct_replaces_sm",
-        "dct_isReplacedBy_sm",
-    ],
-    "Additional metadata": [
-        "dct_identifier_sm",
-        "gbl_fileSize_s",
-        "gbl_wxsIdentifier_s",
-        *sorted(DESCRIPTIVE_B1G),
-    ],
+    section: [name for name, f in PROFILE.items() if f["section"] == section and name in EDITABLE]
+    for section in SECTIONS
 }
-LABELS = {
-    "dct_title_s": "Title",
-    "dct_alternative_sm": "Alternative titles",
-    "dct_description_sm": "Descriptions",
-    "gbl_resourceClass_sm": "Resource classes",
-    "gbl_resourceType_sm": "Resource types",
-    "dct_format_s": "Format",
-    "dct_language_sm": "Languages",
-    "gbl_displayNote_sm": "Display notes",
-    "gbl_mdVersion_s": "Metadata version",
-    "dct_creator_sm": "Creators",
-    "dct_publisher_sm": "Publishers",
-    "schema_provider_s": "Provider",
-    "dct_subject_sm": "Subjects",
-    "dcat_theme_sm": "Themes",
-    "dcat_keyword_sm": "Keywords",
-    "dct_spatial_sm": "Places",
-    "locn_geometry": "Geometry",
-    "dcat_bbox": "Bounding box",
-    "dcat_centroid": "Centroid",
-    "dct_temporal_sm": "Temporal coverage",
-    "dct_issued_s": "Date issued",
-    "gbl_indexYear_im": "Index years",
-    "gbl_dateRange_drsim": "Date ranges",
-    "gbl_georeferenced_b": "Georeferenced",
-    "dct_accessRights_s": "Access rights",
-    "dct_rights_sm": "Rights",
-    "dct_rightsHolder_sm": "Rights holders",
-    "dct_license_sm": "Licenses",
-    "dct_identifier_sm": "Identifiers",
-    "dct_relation_sm": "Related Resources",
-    "pcdm_memberOf_sm": "Member of",
-    "dct_isPartOf_sm": "Part of",
-    "dct_source_sm": "Sources",
-    "dct_isVersionOf_sm": "Version of",
-    "dct_replaces_sm": "Replaces",
-    "dct_isReplacedBy_sm": "Replaced by",
-    "gbl_fileSize_s": "File size",
-    "gbl_wxsIdentifier_s": "Service layer identifier",
-    "b1g_image_ss": "Image URL",
-    "b1g_geonames_sm": "GeoNames URIs",
-    "b1g_language_sm": "Language labels",
-    "b1g_creatorID_sm": "Creator identifiers",
-    "b1g_dct_conformsTo_sm": "Conforms to",
-    "b1g_dcat_spatialResolutionInMeters_sm": "Spatial resolution in meters",
-    "b1g_geodcat_spatialResolutionAsText_sm": "Spatial resolution description",
-    "b1g_dct_provenanceStatement_sm": "Provenance statements",
-    "b1g_dct_provenance_sm": "Provenance",
-    "b1g_dcat_spatialResolutionInMeters_s": "Spatial resolution (legacy scalar)",
-    "b1g_localCollectionLabel_sm": "Local collection labels",
-}
-EDITABLE = {name for names in GROUPS.values() for name in names}
 
 
 def can_update(actor):
@@ -171,20 +71,15 @@ def contract(actor):
                     "label": LABELS[name],
                     "section": section,
                     "kind": kind,
-                    "required": name == "dct_title_s",
-                    "choices": SCHEMA["properties"].get(name, {}).get("enum", []),
-                    "multiline": name
-                    in {
-                        "dct_description_sm",
-                        "gbl_displayNote_sm",
-                        "locn_geometry",
-                        "dct_rights_sm",
-                    },
+                    "required": False,
+                    "control": PROFILE[name]["control"],
+                    "choices": CHOICES.get(name, []),
+                    "multiline": PROFILE[name]["control"] == "Multiline text",
                 }
             )
     return {
         "fields": fields,
-        "sections": [*GROUPS, "Distributions"],
+        "sections": SECTIONS,
         "distribution_types": VOCABULARY,
         "can_update": can_update(actor),
         "can_create": can_create(actor),
@@ -192,6 +87,45 @@ def contract(actor):
         "can_bulk_edit": can_bulk_edit(actor),
         "maximum_values": 1000,
     }
+
+
+async def suggested_contract(engine, actor):
+    from app.resources.profile import LANGUAGE_ROWS
+
+    result = contract(actor)
+    async with engine.connect() as connection:
+        suggestions = {}
+        for field in result["fields"]:
+            if field["control"] != "Autocomplete (free entry)":
+                continue
+            name = field["name"]
+            if name == "b1g_dct_mediator_sm":
+                field["suggestions"] = MEDIATORS
+                continue
+            if name == "dct_language_sm":
+                field["suggestions"] = [
+                    value
+                    for code, alt, label in LANGUAGE_ROWS
+                    for value in (code, alt, label.split("; ")[0])
+                    if value
+                ]
+                continue
+            key = name if name.startswith("b1g_") or name == "schema_provider_s" else "id"
+            if key not in suggestions:
+                col = resources.c[key]
+                value = func.unnest(col) if isinstance(col.type, ARRAY) else col
+                sample = (
+                    select(value.label("suggestion"))
+                    .outerjoin(sets, sets.c.set_id == resources.c.set_id)
+                    .where(resource_visible(actor), col.is_not(None))
+                    .limit(1000)
+                    .subquery()
+                )
+                suggestions[key] = sorted(
+                    {v for v in await connection.scalars(select(sample)) if v}
+                )[:200]
+            field["suggestions"] = suggestions[key]
+    return result
 
 
 def validate_fields(command):
@@ -202,8 +136,6 @@ def validate_fields(command):
         )
     if set(command.values) & set(command.clear_fields):
         raise DomainError(422, "ambiguous_clear", "Do not supply and clear the same field")
-    if "dct_title_s" in command.clear_fields:
-        raise DomainError(422, "required_field", "Title cannot be cleared")
 
 
 def removed_publication_fields(row, values):
@@ -218,11 +150,8 @@ def publication_problems(row):
     for name in sorted(PUBLICATION_REQUIRED):
         value = row.get(name)
         entries = value if isinstance(value, list) else [value]
-        choices = SCHEMA["properties"][name].get("enum", [])
         if not entries or any(not entry or not entry.strip() for entry in entries):
             problems.append(LABELS.get(name, name))
-        elif choices and value not in choices:
-            problems.append(f"{LABELS[name]} ({' or '.join(choices)})")
     return problems
 
 
@@ -370,6 +299,7 @@ async def edit(
                 raise DomainError(
                     409, "idempotency_conflict", "This request key was used for another Resource"
                 )
+        warnings = []
         if publication:
             values = prepare_publication(actor, row, command)
             links = None
@@ -394,7 +324,35 @@ async def edit(
                 command,
                 old,
                 allowed_states=("published",) if published else ("draft", "unpublished"),
+                allow_no_changes=command.access_links is not None,
+                warnings=warnings,
             )
+            if command.access_links is not None:
+                if row["set_status"] == "retired":
+                    raise DomainError(409, "read_only", "Restore the retired Set before editing")
+                saved_access = (
+                    (
+                        await connection.execute(
+                            select(access)
+                            .where(access.c.resource_id == identifier)
+                            .order_by(access.c.id)
+                        )
+                    )
+                    .mappings()
+                    .all()
+                )
+                if saved_access:
+                    row = {
+                        **row,
+                        "b1g_access_s": {
+                            a["institution_code"]: a["access_url"] for a in saved_access
+                        },
+                    }
+                supplied = {a.institution_code: a.access_url for a in command.access_links}
+                if supplied != (row["b1g_access_s"] or {}):
+                    values["b1g_access_s"] = supplied
+                elif not values and links is None:
+                    raise DomainError(422, "no_changes", "No changed values to save")
         if published:
             missing = removed_publication_fields(row, values)
             if missing:
@@ -432,6 +390,26 @@ async def edit(
                 gbl_mdModified_dt=func.timezone("UTC", func.clock_timestamp()),
             )
         )
+        if "b1g_access_s" in values:
+            # Keep IDs and migration provenance for retained institutions.
+            remaining = dict(values["b1g_access_s"])
+            for existing in saved_access:
+                url = remaining.pop(existing["institution_code"], None)
+                match = access.c.id == existing["id"]
+                if url is None:
+                    await connection.execute(delete(access).where(match))
+                elif url != existing["access_url"]:
+                    await connection.execute(
+                        update(access).where(match).values(access_url=url, updated_at=func.now())
+                    )
+            if remaining:
+                await connection.execute(
+                    insert(access),
+                    [
+                        {"resource_id": identifier, "institution_code": code, "access_url": url}
+                        for code, url in remaining.items()
+                    ],
+                )
         if links is not None:
             await save_links(
                 connection, identifier, [{**link, "position": i} for i, link in enumerate(links)]
@@ -466,6 +444,8 @@ async def edit(
         )
         # Read on the same transaction so success evidence and the saved view agree.
         result = jsonable_encoder(await detail(engine, actor, identifier, connection=connection))
+        await warn_unresolved(connection, actor, [(identifier, values, warnings)])
+        result["quality_warnings"] = warnings
         await connection.execute(
             pg_insert(commands).values(
                 actor_id=actor_id,
@@ -509,10 +489,10 @@ async def wait_for_public_read(engine, saved, *, timeout=12):
         return result
 
 
-def prepare_changes(row, command, old, *, allowed_states=("draft",), allow_no_changes=False):
+def prepare_changes(
+    row, command, old, *, allowed_states=("draft",), allow_no_changes=False, warnings=None
+):
     """Validate selective changes against a locked row or preview snapshot."""
-    if "dct_title_s" in command.clear_fields:
-        raise DomainError(422, "required_field", "Title cannot be cleared")
     if row["publication_state"] not in allowed_states:
         raise DomainError(409, "read_only", "This Resource is read-only for this operation")
     if row["lock_version"] != command.lock_version:
@@ -521,10 +501,12 @@ def prepare_changes(row, command, old, *, allowed_states=("draft",), allow_no_ch
             "stale_version",
             "This Resource changed. Load the latest version and review your draft before retrying.",
         )
-    values, _, errors, _ = normalize(
-        {"id": row["id"], "dct_title_s": row["dct_title_s"], **command.values}
-    )
-    values = {name: values[name] for name in command.values if name in values}
+    values, _, errors, issues = normalize({"id": row["id"], **command.values}, old=row)
+    values.pop("id", None)
+    if warnings is not None:
+        warnings.extend(issues)
+    if "dct_language_sm" in command.clear_fields:
+        values["b1g_language_sm"] = None
     for name, value in command.values.items():
         if isinstance(value, str) and value and not value.strip():
             errors.append(f"{LABELS[name]}: whitespace-only text is not an explicit clear")
@@ -534,9 +516,6 @@ def prepare_changes(row, command, old, *, allowed_states=("draft",), allow_no_ch
             and any(isinstance(item, str) and not item.strip() for item in value)
         ):
             errors.append(f"{LABELS[name]}: remove blank entries; use an empty list for no values")
-        choices = SCHEMA["properties"].get(name, {}).get("enum", [])
-        if choices and value not in choices and value != row[name]:
-            errors.append(f"{LABELS[name]}: choose one of {', '.join(choices)}")
     if errors:
         raise DomainError(422, "validation_error", "; ".join(errors))
     values.update({name: None for name in command.clear_fields})

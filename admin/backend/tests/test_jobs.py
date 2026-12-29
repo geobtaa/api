@@ -185,7 +185,7 @@ async def test_revocation_conflicts_cancellation_and_retirement(api, database_en
             update(resources).where(resources.c.id == "resource-0").values(lock_version=2)
         )
         await connection.execute(
-            update(resources).where(resources.c.id == "resource-1").values(dct_title_s="")
+            update(resources).where(resources.c.id == "resource-1").values(dcat_bbox="0,0,190,1")
         )
     assert not await worker.step(database_engine, *lease, resolver(actor))
     assert (await client.get(f"{BASE}/{job['job_id']}")).json()["totals"] == {

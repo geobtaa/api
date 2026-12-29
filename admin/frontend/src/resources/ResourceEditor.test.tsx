@@ -148,7 +148,7 @@ it('groups saved relationships with metadata and refreshes them after saving', a
   expect(
     screen.queryByRole('region', { name: 'Relationships' })
   ).not.toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText('Title (required)'), {
+  fireEvent.change(screen.getByLabelText('Title'), {
     target: { value: 'Edited title' },
   });
   tab('Relationships');
@@ -159,12 +159,10 @@ it('groups saved relationships with metadata and refreshes them after saving', a
     screen.queryByRole('tab', { name: 'Rights & relationships' })
   ).not.toBeInTheDocument();
   expect(
-    within(panel).queryByLabelText('Access rights')
+    within(panel).queryByLabelText('Access Rights')
   ).not.toBeInTheDocument();
-  fireEvent.click(
-    within(panel).getByRole('button', { name: 'Related Resources' })
-  );
-  fireEvent.change(within(panel).getByLabelText('Related Resources 1'), {
+  fireEvent.click(within(panel).getByRole('button', { name: 'Relation' }));
+  fireEvent.change(within(panel).getByLabelText('Relation 1'), {
     target: { value: 'related-map' },
   });
   expect(
@@ -190,7 +188,8 @@ it('groups saved relationships with metadata and refreshes them after saving', a
   expect(
     screen.queryByRole('region', { name: 'Relationships' })
   ).not.toBeInTheDocument();
-  expect(screen.getByLabelText('Access rights')).toBeVisible();
+  tab('Access');
+  expect(screen.getByLabelText('Access Rights')).toBeVisible();
 });
 
 it('keeps saved relationship navigation usable with read-only metadata', async () => {
@@ -214,11 +213,11 @@ it('keeps saved relationship navigation usable with read-only metadata', async (
 it('uses a compact section layout and saves only changed fields', async () => {
   const { patches, saved } = setup();
   await ready();
-  expect(screen.getByLabelText('Title (required)')).toHaveValue(
-    'Original title'
-  );
-  expect(screen.queryByLabelText('Provider')).not.toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText('Title (required)'), {
+  expect(screen.getByLabelText('Title')).toHaveValue('Original title');
+  expect(
+    screen.queryByLabelText('Institutional Holdings')
+  ).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Title'), {
     target: { value: 'Edited title' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
@@ -233,25 +232,32 @@ it('uses a compact section layout and saves only changed fields', async () => {
 it('edits repeatable values and explicit clears across sections', async () => {
   const { patches } = setup();
   await ready();
-  fireEvent.click(screen.getByRole('button', { name: 'Add descriptions' }));
-  fireEvent.change(screen.getByLabelText('Descriptions 2'), {
+  fireEvent.click(screen.getByRole('button', { name: 'Add description' }));
+  fireEvent.change(screen.getByLabelText('Description 2'), {
     target: { value: 'Second description' },
   });
+  fireEvent.click(screen.getByRole('button', { name: 'Remove Description 1' }));
+  tab('Credits');
   fireEvent.click(
-    screen.getByRole('button', { name: 'Remove Descriptions 1' })
+    screen.getByRole('button', { name: 'Clear Institutional Holdings' })
   );
-  tab('People & subjects');
-  fireEvent.click(screen.getByRole('button', { name: 'Clear Provider' }));
   expect(screen.getByText('This field will be cleared.')).toBeInTheDocument();
   fireEvent.click(
-    screen.getByRole('button', { name: 'Undo clear for Provider' })
+    screen.getByRole('button', {
+      name: 'Undo clear for Institutional Holdings',
+    })
   );
-  expect(screen.getByLabelText('Provider')).toHaveValue('Original provider');
-  fireEvent.click(screen.getByRole('button', { name: 'Clear Provider' }));
-  tab('Place & time');
-  fireEvent.change(screen.getByLabelText('Index years 1'), {
+  expect(screen.getByLabelText('Institutional Holdings')).toHaveValue(
+    'Original provider'
+  );
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Clear Institutional Holdings' })
+  );
+  tab('Temporal');
+  fireEvent.change(screen.getByLabelText('Index Year 1'), {
     target: { value: '0' },
   });
+  tab('Spatial');
   fireEvent.change(screen.getByLabelText('Georeferenced'), {
     target: { value: 'true' },
   });
@@ -299,11 +305,12 @@ it('supports keyboard tab navigation and read-only metadata', async () => {
   await ready();
   const first = screen.getByRole('tab', { name: 'Description' });
   fireEvent.keyDown(first, { key: 'ArrowRight' });
-  expect(
-    screen.getByRole('tab', { name: 'People & subjects' })
-  ).toHaveAttribute('aria-selected', 'true');
-  expect(screen.getByLabelText('Provider')).toBeDisabled();
-  fireEvent.keyDown(screen.getByRole('tab', { name: 'People & subjects' }), {
+  expect(screen.getByRole('tab', { name: 'Credits' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  );
+  expect(screen.getByLabelText('Institutional Holdings')).toBeDisabled();
+  fireEvent.keyDown(screen.getByRole('tab', { name: 'Credits' }), {
     key: 'End',
   });
   expect(screen.getByRole('tab', { name: 'Distributions' })).toHaveAttribute(
@@ -322,13 +329,13 @@ it('supports keyboard tab navigation and read-only metadata', async () => {
 it('retains a draft on save failure and reuses its idempotency key', async () => {
   const { fetch } = setup();
   await ready();
-  fireEvent.change(screen.getByLabelText('Title (required)'), {
+  fireEvent.change(screen.getByLabelText('Title'), {
     target: { value: 'Draft' },
   });
   fetch.mockRejectedValueOnce(new Error('offline'));
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   expect(await screen.findByRole('alert')).toBeInTheDocument();
-  expect(screen.getByLabelText('Title (required)')).toHaveValue('Draft');
+  expect(screen.getByLabelText('Title')).toHaveValue('Draft');
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await screen.findByText('Saved version 2.');
   const calls = fetch.mock.calls.filter(
@@ -339,7 +346,7 @@ it('retains a draft on save failure and reuses its idempotency key', async () =>
 it('compares a stale edit with the latest saved record before retrying', async () => {
   const { fetch, patches } = setup();
   await ready();
-  fireEvent.change(screen.getByLabelText('Title (required)'), {
+  fireEvent.change(screen.getByLabelText('Title'), {
     target: { value: 'My draft' },
   });
   fetch.mockResolvedValueOnce({
@@ -362,7 +369,7 @@ it('compares a stale edit with the latest saved record before retrying', async (
     screen.getByRole('button', { name: 'Load latest for comparison' })
   );
   await screen.findByRole('heading', { name: 'Review saved version 2' });
-  expect(screen.getByLabelText('Title (required)')).toHaveValue('My draft');
+  expect(screen.getByLabelText('Title')).toHaveValue('My draft');
   expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
   fireEvent.click(
     screen.getByRole('button', { name: 'Keep my changes on latest version' })
@@ -374,7 +381,7 @@ it('compares a stale edit with the latest saved record before retrying', async (
 it('can discard a conflicting local draft in favor of the latest record', async () => {
   const { fetch } = setup();
   await ready();
-  fireEvent.change(screen.getByLabelText('Title (required)'), {
+  fireEvent.change(screen.getByLabelText('Title'), {
     target: { value: 'Local' },
   });
   fetch.mockResolvedValueOnce({
@@ -400,19 +407,19 @@ it('can discard a conflicting local draft in favor of the latest record', async 
   fireEvent.click(
     screen.getByRole('button', { name: 'Discard my changes and use latest' })
   );
-  expect(screen.getByLabelText('Title (required)')).toHaveValue('Server');
+  expect(screen.getByLabelText('Title')).toHaveValue('Server');
   expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
 });
 it('protects unsaved changes when leaving the editor', async () => {
   setup();
   await ready();
-  fireEvent.change(screen.getByLabelText('Title (required)'), {
+  fireEvent.change(screen.getByLabelText('Title'), {
     target: { value: 'Draft' },
   });
   fireEvent.click(screen.getByRole('link', { name: 'Leave editor' }));
   await screen.findByRole('dialog');
   fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
-  expect(screen.getByLabelText('Title (required)')).toHaveValue('Draft');
+  expect(screen.getByLabelText('Title')).toHaveValue('Draft');
   fireEvent.click(screen.getByRole('link', { name: 'Leave editor' }));
   await screen.findByRole('dialog');
   fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
@@ -468,7 +475,7 @@ it.each([
   async (projectionStatus, message) => {
     const { fetch } = setup({ published: true, projectionStatus });
     await ready();
-    fireEvent.change(screen.getByLabelText('Title (required)'), {
+    fireEvent.change(screen.getByLabelText('Title'), {
       target: { value: 'Alpha title' },
     });
     fireEvent.click(
@@ -547,7 +554,7 @@ it('changes the saved publication state immediately without a dialog', async () 
     await screen.findByText('Visible by direct link or import ID')
   ).toBeVisible();
   expect(publicationSelect()).toHaveDisplayValue('Unpublished');
-  expect(screen.getByLabelText('Title (required)')).toBeEnabled();
+  expect(screen.getByLabelText('Title')).toBeEnabled();
   expect(saved).toHaveBeenLastCalledWith(
     expect.objectContaining({
       publication_state: 'unpublished',
@@ -580,7 +587,7 @@ it('keeps unsaved metadata out of publication and recovers from a stale version'
   const { fetch } = setup({ canPublish: true });
   await ready();
   const select = publicationSelect();
-  fireEvent.change(screen.getByLabelText('Title (required)'), {
+  fireEvent.change(screen.getByLabelText('Title'), {
     target: { value: 'New title' },
   });
   expect(select).toBeDisabled();
@@ -661,4 +668,42 @@ it('retries the same unpublish request and waits for verified unlisted visibilit
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('stages Access Links separately from Distributions and preserves drafts across all groups (#625)', async () => {
+  const { patches } = setup();
+  await ready();
+  expect(screen.getAllByRole('tab')).toHaveLength(12);
+  fireEvent.change(screen.getByLabelText('Title'), {
+    target: { value: 'New atlas' },
+  });
+  tab('Lifecycle');
+  expect(screen.getByLabelText('Date Accessioned')).toHaveAttribute(
+    'type',
+    'date'
+  );
+  tab('Distributions');
+  fireEvent.click(screen.getByRole('button', { name: 'Add Access Link' }));
+  fireEvent.change(screen.getByLabelText('Institution code 1'), {
+    target: { value: 'umn' },
+  });
+  fireEvent.change(screen.getByLabelText('Access URL 1'), {
+    target: { value: 'https://example.org/atlas,1' },
+  });
+  expect(
+    decodeURIComponent(
+      screen
+        .getByRole('link', { name: 'Export Access Links CSV' })
+        .getAttribute('href')!
+    )
+  ).toContain('"umn","https://example.org/atlas,1"');
+  tab('Description');
+  expect(screen.getByLabelText('Title')).toHaveValue('New atlas');
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+  await screen.findByText('Saved version 2.');
+  const saved = JSON.parse(String(patches[0].body));
+  expect(saved.access_links).toEqual([
+    { institution_code: 'umn', access_url: 'https://example.org/atlas,1' },
+  ]);
+  expect(saved.distributions).toBeUndefined();
 });

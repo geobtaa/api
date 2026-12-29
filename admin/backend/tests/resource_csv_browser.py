@@ -1,82 +1,24 @@
 """Run explicitly with make e2e so ordinary pytest runs need no browser or frontend build."""
 
-import asyncio
 import csv
-import socket
-from dataclasses import replace
-from uuid import uuid4
 
 import pytest
-import uvicorn
-from playwright.async_api import Page, async_playwright, expect
+from playwright.async_api import Page, expect
 from sqlalchemy import func, insert, select, update
-from starlette.applications import Starlette
-from starlette.routing import Mount
-from test_api import make_settings
 from test_managing_sets import api as set_api
 from test_managing_sets import create
 
-from app.identity import passwords
-from app.identity.local_schemas import LocalAccount
-from app.main import create_app
 from app.resources.models import distributions, resources
 from app.sets.models import sets
 from app.sources.models import sources
 
+pytest_plugins = ("browser_support",)
 pytestmark = pytest.mark.integration
 set_fixture = set_api
 PREFIX = "csv107-qa"
 IDS = [f"{PREFIX}-{i}" for i in range(1, 5)]
 INITIAL = ["draft", "published", "unpublished", "retired"]
 CHANGED = ["published", "unpublished", "retired", "draft"]
-
-
-@pytest.fixture
-async def admin_url(database_engine):
-    # Reproduce the /admin mount and session cookie path using only the test schema.
-    settings = replace(
-        make_settings(), auth_mode="local-password", app_env="dev2", geomg_v2_enabled=True
-    )
-    app = create_app(settings=settings)
-    app.state.database_engine = database_engine
-    root = Starlette(routes=[Mount("/admin", app=app)])
-    server = uvicorn.Server(uvicorn.Config(root, log_level="warning"))
-    with socket.create_server(("127.0.0.1", 0)) as sock:
-        task = asyncio.create_task(server.serve(sockets=[sock]))
-        try:
-            async with asyncio.timeout(10):
-                while not server.started:
-                    if task.done():
-                        await task
-                        pytest.fail("Admin server stopped during startup")
-                    await asyncio.sleep(0.01)
-            yield f"http://127.0.0.1:{sock.getsockname()[1]}/admin"
-        finally:
-            server.should_exit = True
-            await task
-
-
-@pytest.fixture
-async def page(admin_url, database_engine):
-    account = LocalAccount(
-        email="csv@example.edu",
-        permissions=["identity:manage", "resources:import", "resources:associate"],
-        set_ids=None,
-    )
-    user = await passwords.provision(database_engine, None, account, uuid4(), bootstrap=True)
-    async with async_playwright() as playwright:
-        browser = await playwright.chromium.launch()
-        page = await browser.new_page()
-        page.set_default_timeout(10000)
-        await page.goto(f"{admin_url}/access")
-        await page.get_by_role("button", name="Use a setup or reset code").click()
-        await page.get_by_label("Email", exact=True).fill(account.email)
-        await page.get_by_label("Setup code", exact=True).fill(user["setup_code"])
-        await page.get_by_label("New password").fill(uuid4().hex)
-        await page.get_by_role("button", name="Set password and sign in").click()
-        await page.get_by_role("link", name="Open catalog").click()
-        yield page
-        await browser.close()
 
 
 async def check_catalog(page, label, states):
@@ -111,13 +53,13 @@ async def test_resource_csv_workflow(page: Page, set_fixture, database_engine, t
             for rid, state in zip(ids, states, strict=True):
                 writer.writerow(
                     {
-                        "ID": rid,
-                        "Title": f"{label} {rid}",
-                        "Description": "Synthetic, temporary import check",
-                        "Language": "eng",
-                        "Access Rights": "Public",
-                        "Metadata Version": "Aardvark",
-                        "Publication State": state,
+                        "id": rid,
+                        "dct_title_s": f"{label} {rid}",
+                        "dct_description_sm": '["Synthetic, temporary import check"]',
+                        "dct_language_sm": '["eng"]',
+                        "dct_accessRights_s": "Public",
+                        "gbl_resourceClass_sm": '["Maps"]',
+                        "b1g_publication_state_s": state,
                     }
                 )
         return path
@@ -250,7 +192,7 @@ async def test_move_published_resources_out_of_deleted_set(
 
     async def export_rows():
         async with page.expect_download() as download:
-            await page.get_by_role("link", name="Export filtered CSV").click()
+            await page.get_by_role("link", name="Export legacy CSV").click()
         path = await (await download.value).path()
         with path.open(encoding="utf-8-sig", newline="") as file:
             return list(csv.DictReader(file))

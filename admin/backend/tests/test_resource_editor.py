@@ -97,7 +97,7 @@ async def test_selective_edit_explicit_clears_and_receipts(api, database_engine)
     contract = (await client.get("/api/v1/admin/contracts/resources")).json()
     assert contract["can_update"] and len(contract["fields"]) > 40
     assert len(contract["distribution_types"]) == 27
-    assert not {"id", "publication_state", "b1g_adminNote_sm"} & {
+    assert not {"id", "publication_state", "gbl_mdVersion_s"} & {
         field["name"] for field in contract["fields"]
     }
     body = {
@@ -120,7 +120,7 @@ async def test_selective_edit_explicit_clears_and_receipts(api, database_engine)
     assert result["metadata"]["gbl_georeferenced_b"] is False
     assert result["metadata"]["gbl_indexYear_im"] == [0]
     assert "schema_provider_s" not in result["metadata"]
-    assert result["metadata"]["gbl_mdVersion_s"] == "1.0"
+    assert "gbl_mdVersion_s" not in result["metadata"]
     assert result["source_record"] == record
     assert result["distributions"][0]["url"] == "https://example.org/original"
     assert (await patch(client, body, key)).json() == result
@@ -182,14 +182,14 @@ async def test_structured_distributions_order_and_clear(api, database_engine):
     "changes",
     [
         {"values": {"id": "new-id"}},
-        {"values": {"b1g_adminNote_sm": ["operational"]}},
+        {"values": {"b1g_harvestWorkflow_s": "removed"}},
         {"values": {"schema_provider_s": "X"}, "clear_fields": ["schema_provider_s"]},
-        {"clear_fields": ["dct_title_s"]},
+        {"clear_fields": ["gbl_mdVersion_s"]},
         {"values": {"dct_title_s": " "}},
         {"values": {"schema_provider_s": "  "}},
         {"values": {"dct_description_sm": ["  "]}},
         {"values": {"dct_description_sm": None}},
-        {"values": {"dct_accessRights_s": "Unknown"}},
+        {"values": {"dct_accessRights_s": 123}},
         {"values": {"dct_description_sm": "not an array"}},
         {"distributions": None},
         {"distributions": [{"distribution_type_id": 999, "url": "https://example.org"}]},
@@ -300,7 +300,6 @@ def test_editor_contract_separates_rights_and_relationships():
     }
     assert "Rights & relationships" not in groups
     assert groups["Rights"] == {
-        "dct_accessRights_s",
         "dct_rights_sm",
         "dct_rightsHolder_sm",
         "dct_license_sm",
@@ -312,11 +311,9 @@ def test_editor_contract_separates_rights_and_relationships():
         "dct_source_sm",
         "dct_isVersionOf_sm",
         "dct_replaces_sm",
-        "dct_isReplacedBy_sm",
     }
-    assert {"dct_identifier_sm", "gbl_fileSize_s", "gbl_wxsIdentifier_s"} <= groups[
-        "Additional metadata"
-    ]
+    assert "dct_identifier_sm" in groups["Description"]
+    assert {"gbl_fileSize_s", "gbl_wxsIdentifier_s"} <= groups["Distributions"]
 
 
 @pytest.mark.parametrize("legacy_gaps", [False, True])
@@ -352,7 +349,7 @@ async def test_published_preview_confirmation_and_pending_projection(
     ).status_code == 403
     actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
     assert (await client.patch(path, headers=headers(), json=body)).status_code == 409
-    removed = {**body, "clear_fields": ["dct_accessRights_s"]}
+    removed = {**body, "clear_fields": ["gbl_resourceClass_sm"]}
     rejected = await client.post(path + "/published-edits/preview", headers=headers(), json=removed)
     assert rejected.status_code == 422
     if legacy_gaps:
@@ -405,13 +402,15 @@ async def test_publication_round_trip_and_receipts(api, database_engine):
     for invalid in ({"confirmed": False}, {"target": "retired"}, {"values": {}}):
         response = await client.put(url, headers=headers(), json={**publish, **invalid})
         assert response.status_code == 422
+    async with database_engine.begin() as db:
+        await db.execute(update(resources).values(gbl_resourceClass_sm=None))
     incomplete = await client.put(url, headers=headers(), json=publish)
     assert incomplete.status_code == 422
     assert incomplete.json()["detail"]["code"] == "publication_incomplete"
-    assert "Languages" in incomplete.text and "Metadata version" in incomplete.text
+    assert "Resource Class" in incomplete.text and "Metadata version" not in incomplete.text
     assert "Licenses" not in incomplete.text and "Language labels" not in incomplete.text
     complete = {
-        "gbl_mdVersion_s": "Aardvark",
+        "gbl_resourceClass_sm": ["Maps"],
         "dct_language_sm": ["eng"],
         "dct_accessRights_s": "Restricted",
     }
@@ -475,7 +474,9 @@ async def test_withdraw_incomplete_legacy_record_and_enforce_scope(api, database
     unpublish = {"lock_version": 1, "target": "unpublished"}
     staff = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
     async with database_engine.begin() as conn:
-        await conn.execute(update(resources).values(publication_state="published"))
+        await conn.execute(
+            update(resources).values(publication_state="published", gbl_resourceClass_sm=None)
+        )
     for actor in (
         replace(staff, kind="service_account"),
         replace(staff, permissions=staff.permissions - {"resources:update"}),

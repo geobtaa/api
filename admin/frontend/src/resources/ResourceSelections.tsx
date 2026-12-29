@@ -17,6 +17,7 @@ export function SaveSelection({
   selectAll,
   single,
   canPublishGroup,
+  canAssociate,
   paged,
   canSelect,
   onDelete,
@@ -32,6 +33,7 @@ export function SaveSelection({
   selectAll: (value: SavedSelection | null) => void;
   single?: Resource;
   canPublishGroup?: boolean;
+  canAssociate?: boolean;
   canSelect: boolean;
   paged: boolean;
   onDelete?: () => void;
@@ -91,7 +93,7 @@ export function SaveSelection({
   }
 
   const count = allMatches?.total ?? selected.length;
-  const csv = new URLSearchParams({ format: 'geomg' });
+  const csv = new URLSearchParams({ format: 'technical' });
   if (allMatches) {
     csv.set('selection_id', allMatches.selection_id);
   } else {
@@ -117,6 +119,7 @@ export function SaveSelection({
             single={single}
             allMatches={allMatches}
             canPublishGroup={canPublishGroup}
+            canAssociate={canAssociate}
             canSelect={canSelect}
             bulk={bulk}
             exportUrl={appUrl('/api/v1/admin/resources/csv/export?' + csv)}

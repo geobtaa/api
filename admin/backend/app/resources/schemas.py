@@ -54,8 +54,9 @@ class ImportResult(BaseModel):
 
 class ResourceCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    id: str = Field(min_length=1, max_length=512)
-    title: str = Field(min_length=1, max_length=10000, pattern=r"^[^\x00]+$")
+    id: str = Field(default="", max_length=512, pattern=r"^[A-Za-z0-9_-]*$")
+    source_id: SetID | None = None
+    title: str = Field(default="", max_length=10000, pattern=r"^[^\x00]*$")
     description: str | None = Field(default=None, max_length=100000, pattern=r"^[^\x00]*$")
     set_id: SetID | None = Field(default=None, description="Omit for an unassigned catalog draft.")
 
@@ -82,6 +83,7 @@ class ResourceResponse(BaseModel):
 
 class ResourcePage(BaseModel):
     can_publish: bool = False
+    can_associate: bool = False
     can_delete: bool = False
     can_create: bool = False
     can_bulk_edit: bool = False
@@ -100,6 +102,8 @@ class PublicationChange(BaseModel):
 
 
 class ResourceDetailResponse(ResourceResponse):
+    export_warnings: list[str] = []
+    quality_warnings: list[str] = []
     can_delete: bool = False
     projection_status: Literal["pending", "live", "unlisted"] | None = None
     can_associate: bool = False
@@ -136,13 +140,20 @@ class DistributionEdit(BaseModel):
         return self
 
 
+class AccessLink(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    institution_code: str = Field(max_length=255, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+    access_url: str = Field(max_length=8192, pattern=r"^https?://[^/\s]+\S*$")
+
+
 class ResourceUpdate(BaseModel):
+    access_links: list[AccessLink] | None = Field(default=None, max_length=1000)
     model_config = ConfigDict(extra="forbid")
     lock_version: int = Field(strict=True, ge=1)
     values: dict[str, Any] = Field(
         default_factory=dict,
         max_length=100,
-        description="Changed descriptive fields. Source is derived from the managing Set.",
+        description="Changed metadata. Use the association command to change Source or Set.",
     )
     clear_fields: list[str] = Field(
         default_factory=list,
@@ -155,6 +166,11 @@ class ResourceUpdate(BaseModel):
     def bounded(self):
         if len(json.dumps(self.model_dump(mode="json"), allow_nan=False).encode()) > 1_000_000:
             raise ValueError("Edit requests must be at most 1 MB")
+        if "access_links" in self.model_fields_set:
+            if self.access_links is None or len(
+                {link.institution_code for link in self.access_links}
+            ) != len(self.access_links):
+                raise ValueError("Supply one Access Link per institution, or [] to clear")
         if "distributions" in self.model_fields_set and self.distributions is None:
             raise ValueError(
                 "Omit Distributions to preserve them; use [] to remove them explicitly"
@@ -163,6 +179,8 @@ class ResourceUpdate(BaseModel):
 
 
 class EditorField(BaseModel):
+    suggestions: list[str] = []
+    control: str
     name: str
     label: str
     section: str

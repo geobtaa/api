@@ -6,21 +6,20 @@ from pathlib import Path
 
 from sqlalchemy import ARRAY, JSON, Boolean, Date, DateTime, Integer
 
-from app.resources.csv_format import LEGACY_PUBLICATION_FIELDS
 from app.resources.models import resources
+from app.resources.profile import EDITABLE, PROFILE, derive
 
 CONTRACT_ROOT = Path(__file__).resolve().parents[2] / "contracts"
 VOCABULARY = json.loads((CONTRACT_ROOT / "distribution_types.json").read_text())
 SCHEMA = json.loads((CONTRACT_ROOT / "ogm-aardvark-btaa.schema.json").read_text())
-# The frozen schema includes legacy administration and fields optional in GEOMG.
-PUBLICATION_REQUIRED = (
-    set(SCHEMA["required"])
-    - LEGACY_PUBLICATION_FIELDS.keys()
-    - {"schema_provider_s", "dct_license_sm", "b1g_language_sm"}
-)
+PUBLICATION_REQUIRED = {name for name, f in PROFILE.items() if f["publish"]} - {
+    "id",
+    "b1g_publication_state_s",
+}
 TYPES = {item["uri"]: item["id"] for item in VOCABULARY}
-# Administrative legacy values survive solely as import evidence.
+# Staff edit Code as text. It remains optional for publication.
 DESCRIPTIVE_B1G = {
+    "b1g_code_s",
     "b1g_image_ss",
     "b1g_geonames_sm",
     "b1g_language_sm",
@@ -33,9 +32,11 @@ DESCRIPTIVE_B1G = {
     "b1g_dcat_spatialResolutionInMeters_s",
     "b1g_localCollectionLabel_sm",
 }
+DESCRIPTIVE_B1G.update(EDITABLE)
 MANAGED = {
     "deleted_at",
     "lifecycle_id",
+    "standalone_source_id",
     "legacy_source_id",
     "set_id",
     "lock_version",
@@ -66,7 +67,7 @@ def validate_array(column, value):
         raise ValueError("integer array values must fit PostgreSQL's 32-bit range")
 
 
-def normalize(record, *, publication_labels=None):
+def normalize(record, *, publication_labels=None, old=None):
     errors, warnings, values, distributions = [], [], {}, []
     identifier = record.get("id")
     if (
@@ -76,11 +77,15 @@ def normalize(record, *, publication_labels=None):
         or any(ord(c) < 32 for c in identifier)
     ):
         errors.append("id must be a nonblank string of at most 512 characters without controls")
-    if not isinstance(record.get("dct_title_s"), str) or not record["dct_title_s"].strip():
-        errors.append("dct_title_s is required and must be nonblank")
+    if old is None:
+        record = {"gbl_resourceClass_sm": ["Other"], "dct_accessRights_s": "Public", **record}
+        if record["gbl_resourceClass_sm"] == []:
+            record["gbl_resourceClass_sm"] = ["Other"]
+        if record["dct_accessRights_s"] == "":
+            record["dct_accessRights_s"] = "Public"
     for name, value in record.items():
         # Validated against the managing Set by import planners; never persisted.
-        if name == "source_id":
+        if name in {"source_id", "gbl_mdVersion_s", "b1g_language_sm"}:
             continue
         if name in MANAGED or (name.startswith("b1g_") and name not in DESCRIPTIVE_B1G):
             warnings.append(
@@ -143,11 +148,16 @@ def normalize(record, *, publication_labels=None):
                     raise ValueError("expected an object")
             elif not isinstance(value, str):
                 raise ValueError("expected a string")
+            if name == "dct_title_s" and not value.strip():
+                continue
             values[name] = value
         except (ValueError, TypeError, AttributeError) as exc:
             errors.append(f"{name}: {exc}")
+    derive(values, old or {}, errors, warnings)
     # A draft can preserve incomplete legacy metadata; it is never publication-ready by implication.
-    missing = sorted(PUBLICATION_REQUIRED - record.keys())
+    missing = sorted(
+        name for name in PUBLICATION_REQUIRED if not values.get(name, (old or {}).get(name))
+    )
     if missing:
         if publication_labels is None:
             warnings.append("Missing publication-schema fields: " + ", ".join(missing))

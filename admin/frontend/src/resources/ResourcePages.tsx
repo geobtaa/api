@@ -1,5 +1,5 @@
 import { CatalogDeletion } from '../ui/CatalogDeletion';
-import { appUrl } from '../api';
+import { ApiError, appUrl } from '../api';
 import { ResourceAssets } from '../assets-management/AssetsPage';
 import { showWorkManagement } from '../config/features';
 import { resourcePath, resourceApiPath, decodeId } from '../urlIds';
@@ -38,6 +38,7 @@ type Page = {
   can_delete?: boolean;
   can_select?: boolean;
   can_publish?: boolean;
+  can_associate?: boolean;
   items: Resource[];
   total: number;
   offset: number;
@@ -105,10 +106,20 @@ export function ResourceList() {
             <a
               className={ui.secondary}
               href={appUrl(
-                `${resourceBase}/csv/export?${new URLSearchParams({ ...scope, q, format: 'geomg' })}`
+                `${resourceBase}/csv/export?${new URLSearchParams({ ...scope, q, format: 'technical' })}`
               )}
             >
               Export filtered CSV
+            </a>
+            <a
+              className={ui.textAction}
+              href={appUrl(
+                resourceBase +
+                  '/csv/export?' +
+                  new URLSearchParams({ ...scope, q, format: 'geomg' })
+              )}
+            >
+              Export legacy CSV
             </a>
           </div>
           {permissions.can_create && (
@@ -336,6 +347,7 @@ function ResourceResults({
                   : undefined
               }
               canPublishGroup={page.can_select && page.can_publish}
+              canAssociate={page.can_select && page.can_associate}
               canSelect={!!page.can_select}
               paged={paged}
               onPublished={(message) => {
@@ -474,10 +486,10 @@ function ResourceResults({
                       </span>
                       <Link
                         className="min-w-0 text-base font-semibold leading-snug text-active [overflow-wrap:anywhere] hover:underline sm:truncate"
-                        title={String(metadata.dct_title_s)}
+                        title={String(metadata.dct_title_s || 'Untitled')}
                         to={`${resourcePath(item.id)}${browseParams.size ? `?${browseParams}` : ''}`}
                       >
-                        {String(metadata.dct_title_s)}
+                        {String(metadata.dct_title_s || 'Untitled')}
                       </Link>
                       <PublicationBadge
                         state={item.publication_state}
@@ -617,29 +629,48 @@ function geoportalResourceUrl(id: string) {
 
 function ResourceRecord({ id }: { id: string }) {
   const [item, setItem] = useState<ResourceDetailData | null>(null);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
     request<ResourceDetailData>(resourceApiPath(id))
       .then((value) => {
         if (active) setItem(value);
       })
-      .catch(() => {
-        if (active) setError(true);
+      .catch((err) => {
+        if (active)
+          setError(err instanceof ApiError ? err.code : 'unavailable');
       });
     return () => {
       active = false;
     };
-  }, [id]);
-  if (error)
+  }, [id, attempt]);
+  if (error === 'not_found' || error === 'forbidden')
     return <p role="alert">Resource unavailable or outside your access.</p>;
+  if (error)
+    return (
+      <div role="alert" className={ui.notice}>
+        {error === 'unauthenticated'
+          ? 'Sign in to continue.'
+          : 'Could not load this Resource.'}{' '}
+        <ActionButton
+          className={ui.secondary}
+          onClick={() => {
+            setError('');
+            setAttempt((n) => n + 1);
+          }}
+        >
+          Retry
+        </ActionButton>
+      </div>
+    );
   if (!item) return <p role="status">Loading Resource…</p>;
   return (
     <>
       <header className="mb-4 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div className="min-w-0 flex-1 basis-80">
           <h1 className="mb-2 [overflow-wrap:anywhere]">
-            {String(item.metadata.dct_title_s)}
+            {String(item.metadata.dct_title_s || 'Untitled')}
           </h1>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <span className={`${ui.code} !m-0`}>{item.id}</span>
@@ -674,11 +705,6 @@ function ResourceRecord({ id }: { id: string }) {
               ids={[item.id]}
               title={String(item.metadata.dct_title_s || item.id)}
             />
-          )}
-          {item.can_associate && (
-            <Link className={ui.secondary} to={`${resourcePath(item.id)}/set`}>
-              {item.set_id ? 'Change managing Set' : 'Assign to a Set'}
-            </Link>
           )}
         </div>
       </header>

@@ -264,9 +264,13 @@ async def mutate(
         raise SetError(403, "permission_denied", "Creating a Set requires unrestricted Set scope")
     # Excluding the generated ID makes retries of an omitted-ID create replayable.
     payload = command.model_dump(mode="json", exclude_unset=True)
+    if "source_id" in payload:
+        authorize(actor, SOURCE_USE)
     operation = "create" if set_id is None else f"update:{set_id}"
     # CSV batches supply their outer transaction so all rows and evidence commit together.
     async with engine.begin() if connection is None else nullcontext(connection) as connection:
+        if set_id is not None and "source_id" in payload:
+            await get_source(connection, actor, command.source_id, lock=True)
         previous = None if set_id is None else await get_set(connection, actor, set_id, lock=True)
         if previous is None:
             await get_source(connection, actor, command.source_id, lock=True)
@@ -325,6 +329,11 @@ async def mutate(
             action="set.created" if previous is None else "set.updated",
             details={
                 "fields": sorted(changed_fields),
+                **(
+                    {"previous_source_id": previous.source_id, "source_id": result.source_id}
+                    if previous and "source_id" in changed_fields
+                    else {}
+                ),
                 "previous_version": previous.lock_version if previous else None,
                 "lock_version": result.lock_version,
             },

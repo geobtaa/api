@@ -43,7 +43,7 @@ from app.resources.schemas import (
     ResourcePage,
     ResourceUpdate,
 )
-from app.sets import membership
+from app.sets import group_membership, membership
 from app.sets.schemas import SetID
 from app.url_ids import decode_id, encode_id
 
@@ -83,8 +83,7 @@ async def source_candidates(
 
     Requires human staff Resource read/associate, Set read, and Source read.
     Source ID is derived from the current managing Set.
-    b1g_code_s falls back to the string value in immutable import evidence only when the
-    relational code is null. No other evidence is exposed. Pass next_cursor as after;
+    b1g_code_s is the current editable Resource Code. Pass next_cursor as after;
     pages are live reads, not a snapshot. Set reassignment rechecks scope and versions.
     """
     return await source_linking.candidates(database, actor, after, limit, set_id)
@@ -112,6 +111,9 @@ async def index(
     result["can_bulk_edit"] = editor.can_bulk_edit(actor)
     result["can_publish"] = group_publication.allowed(actor)
     result["can_select"] = actor.kind == "user"
+    result["can_associate"] = membership.has_permission(actor, "resources:associate") and (
+        actor.set_ids is None or bool(actor.set_ids)
+    )
     result["can_validate"] = actor.kind == "user" and {
         "jobs:submit",
         "jobs:read",
@@ -187,9 +189,9 @@ async def commit(
     operation_id="resources_editor_contract",
     summary="Get Resource editor contract",
 )
-async def editor_contract(actor: Reader):
+async def editor_contract(actor: Reader, database: Database):
     """Server-owned labels, field types, groups, vocabularies, and edit capability."""
-    return editor.contract(actor)
+    return await editor.suggested_contract(database, actor)
 
 
 @router.get(
@@ -356,8 +358,8 @@ async def csv_preview(command: CsvRequest, actor: Importer, database: Database):
     from deleted Sets. Both Sets must be in scope and resources:associate is required.
     Source ID, when present, must match the destination Set's Source.
     An exported Lock Version is honored, otherwise preview pins the version.
-    Resource files require the full template or GBL Admin primary export header. A missing column
-    rejects the entire file. On updates, blank editable cells clear their fields.
+    Resource files require ID and a nonblank Title for new records. Omitted columns preserve
+    existing values. Blank editable metadata cells clear their fields on update.
     Add/replace link modes accept the
     four-column Distribution file and pin current Resource versions at preview.
     """
@@ -683,7 +685,7 @@ async def relationship_navigation(
     response_model=membership.AssociationResponse,
     dependencies=[Depends(mutation_header)],
     operation_id="resources_associate",
-    summary="Assign or change a Resource's managing Set",
+    summary="Assign, change or clear a Resource's managing Set",
 )
 async def associate(
     command: membership.Association,
@@ -693,9 +695,14 @@ async def associate(
     request: Request,
     resource_id: ResourceID,
 ):
-    """Confirm a versioned assignment with a reason. Send an explicit null source_set_id
-    to assign a visible unassigned draft. The destination Set records the Activity.
-    Reassignment between Sets requires access to both and records Activity on each.
+    """Change the managing Set of a Resource at its current lock_version.
+
+    source_set_id is the current Set (null for a standalone Resource); target_set_id is
+    the destination (null makes the Resource standalone). Any publication state may move,
+    including into or out of retired Sets. The destination must exist and both Sets must
+    be in the actor's scope. No confirmation or reason is required; an optional reason is
+    kept in Activity. Each Set involved records a resource.associated Activity entry.
+    The Resource ID never changes.
     """
     return await membership.associate(
         database, actor, resource_id, command, key, request.app.state.settings.app_version
@@ -811,6 +818,38 @@ async def change_group_publication(
         database,
         actor,
         "selections",
+        selection_id,
+        command,
+        key,
+        request.app.state.settings.app_version,
+    )
+
+
+@router.put(
+    "/selections/{selection_id}/set",
+    response_model=group_membership.GroupAssociationResult,
+    dependencies=[Depends(mutation_header)],
+    operation_id="selections_change_set",
+    summary="Assign, change or clear the Set for selected Resources",
+)
+async def change_selection_set(
+    selection_id: UUID,
+    command: group_membership.GroupAssociation,
+    request: Request,
+    database: Database,
+    key: RequestKey,
+    actor: Reader,
+):
+    """Move every selected Resource to target_set_id, or make them standalone with null.
+
+    Requires resources:associate and access to the destination Set. Resources already in the
+    destination are unchanged. Resources changed since the selection was saved or with active
+    jobs are excluded and reported per row; the rest move in one transaction. Each Set
+    involved records a resource.associated Activity entry per Resource. IDs never change.
+    """
+    return await group_membership.associate_selection(
+        database,
+        actor,
         selection_id,
         command,
         key,

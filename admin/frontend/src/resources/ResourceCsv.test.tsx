@@ -73,7 +73,10 @@ it('previews exact changes and applies only after confirmation, with a downloada
     screen.queryByRole('link', { name: 'Unassigned drafts' })
   ).not.toBeInTheDocument();
   expect(
-    screen.getByText(/an empty cell clears the field/i)
+    screen.getByText(/omit columns to keep existing values/i)
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(/an empty editable metadata cell clears/i)
   ).toBeInTheDocument();
   expect(
     screen.getByRole('option', { name: /All accessible Resources/ })
@@ -201,16 +204,31 @@ it('accepts a CSV file and reports unreadable files', async () => {
   );
   fireEvent.change(input, { target: { files: [] } });
 });
-it('reports Set loading failure', async () => {
-  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+it('retries Set loading without losing pasted CSV or changing the scope', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue(ok({ items: [managingSet], total: 1 }))
+  );
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={['/resources/csv?set_id=source-1']}>
       <ResourceCsv />
     </MemoryRouter>
   );
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'Could not load Sets'
   );
+  const scope = screen.getByRole('combobox', { name: 'Set' });
+  expect(scope).toHaveValue('source-1');
+  const source = screen.getByLabelText('CSV text');
+  fireEvent.change(source, { target: { value: 'ID,Title\n1,Map' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Retry loading Sets' }));
+  await screen.findByRole('option', { name: 'Fixture collection' });
+  expect(scope).toHaveValue('source-1');
+  expect(source).toHaveValue('ID,Title\n1,Map');
+  expect(screen.queryByRole('alert')).toBeNull();
 });
 it('exports all filtered results or selected IDs and clears selection on page changes', async () => {
   vi.stubGlobal(
@@ -243,7 +261,7 @@ it('exports all filtered results or selected IDs and clears selection on page ch
     screen.getByRole('link', { name: 'Export filtered CSV' })
   ).toHaveAttribute(
     'href',
-    '/api/v1/admin/resources/csv/export?set_id=source-1&q=Map&format=geomg'
+    '/api/v1/admin/resources/csv/export?set_id=source-1&q=Map&format=technical'
   );
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/1' }));
   fireEvent.click(screen.getByRole('button', { name: 'Bulk Actions' }));
@@ -251,7 +269,7 @@ it('exports all filtered results or selected IDs and clears selection on page ch
     screen.getByRole('link', { name: 'Export selected CSV' })
   ).toHaveAttribute(
     'href',
-    '/api/v1/admin/resources/csv/export?format=geomg&ids=map%2F1&q=Map&set_id=source-1'
+    '/api/v1/admin/resources/csv/export?format=technical&ids=map%2F1&q=Map&set_id=source-1'
   );
   fireEvent.click(
     screen.getByRole('checkbox', { name: 'Select all Resources on this page' })
@@ -492,26 +510,28 @@ it('shows both mixed import outcomes and links to the affected Resources and sav
 it('shows a missing-column error and withdraws the apply action for the rejected file', async () => {
   const fetch = setup();
   await prepare();
+  const invalid = 'Title,lock_version\nMap,1';
+  fireEvent.change(screen.getByLabelText('CSV text'), {
+    target: { value: invalid },
+  });
   fetch.mockImplementationOnce(async () => ({
     ok: false,
     status: 422,
     json: async () => ({
       detail: {
         code: 'invalid_csv',
-        message: 'Incomplete Resource CSV template. Missing columns: Provider.',
+        message: 'Missing Resource ID column',
       },
     }),
   }));
   fireEvent.click(screen.getByRole('button', { name: 'Preview CSV' }));
   expect(await screen.findByRole('alert')).toHaveTextContent(
-    'Missing columns: Provider'
+    'Missing Resource ID column'
   );
   expect(
     screen.queryByRole('button', { name: /Apply .* ready/ })
   ).not.toBeInTheDocument();
-  expect(screen.getByLabelText('CSV text')).toHaveValue(
-    'id,lock_version\nmap/1,1'
-  );
+  expect(screen.getByLabelText('CSV text')).toHaveValue(invalid);
 });
 
 it('shows a deleted origin, destination, inherited Source and move count before applying', async () => {

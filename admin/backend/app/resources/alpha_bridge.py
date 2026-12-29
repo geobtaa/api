@@ -45,6 +45,7 @@ ADMIN_FIELDS = {
     "deleted_at",
     "publication_state",
     "set_id",
+    "standalone_source_id",
     "legacy_source_id",
     "lifecycle_id",
     "created_by_actor_id",
