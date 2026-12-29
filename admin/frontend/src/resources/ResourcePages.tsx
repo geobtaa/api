@@ -38,6 +38,7 @@ type Page = {
   can_delete?: boolean;
   can_select?: boolean;
   can_publish?: boolean;
+  can_associate?: boolean;
   items: Resource[];
   total: number;
   offset: number;
@@ -336,6 +337,7 @@ function ResourceResults({
                   : undefined
               }
               canPublishGroup={page.can_select && page.can_publish}
+              canAssociate={page.can_select && page.can_associate}
               canSelect={!!page.can_select}
               paged={paged}
               onPublished={(message) => {
@@ -674,11 +676,6 @@ function ResourceRecord({ id }: { id: string }) {
               ids={[item.id]}
               title={String(item.metadata.dct_title_s || item.id)}
             />
-          )}
-          {item.can_associate && (
-            <Link className={ui.secondary} to={`${resourcePath(item.id)}/set`}>
-              {item.set_id ? 'Change managing Set' : 'Assign to a Set'}
-            </Link>
           )}
         </div>
       </header>

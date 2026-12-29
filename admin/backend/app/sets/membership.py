@@ -37,22 +37,33 @@ class Representative(Reasoned):
     lock_version: int = Field(gt=0)
 
 
-class Association(Reasoned):
+class Association(BaseModel):
+    """Routine Set assignment. Older clients may still send reason/confirmed."""
+
     model_config = ConfigDict(extra="forbid")
     source_set_id: SetID | None = Field(
-        description="Current managing Set, or null for an unassigned draft"
+        description="Current managing Set, or null for a standalone Resource"
     )
-    target_set_id: SetID
+    target_set_id: SetID | None = Field(
+        description="Destination Set, or null to make the Resource standalone"
+    )
     resource_version: int = Field(gt=0)
-    reason: str = Field(min_length=1, max_length=1000)
-    confirmed: bool
+    reason: str | None = Field(
+        default=None, max_length=1000, description="Optional note kept in Activity"
+    )
+    confirmed: bool | None = Field(default=None, description="Ignored; kept for older clients")
+
+    @field_validator("reason")
+    @classmethod
+    def optional_reason(cls, value):
+        return (value or "").strip() or None
 
 
 class AssociationResponse(BaseModel):
     resource_id: str
-    set_id: SetID
+    set_id: SetID | None
     lock_version: int
-    source_id: str
+    source_id: str | None
 
 
 async def receipt(connection, actor_id, operation, key, payload):
@@ -223,13 +234,7 @@ def association_events(
 
 async def associate(engine, actor, resource_id, command, key, software_version):
     authorize(actor, "resources:associate")
-    if not command.confirmed or not command.reason.strip():
-        raise DomainError(
-            422, "confirmation_required", "Review the association and supply a reason"
-        )
-    required_ids = {command.target_set_id}
-    if command.source_set_id is not None:
-        required_ids.add(command.source_set_id)
+    required_ids = {command.source_set_id, command.target_set_id} - {None}
     async with engine.begin() as connection:
         roots = (
             (
@@ -262,7 +267,7 @@ async def associate(engine, actor, resource_id, command, key, software_version):
         if row is None:
             raise DomainError(404, "not_found", "Resource not found")
         actor_id = await actor_identity(connection, actor)
-        # Replays also require access to the original unassigned draft.
+        # Replays also require access to the original standalone Resource.
         if (
             command.source_set_id is None
             and row["created_by_actor_id"] != actor_id
@@ -270,7 +275,11 @@ async def associate(engine, actor, resource_id, command, key, software_version):
         ):
             raise DomainError(404, "not_found", "Resource not found")
         criteria, replay = await receipt(
-            connection, actor_id, f"association:{resource_id}", key, command.model_dump(mode="json")
+            connection,
+            actor_id,
+            f"association:{resource_id}",
+            key,
+            command.model_dump(mode="json", exclude={"confirmed"}),
         )
         if replay is not None:
             return replay
@@ -278,15 +287,14 @@ async def associate(engine, actor, resource_id, command, key, software_version):
             row["lock_version"] != command.resource_version
             or row["set_id"] != command.source_set_id
         ):
-            raise DomainError(409, "stale_version", "Resource association changed. Preview again")
+            raise DomainError(409, "stale_version", "Resource changed. Reload and try again")
         if command.source_set_id == command.target_set_id:
-            raise DomainError(422, "no_changes", "Resource already belongs to this Set")
-        if command.source_set_id is None and row["publication_state"] != "draft":
-            raise DomainError(
-                409, "read_only", "Only an unassigned draft can receive its first Set"
+            message = (
+                "Resource already belongs to this Set"
+                if command.target_set_id
+                else "Resource is already standalone"
             )
-        if any(root["status"] == "retired" and root["deleted_at"] is None for root in roots):
-            raise DomainError(409, "retired", "Restore retired Sets before reassignment")
+            raise DomainError(422, "no_changes", message)
         if await busy_resources(connection, [resource_id]):
             raise DomainError(
                 409, "active_jobs", "Finish or cancel active work before reassignment"
@@ -305,14 +313,18 @@ async def associate(engine, actor, resource_id, command, key, software_version):
                 resource_id=resource_id, resource_version=command.resource_version + 1
             )
         )
-        if command.source_set_id is None and row["import_id"] is not None:
+        if (
+            command.source_set_id is None
+            and command.target_set_id is not None
+            and row["import_id"] is not None
+        ):
             await complete_intake_assignments(connection, [resource_id])
         sources = {root["set_id"]: root["source_id"] for root in roots}
         correlation_id = uuid4()
         result = {
             "resource_id": resource_id,
-            "set_id": str(command.target_set_id),
-            "source_id": sources[command.target_set_id],
+            "set_id": command.target_set_id,
+            "source_id": sources.get(command.target_set_id),
             "lock_version": command.resource_version + 1,
         }
         await connection.execute(

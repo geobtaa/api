@@ -62,8 +62,6 @@ async def test_first_assignment_scope_version_replay_and_activity(
         else owner
     )
     assert (await assign(resource_version=5)).status_code == 409
-    assert (await assign(confirmed=False)).status_code == 422
-    assert (await assign(reason=" ")).status_code == 422
     result = await assign()
     assert result.status_code == 200, result.text
     assert (await assign()).json() == result.json()
@@ -102,38 +100,78 @@ async def test_first_assignment_scope_version_replay_and_activity(
     assert (await assign()).status_code == 404
 
 
-async def test_first_assignment_requires_draft_and_nonretired_target(api, database_engine):
+async def test_routine_assign_reassign_and_clear_without_gates(api, database_engine):
+    """Any publication state may move, retired Sets do not block, and null clears the Set."""
     client, actors = api
     target = await create(client)
+    other = await create(client, code="other-county")
     actors[0] = replace(
         MANAGER, permissions=MANAGER.permissions | {"resources:create", "resources:associate"}
     )
     base = "/api/v1/admin/resources"
+    path = base + "/map/set"
     assert (
         await client.post(base, json={"id": "map", "title": "Map"}, headers=headers())
     ).status_code == 201
-    spec = dict(
-        source_set_id=None,
-        target_set_id=target["set_id"],
-        resource_version=1,
-        reason="Curate",
-        confirmed=True,
-    )
     async with database_engine.begin() as conn:
         await conn.execute(
             update(resources).where(resources.c.id == "map").values(publication_state="published")
         )
-    assert not (await client.get(base + "/map")).json()["can_associate"]
-    assert (await client.put(base + "/map/set", json=spec, headers=headers())).status_code == 409
-    async with database_engine.begin() as conn:
-        await conn.execute(
-            update(resources).where(resources.c.id == "map").values(publication_state="draft")
-        )
         await conn.execute(
             update(sets).where(sets.c.set_id == target["set_id"]).values(status="retired")
         )
-    assert (await client.put(base + "/map/set", json=spec, headers=headers())).status_code == 409
-    assert (await client.get(base + "/map")).json()["lock_version"] == 1
+    assert (await client.get(base + "/map")).json()["can_associate"]
+    # No reason or confirmation: first assignment of a published Resource into a retired Set.
+    spec = {"source_set_id": None, "target_set_id": target["set_id"], "resource_version": 1}
+    result = await client.put(path, json=spec, headers=headers())
+    assert result.status_code == 200, result.text
+    assert result.json()["set_id"] == target["set_id"] and result.json()["lock_version"] == 2
+    # Older clients may still send the removed fields; they are accepted and ignored.
+    legacy = {
+        "source_set_id": target["set_id"],
+        "target_set_id": other["set_id"],
+        "resource_version": 2,
+        "reason": "Moved",
+        "confirmed": False,
+    }
+    result = await client.put(path, json=legacy, headers=headers())
+    assert result.status_code == 200, result.text
+    assert result.json()["source_id"] == other["source_id"]
+    clear = {"source_set_id": other["set_id"], "target_set_id": None, "resource_version": 3}
+    assert (
+        await client.put(path, json={**clear, "resource_version": 2}, headers=headers())
+    ).status_code == 409
+    result = await client.put(path, json=clear, headers=headers())
+    assert result.status_code == 200, result.text
+    assert result.json() == {
+        "resource_id": "map",
+        "set_id": None,
+        "source_id": None,
+        "lock_version": 4,
+    }
+    saved = (await client.get(base + "/map")).json()
+    assert saved["id"] == "map" and saved["set_id"] is None and saved["source_id"] is None
+    assert saved["publication_state"] == "published"
+    standalone = {"source_set_id": None, "target_set_id": None, "resource_version": 4}
+    assert (await client.put(path, json=standalone, headers=headers())).status_code == 422
+    async with database_engine.connect() as connection:
+        facts = (
+            (
+                await connection.execute(
+                    select(activity)
+                    .where(activity.c.action == "resource.associated")
+                    .order_by(activity.c.occurred_at, activity.c.set_id)
+                )
+            )
+            .mappings()
+            .all()
+        )
+    assert all(fact["resource_id"] == "map" for fact in facts)
+    # First assignment: target only. Reassignment: both Sets. Clearing: the old Set only.
+    assert len(facts) == 4
+    cleared = [f for f in facts if f["details"]["target_set_id"] is None]
+    assert len(cleared) == 1 and cleared[0]["set_id"] == other["set_id"]
+    assert [f["reason"] for f in facts if f["reason"]] == ["Moved", "Moved"]
 
 
 async def test_representative_and_reassignment_preserve_resource_and_evidence(api, database_engine):
@@ -211,9 +249,6 @@ async def test_association_denial_validation_and_active_job_conflicts(api, datab
         "reason": "Approved",
         "confirmed": True,
     }
-    assert (
-        await client.put(path, headers=headers(), json={**spec, "confirmed": False})
-    ).status_code == 422
     assert (
         await client.put(path, headers=headers(), json={**spec, "target_set_id": source["set_id"]})
     ).status_code == 422

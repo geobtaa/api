@@ -72,23 +72,56 @@ Only ready rows are applied. Check the row report for blocked IDs before
 retrying. If a version is stale, export again and reapply the edits.
 Keep the original IDs when correcting rows to avoid creating new Resources.
 
-### Move existing Resources between Sets
+## Assign, change or clear a Resource's Set
 
-1. In the exported CSV, put the destination **Set ID** on each row to move.
-   Leave **Source ID** blank or enter the destination Set's Source ID. The
-   Resource inherits its Source from the Set. A blank Set ID preserves the
+Set assignment is optional. A Resource without a Set is a standalone
+Resource. Changing the Set never changes the Resource ID, metadata or
+publication state, and needs no confirmation or written reason.
+
+- **One Resource:** the **Set** field at the top of the Resource editor shows
+  the current Set and its Source. Choose **Change Set** (or **Assign Set**)
+  and pick a Set, or choose **Remove from Set** to make the Resource
+  standalone. Unsaved metadata edits stay in the form and save onto the new
+  version.
+- **Many Resources:** on the Resources page, check rows or use
+  **Select all … matches**, then choose **Bulk Actions → Change Set**. Pick a
+  destination Set or **Remove from Sets**. Resources changed since you made
+  the selection, or with active jobs, are skipped and listed by ID with the
+  reason; the rest move in one save. Resources already in the destination
+  keep their versions.
+- **CSV:** see the next section.
+
+Any publication state can move, including into or out of a retired Set.
+Metadata edits inside a retired Set remain read-only, so move the Resource
+out first if it needs edits. A deleted Set cannot receive Resources, but its
+retained Resources can leave it. Staff need `resources:associate` and access
+to the current and destination Sets. Each Set involved records a
+`resource.associated` Activity entry naming the Resource.
+
+API: `PUT /resources/{id}/set` takes `source_set_id` (current Set or null),
+`target_set_id` (destination or null to clear) and `resource_version`.
+`PUT /resources/selections/{selection_id}/set` takes `target_set_id` and
+returns `changed`, `unchanged`, `excluded`, `exclusion_reasons` and up to 200
+`exclusions` rows. Older clients may still send `reason` and `confirmed`;
+`confirmed` is ignored and a nonblank `reason` is kept in Activity.
+
+### Move existing Resources between Sets with CSV
+
+1. In the exported CSV, put the destination **Set ID** on each row to move,
+   or `(none)` to make the Resource standalone. A blank Set ID keeps the
    current assignment, even if you select a different Set in the dropdown.
-2. Choose **All accessible Resources** or select the destination Set. Preview
-   the file and check the old and new Sets, Source changes and move count.
+   Leave **Source ID** blank or enter the destination Set's Source ID. When
+   clearing, the exported Source ID may stay as it was. The Resource inherits
+   its Source from the Set.
+2. Choose **All accessible Resources** (required for `(none)` and for moves
+   out of the selected Set) or select the destination Set. Preview the file
+   and check the old and new Sets, Source changes and move count.
 3. Apply the ready rows. Export again before making more edits, since each
    moved Resource now has a new Lock Version.
 
-Staff need `resources:associate`, access to both Sets and the usual Resource
-import and editing permissions. A retained Resource can leave a deleted Set.
-A deleted or retired Set cannot receive Resources. Finish or cancel active
-jobs before moving their Resources. Unassigned drafts can receive their first
-Set. Metadata, publication and Set changes on one row save together in a
-single revision. Both Sets record the move in Activity.
+The usual Resource import and editing permissions also apply. Finish or
+cancel active jobs before moving their Resources. Metadata, publication and
+Set changes on one row save together in a single revision.
 
 ### Import Distribution links
 

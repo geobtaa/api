@@ -30,6 +30,21 @@ from app.sets.service import get_set, set_scope, visible
 
 # CSV exchange also supports the legacy state stored in the catalog.
 CSV_STATES = (*get_args(PublicationState), "retired")
+# Set ID sentinel that makes an existing Resource standalone. A blank Set ID keeps the
+# current Set. Parentheses are not valid in Set IDs, so this never names a real Set.
+CLEAR_SET = "(none)"
+STANDALONE = {
+    "set_id": None,
+    "title": None,
+    "source_id": None,
+    "lock_version": None,
+    "status": None,
+}
+
+
+def wanted_set(requested):
+    """Map a requested Set ID cell to its destination; None means standalone."""
+    return None if requested == CLEAR_SET else requested
 
 
 class CsvRequest(CsvInput):
@@ -142,7 +157,8 @@ def parse_rows(source, command, actor, *, saved_upload=False):
             if not row["resource_id"].strip() or len(row["resource_id"]) > 512:
                 row["errors"].append("Supply a Resource ID of at most 512 characters")
             if raw.get("set_id"):
-                row["requested_set"] = raw["set_id"]
+                requested = raw["set_id"].strip()
+                row["requested_set"] = CLEAR_SET if requested.lower() == CLEAR_SET else requested
             if command.set_id and raw.get("set_id") and raw["set_id"] != command.set_id:
                 row["errors"].append(
                     "Set ID differs from the selected Set. Select the matching Set or "
@@ -282,9 +298,6 @@ def update_restriction(actor, command, record, requested_set):
         return (
             "Ask an administrator for Set and Source read permissions to update assigned Resources."
         )
-    moving = requested_set and requested_set != record["set_id"]
-    if moving and record["set_status"] == "retired" and not record["set_deleted"]:
-        return "The managing Set is retired. Ask an administrator to restore it before importing."
     if command.set_id and (requested_set or record["set_id"]) != command.set_id:
         reason = "belongs to a different Set" if record["set_id"] else "has no managing Set"
         return f"This Resource {reason}. Choose All accessible Resources and preview again."
@@ -309,20 +322,20 @@ def validate_publication(actor, state, record, values):
 async def move_destinations(connection, actor, rows, existing):
     """Resolve only explicit moves of visible records. A selected Set alone is a filter."""
     moves = {
-        row["resource_id"]: row["requested_set"]
+        row["resource_id"]: wanted_set(row["requested_set"])
         for row in rows
         if row.get("requested_set")
         and row["resource_id"] in existing
-        and row["requested_set"] != existing[row["resource_id"]]["set_id"]
+        and wanted_set(row["requested_set"]) != existing[row["resource_id"]]["set_id"]
         and not row["errors"]
     }
     if not moves:
         return {}
-    destinations = {}
+    destinations = {None: STANDALONE}
     busy = set()
     allowed = membership.has_permission(actor, "resources:associate")
     if allowed:
-        for group in chunks(sorted(set(moves.values()))):
+        for group in chunks(sorted(set(moves.values()) - {None})):
             query = select(
                 sets.c.set_id, sets.c.title, sets.c.source_id, sets.c.lock_version, sets.c.status
             ).where(sets.c.set_id.in_(group), visible(actor))
@@ -336,17 +349,15 @@ async def move_destinations(connection, actor, rows, existing):
         if rid not in moves:
             continue
         dest = destinations.get(moves[rid])
-        current = existing[rid]
         if not allowed:
             row["errors"].append(
                 "Changing the managing Set requires Resource association permission."
             )
-        elif not dest or dest["status"] == "retired":
+        elif not dest:
             row["errors"].append(
-                "Choose an accessible destination Set that is not deleted or retired."
+                f"Choose an accessible destination Set that is not deleted, or {CLEAR_SET} "
+                "to make the Resource standalone."
             )
-        elif not current["set_id"] and current["publication_state"] != "draft":
-            row["errors"].append("Only an unassigned draft can receive its first Set.")
         elif rid in busy:
             row["errors"].append("Finish or cancel active work before reassignment.")
         else:
@@ -452,7 +463,10 @@ async def plan_rows(connection, actor, command, rows):
                     row["lock_version"] = str(target["lock_version"])
             row["set_id"] = target["set_id"]
             row["set_version"] = target["set_version"]
-            if not row["errors"]:
+            # A round-tripped Source ID may still name the old Source when clearing the Set.
+            if not row["errors"] and not (
+                destination is STANDALONE and row.get("source_id") == target["source_id"]
+            ):
                 row["errors"].extend(
                     source_membership.assertion_errors(row, (destination or target)["source_id"])
                 )
@@ -723,9 +737,11 @@ async def commit(engine, actor, command, key, software_version):
             locked.update(owner for owner in owners.values() if owner is not None)
             if membership.has_permission(actor, "resources:associate"):
                 locked.update(
-                    row["requested_set"]
+                    wanted_set(row["requested_set"])
                     for row in parsed
-                    if row.get("requested_set") and row["resource_id"] in owners
+                    if row.get("requested_set")
+                    and wanted_set(row["requested_set"])
+                    and row["resource_id"] in owners
                 )
         for group in chunks(sorted(locked)):
             await connection.execute(
@@ -937,7 +953,7 @@ async def apply_rows(
                             software_version,
                         )
                     )
-                    if move["before"] is None:
+                    if move["before"] is None and move["after"] is not None:
                         assigned.append(identifier)
                 if transition := row["changes"].get("publication_state"):
                     details.update({"from": transition["before"], "to": transition["after"]})

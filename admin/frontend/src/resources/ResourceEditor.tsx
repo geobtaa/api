@@ -7,13 +7,14 @@ import {
   ActionButton,
 } from '../ui/controls';
 import { useEffect, useRef, useState } from 'react';
-import { Link, useBeforeUnload, useBlocker } from 'react-router';
+import { useBeforeUnload, useBlocker } from 'react-router';
 import { ApiError, request } from '../sets/api';
 import { DiscardDialog } from '../ui/DiscardDialog';
 import { type Resource } from './ResourcePages';
 import { ResourcePublication } from './ResourcePublication';
 import { usePublicationChange, type PublicationState } from './publication';
 import { ResourceRelationships } from './ResourceRelationships';
+import { ResourceSetField } from './ResourceSetField';
 
 export type Distribution = {
   distribution_type_id: number;
@@ -476,14 +477,18 @@ function EditorForm({
         ))}
       </div>
       <form onSubmit={save} noValidate>
-        {base.set_id && (
-          <p className="px-4 py-3 text-sm">
-            Source:{' '}
-            <Link to={`/sources/${base.source_id}`}>{base.source_id}</Link>
-            {' · '}Inherited from managing Set{' '}
-            <Link to={`/sets/${base.set_id}`}>{base.set_title}</Link>.
-          </p>
-        )}
+        <ResourceSetField
+          item={base}
+          disabled={busy || !!latest}
+          onChanged={(current) => {
+            // Unsaved metadata stays in the form and applies to the new version.
+            setBase(current);
+            onSaved(current);
+            setPreview(null);
+            setError(null);
+            receipt.current = null;
+          }}
+        />
         <div
           role="tabpanel"
           id={`resource-panel-${sections.indexOf(section)}`}
