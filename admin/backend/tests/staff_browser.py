@@ -35,16 +35,16 @@ async def export(page, name, ids, expected):
     path = await (await download.value).path()
     with path.open(encoding="utf-8-sig", newline="") as file:
         rows = list(csv.DictReader(file))
-    assert sorted(r["ID"] for r in rows) == sorted(ids)
     for row in rows:
-        record = expected[row["ID"]]
-        assert row["Title"] == record["dct_title_s"]
-        assert row["Code"] == record["b1g_code_s"]
-        assert row["Set ID"] == (record["set_id"] or "")
-        assert row["Lock Version"] == str(record["lock_version"])
-        assert row["Publication State"] == record["publication_state"]
-        assert row["Subject"] == "|".join(record["dct_subject_sm"])
-    return {r["ID"]: r for r in rows}
+        record = expected[row["id"]]
+        assert row["dct_title_s"] == record["dct_title_s"]
+        assert row["b1g_code_s"] == record["b1g_code_s"]
+        assert row["set_id"] == (record["set_id"] or "")
+        assert row["lock_version"] == str(record["lock_version"])
+        assert row["b1g_publication_state_s"] == record["publication_state"]
+        assert json.loads(row["dct_subject_sm"]) == record["dct_subject_sm"]
+    assert sorted(r["id"] for r in rows) == sorted(ids)
+    return {r["id"]: r for r in rows}
 
 
 async def publish(page, rng, scope, ids, expected):
@@ -160,9 +160,9 @@ async def test_staff_round_trip(page, set_fixture, database_engine, tmp_path, se
             stale = before
 
     # A spreadsheet saved before a publication change must not undo that change.
-    rid = stale["ID"]
-    destination = "north" if stale["Set ID"] == "south" else "south"
-    edits = {"Title": f"Revised, Québec {rid}", "Set ID": destination}
+    rid = stale["id"]
+    destination = "north" if stale["set_id"] == "south" else "south"
+    edits = {"dct_title_s": f"Revised, Québec {rid}", "set_id": destination}
     print(f"Reassign {rid} to {destination}: stale export, then fresh export")
     status = await preview(page, tmp_path / "old.csv", stale | edits)
     await expect(status).to_have_text("0 records ready. conflict 1")
@@ -176,12 +176,12 @@ async def test_staff_round_trip(page, set_fixture, database_engine, tmp_path, se
     await expect(status).to_have_text("1 records ready. update 1")
     await page.get_by_role("button", name="Apply 1 ready row and move 1 Resource").click()
     await expect(status).to_have_text("1 records applied. updated 1")
-    expected[rid].update(set_id=destination, dct_title_s=edits["Title"])
+    expected[rid].update(set_id=destination, dct_title_s=edits["dct_title_s"])
     expected[rid]["lock_version"] += 1
     await verify(database_engine, expected)
     await search(page, size)
     saved = await export(page, "Export filtered CSV", ids, expected)
-    fresh[rid].update(edits | {"Lock Version": str(expected[rid]["lock_version"])})
+    fresh[rid].update(edits | {"lock_version": str(expected[rid]["lock_version"])})
     assert saved == fresh
 
 
@@ -227,6 +227,7 @@ async def test_set_move_skips_record_changed_in_another_tab(page, set_fixture, d
     await other.get_by_role("button", name="Remove from Set", exact=True).click()
     await expect(other.get_by_text("None (standalone)", exact=True)).to_be_visible()
     expected["atlas-000"]["set_id"] = None
+    expected["atlas-000"]["standalone_source_id"] = "parent"
     expected["atlas-000"]["lock_version"] += 1
     await verify(database_engine, expected)
     await other.close()

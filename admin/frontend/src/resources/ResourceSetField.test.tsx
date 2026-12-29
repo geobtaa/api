@@ -222,7 +222,7 @@ async function setupConcurrentEdit() {
       ])}
     />
   );
-  const title = await screen.findByLabelText('Title (required)');
+  const title = await screen.findByLabelText('Title');
   return { title, refresh, finishRefresh, onSaved };
 }
 

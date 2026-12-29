@@ -76,9 +76,9 @@ it.each([false, true])(
     );
     fireEvent.click(await screen.findByRole('link', { name: 'New Resource' }));
     const input = await screen.findByRole('textbox', {
-      name: 'Resource ID (required)',
+      name: 'Resource ID',
     });
-    expect(input).toBeRequired();
+    expect(input).not.toBeRequired();
     await screen.findByRole('option', { name: 'County Maps (maps)' });
     expect(
       screen.queryByRole('option', { name: /Retired maps/ })
@@ -87,7 +87,7 @@ it.each([false, true])(
       assigned ? 'maps' : ''
     );
     fireEvent.change(input, { target: { value: 'new' } });
-    fireEvent.change(screen.getByLabelText('Title (required)'), {
+    fireEvent.change(screen.getByLabelText('Title'), {
       target: { value: 'Atlas' },
     });
     fireEvent.change(screen.getByLabelText('Description'), {
@@ -121,13 +121,13 @@ it('preserves a draft when navigation is cancelled and permits clearing the init
   fireEvent.change(screen.getByLabelText('Managing Set (optional)'), {
     target: { value: '' },
   });
-  fireEvent.change(screen.getByLabelText('Title (required)'), {
+  fireEvent.change(screen.getByLabelText('Title'), {
     target: { value: 'County map' },
   });
   fireEvent.click(screen.getByRole('link', { name: '← Resources' }));
   expect(await screen.findByRole('dialog')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
-  expect(screen.getByLabelText('Title (required)')).toHaveValue('County map');
+  expect(screen.getByLabelText('Title')).toHaveValue('County map');
   expect(screen.getByLabelText('Managing Set (optional)')).toHaveValue('');
 });
 

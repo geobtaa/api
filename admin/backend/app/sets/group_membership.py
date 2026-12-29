@@ -102,6 +102,7 @@ async def associate_selection(engine, actor, selection_id, command, key, softwar
                     select(
                         resources.c.id,
                         resources.c.set_id,
+                        resources.c.standalone_source_id,
                         resources.c.lock_version,
                         resources.c.import_id,
                         resources.c.created_by_actor_id,
@@ -142,6 +143,11 @@ async def associate_selection(engine, actor, selection_id, command, key, softwar
                 .where(selected(resources.c.id, ids))
                 .values(
                     set_id=target,
+                    standalone_source_id=None
+                    if target
+                    else select(sets.c.source_id)
+                    .where(sets.c.set_id == resources.c.set_id)
+                    .scalar_subquery(),
                     lock_version=resources.c.lock_version + 1,
                     updated_at=func.clock_timestamp(),
                 )
@@ -167,11 +173,13 @@ async def associate_selection(engine, actor, selection_id, command, key, softwar
                         {
                             "resource_id": row["id"],
                             "set_id": target,
-                            "source_id": roots[target]["source_id"] if target else None,
+                            "source_id": roots[target or row["set_id"]]["source_id"],
                             "lock_version": row["lock_version"] + 1,
                         },
                         row["set_id"],
-                        roots[row["set_id"]]["source_id"] if row["set_id"] else None,
+                        roots[row["set_id"]]["source_id"]
+                        if row["set_id"]
+                        else row["standalone_source_id"],
                         None,
                         uuid5(event_scope, row["id"]),
                         key,

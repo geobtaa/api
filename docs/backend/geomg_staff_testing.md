@@ -140,3 +140,52 @@ it to the smallest failing example, confirm it fails before the fix, and
 add it as a permanent named regression. Track which workflows, roles,
 selection sizes and recovery paths ran. A high pass count can hide a missing
 workflow.
+
+## Resource profile v2
+
+The 63 rows in `admin/backend/contracts/resource_profile.json` follow the
+GeoBTAA Resource Metadata Profile v2 in field order. The editor, validation,
+bulk operations and CSV exchange use this registry. When changing it, run
+`make -C admin backend-test`, `make -C admin frontend-test` and the browser
+journeys above. The focused checks are in `tests/test_resource_profile.py`,
+`tests/test_sets.py`, `ResourceEditor.test.tsx` and `Sets.test.tsx`.
+
+- A new manual draft can generate its ID. CSV uses explicit IDs for matching.
+  A blank title stays empty. Only Title and Resource Class gate publication.
+  Missing OGM fields appear as export warnings. A legacy published record
+  may keep existing gaps when unrelated metadata changes.
+- A Set editor needs Set update and Source use permissions to change the
+  parent. Resources in that Set immediately use the new parent. Removing a
+  Set preserves the current Source. For standalone Resources, use the
+  Source picker or a CSV with `id,source_id`. Use `(none)` to remove the
+  Source. An explicit Source must match a supplied Set.
+- Standard CSV uses technical names. The final two columns support stale
+  edit checks and reversible formula escaping. Lists use JSON arrays except
+  for pipe-separated year ranges. Omitted columns preserve fields. Blank
+  editable metadata cells clear existing values. A blank association cell
+  keeps the current assignment. Select the destination Set when creating
+  new managed records. The legacy GEOMG export retains readable headings.
+- Import Distributions through the separate distribution workflow. In the
+  Distributions group, Access Links CSV uses `institution_code,access_url`
+  for one Resource at a time. Review replacement rows and save the edit.
+  Neither related table is included in standard Resource export.
+- The ISO 639-2 lookup in `contracts/iso639-2.json` uses the bibliographic
+  code, alternative code and English names from the
+  [Library of Congress table](https://www.loc.gov/standards/iso639-2/php/code_list.php).
+  Resource Class and Theme use the [Aardvark vocabularies](https://opengeometadata.org/ogm-aardvark/).
+
+### Compatibility and review items
+
+The editor opens on Description and keeps association and publication
+commands available across groups. System dates and language labels are
+read-only. Creation defaults do not repair older records. Existing explicit
+years and centroids take precedence over new derivations. Legacy retired
+records and older ID formats remain supported. The new manual ID form
+requires URL-safe values. Legacy intake continues to accept historical IDs.
+
+The OGM preview converts a single year range and preserves multiple ranges
+pending agreement on the mapping. Suggestions use a bounded sample of
+visible catalog values. The mediator suggestions are not an authoritative
+institution roster. Self-references are flagged. Unresolved relationship
+IDs remain available for review in Relationships. Do not treat a successful
+save as certification of a complete OGM export.

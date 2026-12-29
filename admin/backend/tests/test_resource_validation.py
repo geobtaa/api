@@ -13,7 +13,7 @@ from app.resources.validation import normalize, object_pairs
         {"id": None},
         {"id": "\n"},
         {"id": "x" * 513},
-        {"dct_title_s": " "},
+        {"gbl_resourceClass_sm": "Maps"},
         {"gbl_suppressed_b": "false"},
         {"dct_description_sm": None},
         {"gbl_indexYear_im": [True]},
@@ -43,9 +43,9 @@ def test_draft_metadata_preserves_evidence_and_normalizes_timestamp():
     )
     assert not errors
     assert values["gbl_mdModified_dt"].hour == 0
-    assert "b1g_adminNote_sm" not in values and "unexpected" not in values
+    assert values["b1g_adminNote_sm"] == ["staff legacy"] and "unexpected" not in values
     assert any("publication schema" in warning for warning in warnings)
-    assert len(warnings) >= 3
+    assert len(warnings) >= 2
     with pytest.raises(ValueError):
         object_pairs([("x", 1), ("x", 2)])
 

@@ -37,8 +37,12 @@ def query(actor, names, q, set_id, filters, ids):
         elif name == "distributions":
             value = func.coalesce(cast(links, Text), "[]")
         else:
-            column = sets.c.source_id if name == "source_id" else resources.c[name]
-            if friendly and isinstance(column.type, ARRAY):
+            column = (
+                func.coalesce(sets.c.source_id, resources.c.standalone_source_id).label("source_id")
+                if name == "source_id"
+                else resources.c[name]
+            )
+            if (friendly or name == "gbl_dateRange_drsim") and isinstance(column.type, ARRAY):
                 joined = func.array_to_string(column, "|")
                 # JSON is a lossless fallback for values ambiguous in v1's pipe notation.
                 flattened = func.array_to_string(column, "")

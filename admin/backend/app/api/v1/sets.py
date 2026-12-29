@@ -52,6 +52,7 @@ async def contract(actor: Reader):
         "activity_types": get_args(ActivityType),
         "activity_read": service.HISTORY in actor.permissions,
         "workflow_read": "workflows:read" in actor.permissions,
+        "change_source": {service.UPDATE, service.SOURCE_USE}.issubset(actor.permissions),
         "representative_update": {service.UPDATE, "resources:read"}.issubset(actor.permissions),
         "fields": SetCreate.model_json_schema()["properties"],
         "states": ["active", "inactive"]

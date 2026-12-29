@@ -120,6 +120,7 @@ resources = Table(
     Column("import_id", String),
     Column("lifecycle_id", Uuid, ForeignKey("lifecycles.lifecycle_id")),
     Column("set_id", String(128), ForeignKey("sets.set_id")),
+    Column("standalone_source_id", String(128), ForeignKey("sources.source_id")),
     Column("legacy_source_id", String(128), ForeignKey("sources.source_id")),
     Index("resources_legacy_source_id", "legacy_source_id"),
     Index(

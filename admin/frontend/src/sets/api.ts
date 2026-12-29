@@ -37,6 +37,7 @@ export const activityDateLabels = {
 } as const;
 
 export type SetContract = {
+  change_source?: boolean;
   can_delete?: boolean;
   can_publish?: boolean;
   create: boolean;

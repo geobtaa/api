@@ -129,7 +129,7 @@ async def test_catalog_create_export_edit_replay_and_scope(api):
     _, invalid = await preview(
         client, SET, "update", "set_id,source_id,lock_version,title\nMaps,Other,2,X"
     )
-    assert "immutable" in invalid["items"][0]["errors"][0]
+    assert "Source not found" in invalid["items"][0]["errors"][0]
     _, invalid = await preview(client, SET, "create", "set_id,source_id,title\nOther,missing,X")
     assert invalid["ready"] == 0
     actors[0] = replace(staff, permissions=staff.permissions - {"sources:update"})
@@ -243,7 +243,7 @@ async def test_assignment_from_resource_detail_reconciles_only_its_intake_row(ap
 
 async def test_intake_save_edit_assign_and_replay(api, database_engine):
     client, actors, scope, _ = await seed(api)
-    source = "ID,Title,Code\nnew-row,New draft,Legacy\neditor/test,Existing,\nother,Second,\nbad,,"
+    source = "ID,Title,Code\nnew-row,New draft,Legacy\neditor/test,Existing,\nother,Second,\nbad, ,"
     unscoped, report = await preview(client, RESOURCE, "create", source)
     assert report["ready"] == 2
     assert [r["outcome"] for r in report["items"]] == ["create", "skipped", "create", "invalid"]
@@ -347,13 +347,13 @@ async def test_legacy_template_and_draft_defaults(api):
     body, report = await preview(client, RESOURCE, "create", source, set_id=scope["set_id"])
     assert report["ready"] == 4
     row = report["items"][0]
-    assert row["changes"]["gbl_mdVersion_s"]["after"] == "Aardvark"
+    assert row["changes"]["gbl_resourceClass_sm"]["after"] == ["Other"]
     assert "gbl_mdVersion_s" not in row["supplied_fields"]
-    assert "For publication, supply: Access Rights, Description" in row["warnings"]
+    assert not any(w.startswith("For publication") for w in row["warnings"])
     assert not any("Missing publication-schema" in w for w in row["warnings"])
     await apply(client, RESOURCE, body)
     saved = (await client.get(BASE + "/sample-0")).json()
-    assert saved["metadata"]["gbl_mdVersion_s"] == "Aardvark"
+    assert "gbl_mdVersion_s" not in saved["metadata"]
     assert "gbl_mdVersion_s" not in saved["source_record"]
     assert saved["source_record"]["geomg_v1_source"]["Code"] == "Old"
     assert saved["metadata"]["b1g_code_s"] == "Old"
@@ -735,7 +735,12 @@ async def test_csv_validates_publication_against_final_metadata_and_rechecks_acc
     _, denied = await preview(client, RESOURCE, None, publish)
     assert "permission" in str(denied["items"][0]["errors"])
     actors[0] = replace(staff, permissions=staff.permissions | {"resources:edit-published"})
-    _, invalid = await preview(client, RESOURCE, None, publish + "\nnew,unknown")
+    _, invalid = await preview(
+        client,
+        RESOURCE,
+        None,
+        "ID,Resource Class,Publication State\neditor/test,,published\nnew,,unknown",
+    )
     assert invalid["ready"] == 0
     assert "Before publishing" in str(invalid["items"][0]["errors"])
     assert "Publication State" in str(invalid["items"][1]["errors"])
@@ -755,14 +760,13 @@ async def test_csv_validates_publication_against_final_metadata_and_rechecks_acc
     assert set(plan["items"][0]["clear_fields"]) == {
         "schema_provider_s",
         "dct_license_sm",
-        "b1g_language_sm",
     }
     await apply(client, RESOURCE, body)
     saved = next(csv.DictReader(io.StringIO((await client.get(RESOURCE + "/export")).text)))
-    assert saved["publication_state"] == "published"
-    assert saved["schema_provider_s"] == saved["dct_license_sm"] == saved["b1g_language_sm"] == ""
+    assert saved["b1g_publication_state_s"] == "published"
+    assert saved["schema_provider_s"] == saved["dct_license_sm"] == ""
     # Removing a required field is allowed when unpublishing in the same row.
-    source = "ID,Language,Publication State\neditor/test,,unpublished"
+    source = "ID,Resource Class,Publication State\neditor/test,,unpublished"
     body, plan = await preview(client, RESOURCE, None, source)
     assert plan["ready"] == 1
     await apply(client, RESOURCE, body)
@@ -865,7 +869,7 @@ async def test_csv_rejects_blocked_state_changes_without_applying_metadata(api, 
     client, actors, _, _ = await seed(api)
     actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
     async with database_engine.begin() as db:
-        await db.execute(update(resources).values(gbl_suppressed_b=True))
+        await db.execute(update(resources).values(gbl_suppressed_b=True, gbl_resourceClass_sm=None))
     source = (
         "ID,Title,Publication State\neditor/test,Do not save,published\n"
         "unassigned,No Set,retired\nready,Ready,draft"
@@ -906,8 +910,10 @@ async def test_resource_spreadsheet_reports_restrictions_without_exposing_hidden
     _, denied = await preview(client, RESOURCE, None, source)
     assert "permission" in str(denied["items"][0]["errors"])
     actors[0] = replace(staff, permissions=staff.permissions | {"resources:edit-published"})
-    _, removing = await preview(client, RESOURCE, None, "ID,Title,Description\neditor/test,Edited,")
-    assert "Description" in str(removing["items"][0]["errors"])
+    _, removing = await preview(
+        client, RESOURCE, None, "ID,Title,Resource Class\neditor/test,Edited,"
+    )
+    assert "Resource Class" in str(removing["items"][0]["errors"])
     assert removing["ready"] == 0
     body, plan = await preview(client, RESOURCE, None, source)
     assert plan["ready"] == 1
@@ -947,7 +953,7 @@ async def test_default_resource_import_respects_create_and_update_grants(api):
 
 async def test_default_scoped_import_can_replay_partial_success(api):
     client, _, scope, _ = await seed(api)
-    source = "ID,Title\nnew-map,New map\neditor/test,Edited\nbad,"
+    source = "ID,Title\nnew-map,New map\neditor/test,Edited\nbad, "
     body, planned = await preview(client, RESOURCE, None, source, set_id=scope["set_id"])
     assert [r["outcome"] for r in planned["items"]] == ["create", "update", "invalid"]
     key = uuid4()
@@ -986,14 +992,14 @@ async def test_blank_cells_clear_existing_fields_and_omit_new_values(api):
     record = next(r for r in exported if r["id"] == "editor/test")
     assert record["set_id"] == scope["set_id"]
     assert record["schema_provider_s"] == record["dct_description_sm"] == ""
-    assert record["distributions"] == "[]"
+    assert "distributions" not in record
     assert record["gbl_indexYear_im"] == "[1900]"
     assert all("__clear" not in column for column in record)
     _, repeated = await preview(client, RESOURCE, None, source)
     assert [r["outcome"] for r in repeated["items"]] == ["unchanged", "unchanged"]
 
     _, invalid = await preview(client, RESOURCE, None, "ID,Title\neditor/test,")
-    assert invalid["items"][0]["errors"] == ["Title cannot be cleared"]
+    assert invalid["items"][0]["changes"]["dct_title_s"]["after"] is None
 
 
 async def test_csv_move_rechecks_access_and_set_versions_and_records_both_sides(

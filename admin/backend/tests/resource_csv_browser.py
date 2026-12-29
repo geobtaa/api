@@ -53,13 +53,13 @@ async def test_resource_csv_workflow(page: Page, set_fixture, database_engine, t
             for rid, state in zip(ids, states, strict=True):
                 writer.writerow(
                     {
-                        "ID": rid,
-                        "Title": f"{label} {rid}",
-                        "Description": "Synthetic, temporary import check",
-                        "Language": "eng",
-                        "Access Rights": "Public",
-                        "Metadata Version": "Aardvark",
-                        "Publication State": state,
+                        "id": rid,
+                        "dct_title_s": f"{label} {rid}",
+                        "dct_description_sm": '["Synthetic, temporary import check"]',
+                        "dct_language_sm": '["eng"]',
+                        "dct_accessRights_s": "Public",
+                        "gbl_resourceClass_sm": '["Maps"]',
+                        "b1g_publication_state_s": state,
                     }
                 )
         return path
@@ -192,7 +192,7 @@ async def test_move_published_resources_out_of_deleted_set(
 
     async def export_rows():
         async with page.expect_download() as download:
-            await page.get_by_role("link", name="Export filtered CSV").click()
+            await page.get_by_role("link", name="Export legacy CSV").click()
         path = await (await download.value).path()
         with path.open(encoding="utf-8-sig", newline="") as file:
             return list(csv.DictReader(file))

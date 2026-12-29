@@ -261,7 +261,7 @@ it('exports all filtered results or selected IDs and clears selection on page ch
     screen.getByRole('link', { name: 'Export filtered CSV' })
   ).toHaveAttribute(
     'href',
-    '/api/v1/admin/resources/csv/export?set_id=source-1&q=Map&format=geomg'
+    '/api/v1/admin/resources/csv/export?set_id=source-1&q=Map&format=technical'
   );
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/1' }));
   fireEvent.click(screen.getByRole('button', { name: 'Bulk Actions' }));
@@ -269,7 +269,7 @@ it('exports all filtered results or selected IDs and clears selection on page ch
     screen.getByRole('link', { name: 'Export selected CSV' })
   ).toHaveAttribute(
     'href',
-    '/api/v1/admin/resources/csv/export?format=geomg&ids=map%2F1&q=Map&set_id=source-1'
+    '/api/v1/admin/resources/csv/export?format=technical&ids=map%2F1&q=Map&set_id=source-1'
   );
   fireEvent.click(
     screen.getByRole('checkbox', { name: 'Select all Resources on this page' })

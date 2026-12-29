@@ -201,7 +201,7 @@ async def step(engine, job_id, token, resolve_actor):
                         {"url": link["url"], "label": link["label"]}
                     )
                 record["dct_references_s"] = json.dumps(references)
-                _, _, errors, warnings = normalize(record)
+                _, _, errors, warnings = normalize(record, old={})
                 disposition = "invalid" if errors else "unchanged"
                 details = {"errors": errors, "warnings": warnings, "validation_scope": "draft"}
             await connection.execute(

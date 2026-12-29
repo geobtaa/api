@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { loadImportSets, type SetRecord } from '../sets/api';
+import { SourcePicker } from '../sources/SourcePicker';
 import { Load } from '../sources/SourceBrowse';
 import {
   ActionButton,
@@ -64,6 +65,7 @@ function CreateForm({
 }) {
   const navigate = useNavigate();
   const command = useCommand();
+  const [sourceId, setSourceId] = useState<string | null>(null);
   const [setId, setSetId] = useState(initialSet);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -77,6 +79,7 @@ function CreateForm({
           title: fields.get('title'),
           description: String(fields.get('description') ?? '').trim() || null,
           set_id: setId || null,
+          ...(!setId && sourceId ? { source_id: sourceId } : {}),
         }
       );
       navigate(resourcePath(result.id), { replace: true });
@@ -97,12 +100,16 @@ function CreateForm({
       <fieldset disabled={command.busy}>
         <div className={ui.fieldGrid}>
           <label className={ui.field}>
-            Resource ID (required)
-            <TextInput name="id" required maxLength={512} />
+            Resource ID
+            <TextInput
+              name="id"
+              placeholder="Generated if blank"
+              maxLength={512}
+            />
           </label>
           <label className={ui.field}>
-            Title (required)
-            <TextInput name="title" required maxLength={10000} />
+            Title
+            <TextInput name="title" placeholder="Untitled" maxLength={10000} />
           </label>
           <label className={`${ui.field} md:col-span-2`}>
             Description
@@ -116,6 +123,15 @@ function CreateForm({
             />
           )}
         </div>
+        {canChooseSet && !setId && (
+          <SourcePicker
+            canRead
+            canUse
+            saved={null}
+            value={sourceId}
+            change={setSourceId}
+          />
+        )}
         <div className={ui.actions}>
           <ActionButton className={ui.primary} type="submit">
             {command.busy ? 'Creating draft…' : 'Create draft'}

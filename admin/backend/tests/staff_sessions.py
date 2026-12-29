@@ -80,6 +80,7 @@ class Session:
             row = self.rows[rid]
             if "set_id" in fields:
                 assert row["set_id"] != fields["set_id"]
+                row["standalone_source_id"] = None if fields["set_id"] else "parent"
                 self.events += int(row["set_id"] is not None) + int(fields["set_id"] is not None)
             if not url.endswith("/set"):
                 self.events += 1
@@ -123,7 +124,9 @@ class Session:
             assert data["Description"] == "|".join(row["dct_description_sm"])
             assert data["Subject"] == "|".join(row["dct_subject_sm"])
             assert data["Set ID"] == (row["set_id"] or "")
-            assert data["Source ID"] == ("parent" if row["set_id"] else "")
+            assert data["Source ID"] == (
+                "parent" if row["set_id"] else row["standalone_source_id"] or ""
+            )
             assert data["Publication State"] == row["publication_state"]
             assert data["Lock Version"] == str(row["lock_version"])
         return rows

@@ -75,7 +75,7 @@ DATE_FACETS = {"last_harvested", "date_accessioned", "date_retired", "date_creat
 
 def facet_column(field):
     if field == "source":
-        return sets.c.source_id
+        return func.coalesce(sets.c.source_id, resources.c.standalone_source_id).label("source_id")
     if field == "imports":
         local_import = (
             select(cast(evidence.c.import_id, String))

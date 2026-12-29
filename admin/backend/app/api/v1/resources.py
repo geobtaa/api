@@ -189,9 +189,9 @@ async def commit(
     operation_id="resources_editor_contract",
     summary="Get Resource editor contract",
 )
-async def editor_contract(actor: Reader):
+async def editor_contract(actor: Reader, database: Database):
     """Server-owned labels, field types, groups, vocabularies, and edit capability."""
-    return editor.contract(actor)
+    return await editor.suggested_contract(database, actor)
 
 
 @router.get(

@@ -68,7 +68,7 @@ class Catalog:
 
     @property
     def editable(self):
-        return [k for k in self.edit.model_fields if k != "lock_version"]
+        return [k for k in self.edit.model_fields if k not in {"lock_version", "source_id"}]
 
     def columns(self):
         ids = [self.id_field, "source_id"] if self.name == "sets" else [self.id_field]
@@ -221,7 +221,9 @@ async def plan(connection, spec, actor, command, *, lock=False):
                 if not old:
                     raise ValueError("Record missing or unavailable")
                 if spec == SETS and raw.get("source_id") and raw["source_id"] != old["source_id"]:
-                    raise ValueError("A Set's Source ID is immutable")
+                    set_service.authorize(actor, set_service.SOURCE_USE)
+                    await source_service.get_source(connection, actor, raw["source_id"])
+                    fields["source_id"] = raw["source_id"]
                 version = raw.get("lock_version") or ""
                 if not version.isascii() or not version.isdigit() or int(version) < 1:
                     raise ValueError("Export the catalog and keep its lock_version column")

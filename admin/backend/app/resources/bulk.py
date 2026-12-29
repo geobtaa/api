@@ -3,6 +3,7 @@
 from collections import defaultdict
 from uuid import uuid4, uuid5
 
+from fastapi.encoders import jsonable_encoder
 from pydantic import ValidationError
 from sqlalchemy import ARRAY, bindparam, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -15,6 +16,7 @@ from app.persistence import actors
 from app.resources import editor, selections
 from app.resources.bulk_models import actions, executions, items, results
 from app.resources.models import resources
+from app.resources.profile import stored_value
 from app.resources.projection import queue_projections
 from app.resources.schemas import ResourceUpdate
 from app.resources.search import resource_visible
@@ -127,8 +129,6 @@ def edit_fields(command):
         raise DomainError(422, "invalid_fields", "Choose one or more editable metadata fields")
     if len(fields) != sum(map(len, operations)):
         raise DomainError(422, "ambiguous_clear", "Choose only one operation per field")
-    if "dct_title_s" in command.clear_fields:
-        raise DomainError(422, "required_field", "Title cannot be cleared")
     # Validate operands before applying them. A bad removal could otherwise be a silent no-op.
     operands = command.append_values | command.remove_values
     for name, entries in operands.items():
@@ -171,6 +171,7 @@ def replacements(row, command):
 def preview_item(row, command, actor):
     status = ineligible(row, actor)
     changes = {}
+    warnings = []
     if status is None:
         if command is None:
             # Revert the exact stored version, including legacy values and null vs empty lists.
@@ -185,6 +186,7 @@ def preview_item(row, command, actor):
                     replacements(row, command),
                     [],
                     allowed_states=("draft", "published"),
+                    warnings=warnings,
                 )
                 changes = {
                     name: {"before": row[name], "after": value} for name, value in values.items()
@@ -203,7 +205,8 @@ def preview_item(row, command, actor):
         resource_id=row["resource_id"],
         set_id=row["set_id"],
         before_version=row["expected"],
-        changes=changes,
+        changes=jsonable_encoder(changes),
+        warnings=sorted(set(warnings)) if status == "ready" else [],
         status=status,
     )
 
@@ -261,7 +264,23 @@ async def preview(engine, actor, key, *, command=None, reverts=None):
                     409, "idempotency_conflict", "Request key already used for another preview"
                 )
             return {"id": previous["id"]}
-        columns = sorted(set(fields) | {"dct_title_s"}) if command else []
+        columns = (
+            sorted(
+                set(fields)
+                | {
+                    "dct_title_s",
+                    "b1g_language_sm",
+                    "dcat_centroid",
+                    "gbl_indexYear_im",
+                    "gbl_resourceClass_sm",
+                    "dct_accessRights_s",
+                    "b1g_dateAccessioned_dt",
+                    "b1g_dateRetired_dt",
+                }
+            )
+            if command
+            else []
+        )
         stream = await conn.stream(current_rows(query.subquery(), actor, columns))
         async for chunk in stream.mappings().partitions(CHUNK):
             await conn.execute(
@@ -284,7 +303,7 @@ async def write_chunk(conn, action, chunk, actor, software_version):
             groups[tuple(sorted(changes))].append(
                 {
                     "target_id": row["resource_id"],
-                    **{"value_" + k: v["after"] for k, v in changes.items()},
+                    **{"value_" + k: stored_value(k, v["after"]) for k, v in changes.items()},
                 }
             )
             events.append(
@@ -384,6 +403,13 @@ async def detail(engine, actor, action_id, offset, limit):
                 .group_by(state)
             )
             totals = dict((await conn.execute(total_query)).all())
+            messages = (
+                select(func.jsonb_array_elements_text(items.c.warnings).label("message"))
+                .where(items.c.action_id == action_id)
+                .subquery()
+            )
+            counts = select(messages.c.message, func.count()).group_by(messages.c.message)
+            warnings = dict((await conn.execute(counts)).all())
             query = (
                 select(
                     items.c.resource_id,
@@ -401,6 +427,7 @@ async def detail(engine, actor, action_id, offset, limit):
             return {
                 **action,
                 "totals": totals,
+                "warnings": warnings,
                 "total": sum(totals.values()),
                 "offset": offset,
                 "limit": limit,

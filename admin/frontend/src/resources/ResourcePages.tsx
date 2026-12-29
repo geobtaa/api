@@ -106,10 +106,20 @@ export function ResourceList() {
             <a
               className={ui.secondary}
               href={appUrl(
-                `${resourceBase}/csv/export?${new URLSearchParams({ ...scope, q, format: 'geomg' })}`
+                `${resourceBase}/csv/export?${new URLSearchParams({ ...scope, q, format: 'technical' })}`
               )}
             >
               Export filtered CSV
+            </a>
+            <a
+              className={ui.textAction}
+              href={appUrl(
+                resourceBase +
+                  '/csv/export?' +
+                  new URLSearchParams({ ...scope, q, format: 'geomg' })
+              )}
+            >
+              Export legacy CSV
             </a>
           </div>
           {permissions.can_create && (
@@ -476,10 +486,10 @@ function ResourceResults({
                       </span>
                       <Link
                         className="min-w-0 text-base font-semibold leading-snug text-active [overflow-wrap:anywhere] hover:underline sm:truncate"
-                        title={String(metadata.dct_title_s)}
+                        title={String(metadata.dct_title_s || 'Untitled')}
                         to={`${resourcePath(item.id)}${browseParams.size ? `?${browseParams}` : ''}`}
                       >
-                        {String(metadata.dct_title_s)}
+                        {String(metadata.dct_title_s || 'Untitled')}
                       </Link>
                       <PublicationBadge
                         state={item.publication_state}
@@ -660,7 +670,7 @@ function ResourceRecord({ id }: { id: string }) {
       <header className="mb-4 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div className="min-w-0 flex-1 basis-80">
           <h1 className="mb-2 [overflow-wrap:anywhere]">
-            {String(item.metadata.dct_title_s)}
+            {String(item.metadata.dct_title_s || 'Untitled')}
           </h1>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <span className={`${ui.code} !m-0`}>{item.id}</span>

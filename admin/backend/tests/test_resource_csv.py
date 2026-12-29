@@ -102,7 +102,7 @@ async def test_csv_round_trip_selective_updates_and_retry(api, database_engine):
         (["dct_description_sm"], ["null"], "invalid"),
         (["dct_description_sm"], ["bad JSON"], "invalid"),
         (["gbl_georeferenced_b"], ["0"], "invalid"),
-        (["dct_title_s__clear"], ["true"], "invalid"),
+        (["dct_title_s__clear"], ["true"], "update"),
         (
             ["distributions"],
             ['[{"distribution_type_id":999,"url":"https://example.org"}]'],
@@ -135,7 +135,7 @@ async def test_csv_create_validation_export_scope_and_formula_encoding(api):
             '[{"distribution_type_id":7,"url":"https://example.org/file","label":"File"}]',
         ],
         ["editor/test", "Existing", "", ""],
-        ["invalid", "", "", ""],
+        ["invalid", "", "bad array", ""],
     )
     body, plan = await preview(client, scope, source, "create")
     assert [row["outcome"] for row in plan["items"]] == ["create", "skipped", "invalid"]
