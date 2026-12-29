@@ -71,7 +71,7 @@ def query(actor, names, q, set_id, filters, ids):
 def safe_text(value):
     return case(
         (
-            func.left(value, 1).in_(["=", "+", "-", "@", "\t", "\r", "\n", "'"]),
+            func.left(value, 1).in_(csv_format.ESCAPED_PREFIXES),
             literal("'") + value,
         ),
         else_=value,

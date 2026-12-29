@@ -83,8 +83,7 @@ async def source_candidates(
 
     Requires human staff Resource read/associate, Set read, and Source read.
     Source ID is derived from the current managing Set.
-    b1g_code_s falls back to the string value in immutable import evidence only when the
-    relational code is null. No other evidence is exposed. Pass next_cursor as after;
+    b1g_code_s is the current editable Resource Code. Pass next_cursor as after;
     pages are live reads, not a snapshot. Set reassignment rechecks scope and versions.
     """
     return await source_linking.candidates(database, actor, after, limit, set_id)
@@ -359,8 +358,8 @@ async def csv_preview(command: CsvRequest, actor: Importer, database: Database):
     from deleted Sets. Both Sets must be in scope and resources:associate is required.
     Source ID, when present, must match the destination Set's Source.
     An exported Lock Version is honored, otherwise preview pins the version.
-    Resource files require the full template or GBL Admin primary export header. A missing column
-    rejects the entire file. On updates, blank editable cells clear their fields.
+    Resource files require ID and a nonblank Title for new records. Omitted columns preserve
+    existing values. Blank editable metadata cells clear their fields on update.
     Add/replace link modes accept the
     four-column Distribution file and pin current Resource versions at preview.
     """

@@ -183,6 +183,7 @@ it('reports a missing or inaccessible Resource', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'Resource unavailable'
   );
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
 });
 
 it('retains Set scope through search, paging, detail links, and explicit clearing', async () => {

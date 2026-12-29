@@ -19,8 +19,9 @@ PUBLICATION_REQUIRED = (
     - {"schema_provider_s", "dct_license_sm", "b1g_language_sm"}
 )
 TYPES = {item["uri"]: item["id"] for item in VOCABULARY}
-# Administrative legacy values survive solely as import evidence.
+# Staff edit Code as text. It remains optional for publication.
 DESCRIPTIVE_B1G = {
+    "b1g_code_s",
     "b1g_image_ss",
     "b1g_geonames_sm",
     "b1g_language_sm",

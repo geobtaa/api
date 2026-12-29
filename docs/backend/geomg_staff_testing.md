@@ -1,0 +1,142 @@
+# Testing daily GEOMG catalog work
+
+The [December regression checklist](catalog_regression_checklist.md) maps
+each original catalog report to tests or acceptance steps.
+
+Start with a task a curator needs to finish. For example, find 198 maps,
+change publication across pages, correct a spreadsheet that has gone stale,
+move a map and verify the next export. A passing test means the curator can
+finish the task and the saved data agrees with what they saw.
+
+## Run 100 simulated staff sessions
+
+Use Python 3.14, uv and Docker with the admin development dependencies
+installed. Run from the repository root.
+
+```sh
+make -C admin staff-sessions
+make -C admin staff-sessions GEOMG_SEEDS=17,20
+```
+
+The first command runs seeds 1 through 100. The second replays two sessions.
+The suite runs on demand, independently of the browser build and CI. Each
+seed uses a fresh disposable PostgreSQL schema. The tests call the admin API
+in process with injected staff identities. They exercise authorization and
+persistence but skip login, browser controls, the public index and network
+latency. Sessions simulate workflows without measuring simultaneous-user load.
+
+One action is one task from the staff member's point of view, such as a
+previewed CSV update or a bulk edit followed by undo. Each session shuffles
+19 tasks and finishes with a checked export. Setup, verification requests,
+the second actor's edit and retries do not count as separate tasks.
+
+| Case | Coverage |
+| --- | --- |
+| Every session | Search across pages and for zero matches, export a saved selection, edit a title, change publication and recover from a conflicting edit |
+| Every fifth seed | Use the standard catalog editor grants. Recover by reloading before changing publication. |
+| Other seeds | Add identity management for a manager. Exercise group publication, Set assignment and removal, bulk subject append and reversal, unchanged CSV preview and spreadsheet updates. |
+| Size | Cycle through 1, 24, 25, 26, 198 and 301 matches plus a control outside the search. The largest case crosses the bulk editor's 250-row chunk boundary. |
+| Conflict | A second identity saves after the first read or preview. Expect a 409 with no extra write. For CSV, inspect the affected row, export fresh data, preserve the colleague's title and reapply the Set change. |
+
+The test checks seeded Resource columns, expected update and association
+event counts and the exact set of queued Resource versions after each save.
+It repeats each Resource write with the original request key and checks the
+receipt and database again. Session output records the seed, role, size,
+ordered tasks and totals. If an assertion fails, replay that seed on the same
+revision and Python version. The last printed task is the one in progress.
+The run stops that session and pytest continues with the next seed.
+
+## Run and replay browser cases
+
+Use Node 24, npm, Python 3.14, uv and Docker. From the repository root, run
+`make -C admin install` for initial setup. Then choose a run.
+
+| Purpose | Command |
+| --- | --- |
+| Fixed regression suite, including the 198 matches from issue #614 | `make -C admin e2e` |
+| Exercise 26, 49, 50, 51 and 198 matches in one build | `make -C admin e2e GEOMG_SEEDS=616,615,621,617,614` |
+| Replay a failure from seed 621 | `make -C admin e2e GEOMG_SEEDS=621` |
+
+The seed list replaces the default seed. Fixed browser cases still run.
+The GEOMG Admin CI job runs seed 614 and a second seed from the pull request
+number or workflow run number. A rerun of the same job keeps its seeds.
+Failures include the seed in the pytest case name and the actions in captured
+output. Replay at the same revision with the same Python version.
+
+Playwright signs in to the built app mounted at `/admin/`. Each case uses
+a temporary account and an isolated schema in local `geomg_test`. The browser
+blocks requests outside the mounted test app. Use synthetic data only.
+`make -C admin test-db-down` stops the disposable database.
+
+### Browser coverage
+
+- In `admin/backend/tests/staff_browser.py`, every seed exercises one checked
+  record, the first page and all search matches. The order, publication targets,
+  starting versions, Set membership, publication mix and individual record
+  vary. Every browser catalog includes two Sets, standalone and suppressed Resources,
+  all four publication states and a record outside the search.
+- Each selection must export exactly the intended IDs, including those
+  ineligible for publication. The menu must explain exclusions. After each
+  save the visible badge must agree before and after reload. An independent
+  expected catalog checks every ID, assignment, state, version, deletion flag,
+  suppression flag, Code and seeded descriptive fields in PostgreSQL.
+  Retired records and records already in the target state keep their versions.
+- The manager reuses a stale export. The preview must explain the conflict
+  and disable Apply. A fresh export must let the manager change the title and
+  Set in one revision. The test compares every exported cell by ID afterward.
+- A second tab removes a Resource from its Set after the first tab saves a
+  selection. The bulk move must identify and skip that Resource, preserve the
+  new assignment and update only eligible rows. Both tabs share one login.
+- A local catalog editor publishes one Resource and then all eligible
+  matches. A partial CSV upload changes a Set, a Code with leading zeros and
+  a title starting with an apostrophe. The test checks that other values
+  survive. The two-tab conflict test also uses the standard editor grants.
+- [Fixed CSV journeys](geomg_publication.md#run-the-csv-and-staff-browser-tests-locally)
+  exercise creation, Distribution links, duplicate IDs, unchanged reimports,
+  deletion and recovery from a deleted Set.
+
+This suite checks the admin app, API and database. The local schema has no
+Geoportal worker. A successful save does not prove that public search or
+detail has caught up.
+
+### Test recovery from an interruption
+
+Each browser seed also runs seven cases in `admin/backend/tests/staff_recovery.py`.
+The seed varies the records, Set membership and publication mix. Every seed
+exercises every fault so a rare interruption stays covered.
+
+| Interruption | Expected recovery |
+| --- | --- |
+| Temporary failure fetching Sets or Resource detail | Retry on the same screen. Preserve pasted CSV and Set scope or return to the filtered search. |
+| Temporary failure previewing or applying CSV | Keep the spreadsheet. Retry and verify exactly one update. |
+| Temporary failure fetching group publication counts | Reopen Bulk Actions and publish the original selection. |
+| Lost response after a CSV import or group publication committed | Repeat the action. Compare the saved catalog after the first commit and after retry, including versions and untouched records. |
+
+The browser intercepts one request on the local test server. For temporary
+failures it returns HTTP 503 before the handler runs. For lost responses it
+waits for the real save to succeed, then drops the response. Each test
+checks that the interruption actually occurred. Use the browser replay
+command above with the failing seed to reproduce it.
+
+## Extend coverage in order of risk
+
+Use the following as a proposed backlog. Validate priorities with a short
+walkthrough of each curator's last ordinary batch and last blocked batch.
+Record the steps, permissions, approximate sizes and expected outcome without
+copying staff files. Keep different roles separate even when the steps match.
+
+| Next journey | Conditions to vary | What must hold |
+| --- | --- | --- |
+| Edit a Resource and return to the search | Unsaved fields, Set change, back navigation, two staff sessions | Keep the draft and filters. On conflict, show the newer version and allow recovery without overwriting it. |
+| Bulk edit, preview, apply and revert | Append or remove subjects, mixed eligibility, later edit by another user | Preserve list order and unrelated values. Preview counts match the save. Revert leaves newer edits intact. |
+| Import a mixed spreadsheet | Blank versus omitted fields, duplicate IDs, stale and valid rows together, retry after lost response | Report the affected IDs and recovery step. Apply each ready row once. Verify the next export and Activity. |
+| Organize a collection | Create a Source and Sets, reassign records, add or correct review and harvest entries | Preserve IDs, derive the correct Source, update counts and dates, and keep history accessible. |
+| Confirm public visibility in a separate local integration test | Published, unlisted, suppressed, deleted, slow indexing | Check ordinary search, exact import ID, direct detail and sitemap against the [publication rules](geomg_publication.md). |
+
+## Turn a failure into a regression
+
+When a blocker appears, preserve the seed, role and action sequence. Reduce
+it to the smallest failing example, confirm it fails before the fix, and
+add it as a permanent named regression. Track which workflows, roles,
+selection sizes and recovery paths ran. A high pass count can hide a missing
+workflow.

@@ -1,6 +1,6 @@
 """GEOMGv1 primary column names, in the supplied export's order.
 
-Publication State is editable. Other legacy administrative columns are source evidence.
+Code and Publication State are editable. Other legacy administration stays in evidence.
 """
 
 PRIMARY = {
@@ -69,11 +69,11 @@ EVIDENCE = {
     "Deprioritized",
     "Mediator",
     "Access",
-    "Code",
     "Tags",
     "Admin Note",
 }
 EXTRA = {
+    "Code": "b1g_code_s",
     "Publication State": "publication_state",
     "Source ID": "source_id",
     "Metadata Version": "gbl_mdVersion_s",
@@ -93,6 +93,8 @@ def field_name(label):
         return "publication_state"
     if label.endswith("__clear"):
         return ALIASES.get(label[:-7], label[:-7]) + "__clear"
+    if label in LABELS:
+        return label
     return ALIASES.get(label, LEGACY_PUBLICATION_FIELDS.get(label, label))
 
 
@@ -105,28 +107,22 @@ LEGACY_PUBLICATION_FIELDS = {
 }
 
 
-def validate_header(header, template, *, friendly):
-    """Require a complete current template or a complete GBL Admin primary export."""
-    present = set(header)
-    legacy = set(PRIMARY.values()) | EVIDENCE
-    # Exports from before publication editing have no state column.
-    missing_template = set(template) - present - {"publication_state"}
-    missing_legacy = legacy - present
-    if not missing_template or not missing_legacy:
-        return
-    if present & EVIDENCE:
-        missing, format_name = missing_legacy, "GBL Admin export"
-    else:
-        missing, format_name = missing_template, "Resource CSV template"
-    labels = sorted(LABELS.get(name, name) if friendly else name for name in missing)
-    raise ValueError(f"Incomplete {format_name}. Missing columns: {', '.join(labels)}.")
+# Only decode sequences that safe_text can produce. An apostrophe before
+# ordinary text (e.g. '90s) is part of an edited cell, even in a marked export.
+ESCAPED_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n", "'")
+
+
+def decode_cell(value):
+    if len(value) >= 2 and value[0] == "'" and value[1] in ESCAPED_PREFIXES:
+        return value[1:]
+    return value
 
 
 def crosswalk(columns):
     legacy = {label: name for name, label in LEGACY_PUBLICATION_FIELDS.items()}
     rules = {
         "id": "Required Resource ID for create and update",
-        "dct_title_s": "Required title. An empty Title cell is invalid",
+        "dct_title_s": "Required on create. Omit on update to keep the title. Blank is invalid.",
         "lock_version": "Checks for edits since export. Leave blank to use the version at preview.",
         "publication_state": (
             "Also accepts b1g_publication_state_s. Use draft, published, unpublished or retired. "
