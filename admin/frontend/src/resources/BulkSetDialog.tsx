@@ -26,9 +26,21 @@ export function BulkSetDialog({
   const key = useRef<{ target: string | null; key: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // Save the selection as soon as the dialog opens, so Resources a colleague
+  // changes while the picker is open are reported as exclusions, not moved.
+  const selection = useRef<Promise<SavedSelection> | null>(null);
+  const snapshot = useRef(getSelection);
+  function saved() {
+    selection.current ??= snapshot.current().catch((e) => {
+      selection.current = null;
+      throw e;
+    });
+    return selection.current;
+  }
   useEffect(() => {
     const element = dialog.current;
     element?.showModal?.();
+    saved().catch((e: Error) => setError(e.message));
     return () => element?.close?.();
   }, []);
   async function move(target: string | null, title: string | null) {
@@ -38,9 +50,9 @@ export function BulkSetDialog({
     if (key.current?.target !== target)
       key.current = { target, key: crypto.randomUUID() };
     try {
-      const saved = await getSelection();
+      const { selection_id } = await saved();
       const result = await request<GroupAssociationResult>(
-        `/api/v1/admin/resources/selections/${saved.selection_id}/set`,
+        `/api/v1/admin/resources/selections/${selection_id}/set`,
         {
           method: 'PUT',
           headers: {

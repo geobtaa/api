@@ -18,6 +18,7 @@ from app.sets.membership import (
     authorize,
     busy_resources,
     complete_intake_assignments,
+    keeps_standalone_access,
 )
 from app.sets.models import commands, sets
 from app.sets.schemas import SetID
@@ -25,6 +26,7 @@ from app.sets.service import command_receipt, set_scope
 
 STALE = "Changed since the selection was saved"
 BUSY = "Active jobs; finish or cancel them first"
+HIDDEN = "Would become standalone and hidden from you; ask its creator or an intake manager"
 EXCLUSION_LIMIT = 200
 
 
@@ -102,6 +104,7 @@ async def associate_selection(engine, actor, selection_id, command, key, softwar
                         resources.c.set_id,
                         resources.c.lock_version,
                         resources.c.import_id,
+                        resources.c.created_by_actor_id,
                         selection_items.c.resource_version,
                         selection_items.c.set_id.label("original_set"),
                     )
@@ -126,6 +129,10 @@ async def associate_selection(engine, actor, selection_id, command, key, softwar
                 exclusions.append(Exclusion(resource_id=row["id"], reason=STALE))
             elif row["id"] in busy:
                 exclusions.append(Exclusion(resource_id=row["id"], reason=BUSY))
+            elif target is None and not keeps_standalone_access(
+                actor, actor_id, row["created_by_actor_id"]
+            ):
+                exclusions.append(Exclusion(resource_id=row["id"], reason=HIDDEN))
             else:
                 changed.append(row)
         if changed:

@@ -79,9 +79,11 @@ function setup(canAssociate = true) {
 }
 
 it('moves a selection to a Set in one step and reports excluded rows', async () => {
-  const { puts, onPublished } = setup();
+  const { puts, onPublished, getSelection } = setup();
   fireEvent.click(screen.getByRole('button', { name: 'Bulk Actions' }));
   fireEvent.click(screen.getByRole('button', { name: 'Change Set' }));
+  // The selection is saved when the dialog opens, before any destination is chosen.
+  await waitFor(() => expect(getSelection).toHaveBeenCalledTimes(1));
   expect(
     screen.getByRole('heading', { name: 'Change Set for 3 Resources' })
   ).toBeInTheDocument();
@@ -89,6 +91,7 @@ it('moves a selection to a Set in one step and reports excluded rows', async () 
     await screen.findByRole('button', { name: 'State maps (state)' })
   );
   await waitFor(() => expect(onPublished).toHaveBeenCalled());
+  expect(getSelection).toHaveBeenCalledTimes(1);
   expect(puts).toEqual([
     {
       url: '/api/v1/admin/resources/selections/sel-1/set',

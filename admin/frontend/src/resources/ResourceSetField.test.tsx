@@ -41,13 +41,16 @@ function setup(record: Resource = item) {
         source_id: body.target_set_id ? 'state-source' : null,
         lock_version: current.lock_version + 1,
       };
-      return json({});
+      return json({ lock_version: current.lock_version });
     }
     if (url.includes('/sets?'))
       return json({
         items: [
           { set_id: 'county', title: 'County maps', status: 'active' },
-          { set_id: 'state', title: 'State maps', status: 'retired' },
+          // Retired Sets come back only when the picker asks for status=all.
+          ...(url.includes('status=all')
+            ? [{ set_id: 'state', title: 'State maps', status: 'retired' }]
+            : []),
         ],
         total: 2,
         offset: 0,
@@ -101,6 +104,7 @@ it('changes the Set directly with no confirmation or reason', async () => {
     set_id: 'state',
     lock_version: 5,
   });
+  expect(onChanged.mock.calls[0][1]).toBe(5);
   expect(await screen.findByRole('status')).toHaveTextContent(
     'Managing Set changed to State maps.'
   );
@@ -169,4 +173,57 @@ it('summarizes batch changes with per-row exclusions', () => {
       null
     )
   ).toBe('Moved 1 Resource out of their Sets (now standalone).');
+});
+
+it('compares before adopting a colleague’s newer version over unsaved edits', async () => {
+  const { ResourceEditor } = await import('./ResourceEditor');
+  const contract = (await import('./editor.contract.fixture.json')).default;
+  let current = {
+    ...item,
+    editable: true,
+    distributions: [],
+    source_record: {},
+    import_warnings: [],
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, options?: RequestInit) => {
+      if (url.includes('/contracts/resources')) return json(contract);
+      if (options?.method === 'PUT') {
+        // The Set change commits version 5; a colleague then saves version 6.
+        current = {
+          ...current,
+          set_id: null,
+          set_title: null,
+          source_id: null,
+          lock_version: 6,
+          metadata: { dct_title_s: 'Colleague title' },
+        };
+        return json({ lock_version: 5 });
+      }
+      return json(current);
+    })
+  );
+  const onSaved = vi.fn();
+  render(
+    <RouterProvider
+      router={createMemoryRouter([
+        {
+          path: '/',
+          element: <ResourceEditor item={current} onSaved={onSaved} />,
+        },
+      ])}
+    />
+  );
+  fireEvent.change(await screen.findByLabelText('Title (required)'), {
+    target: { value: 'My draft title' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Remove from Set' }));
+  expect(
+    await screen.findByRole('heading', { name: 'Review saved version 6' })
+  ).toBeVisible();
+  expect(onSaved).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('Title (required)')).toHaveValue(
+    'My draft title'
+  );
 });

@@ -299,7 +299,7 @@ function SearchChoice({
   useEffect(() => {
     let active = true;
     request<{ items: (Resource | SetRecord)[] }>(
-      `/api/v1/admin/${kind}?q=${encodeURIComponent(q)}&limit=25`
+      `/api/v1/admin/${kind}?q=${encodeURIComponent(q)}${kind === 'sets' ? '&status=all' : ''}&limit=25`
     )
       .then((page) => {
         if (active) {

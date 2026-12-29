@@ -82,9 +82,12 @@ publication state, and needs no confirmation or written reason.
   the current Set and its Source. Choose **Change Set** (or **Assign Set**)
   and pick a Set, or choose **Remove from Set** to make the Resource
   standalone. Unsaved metadata edits stay in the form and save onto the new
-  version.
+  version. If someone else saved the Resource in the meantime, the editor
+  shows its usual comparison first. The Set pickers include retired Sets for
+  staff with `sets:retired-read`.
 - **Many Resources:** on the Resources page, check rows or use
-  **Select all … matches**, then choose **Bulk Actions → Change Set**. Pick a
+  **Select all … matches**, then choose **Bulk Actions → Change Set**. The
+  selection is saved when the dialog opens. Pick a
   destination Set or **Remove from Sets**. Resources changed since you made
   the selection, or with active jobs, are skipped and listed by ID with the
   reason; the rest move in one save. Resources already in the destination
@@ -95,7 +98,11 @@ Any publication state can move, including into or out of a retired Set.
 Metadata edits inside a retired Set remain read-only, so move the Resource
 out first if it needs edits. A deleted Set cannot receive Resources, but its
 retained Resources can leave it. Staff need `resources:associate` and access
-to the current and destination Sets. Each Set involved records a
+to the current and destination Sets. Standalone Resources are visible only to
+their creator and to staff with `resources:intake-manage`, so removing a Set
+is refused when it would hide the Resource from you: the editor shows the
+reason, Bulk Actions lists the row as excluded and CSV marks the row blocked.
+Ask the creator or an intake manager, or move it to another Set instead. Each Set involved records a
 `resource.associated` Activity entry naming the Resource.
 
 API: `PUT /resources/{id}/set` takes `source_set_id` (current Set or null),

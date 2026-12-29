@@ -1178,3 +1178,21 @@ async def test_csv_assigns_intake_and_publishes_in_one_revision(api, database_en
             "published",
             2,
         )
+
+
+async def test_csv_clear_refused_when_caller_would_lose_access(api):
+    client, actors, _, _ = await seed(api)
+    colleague = replace(
+        actors[0],
+        actor_id="colleague",
+        display_name="Colleague",
+        permissions=(actors[0].permissions | {"resources:associate"}) - {"resources:intake-manage"},
+    )
+    actors[0] = colleague
+    source = "ID,Title,Set ID\neditor/test,Original title,(none)"
+    _, plan = await preview(client, RESOURCE, None, source)
+    assert plan["ready"] == 0
+    assert "hide this Resource from you" in str(plan["items"][0]["errors"])
+    actors[0] = replace(colleague, permissions=colleague.permissions | {"resources:intake-manage"})
+    _, plan = await preview(client, RESOURCE, None, source)
+    assert plan["ready"] == 1, plan["items"][0]

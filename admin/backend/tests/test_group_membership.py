@@ -108,3 +108,35 @@ async def test_selection_reassigns_clears_and_reports_exclusions(api, database_e
         ) == {rid, "map-1"}
     again = await client.put(clear, headers=headers(), json={"target_set_id": None})
     assert again.json()["unchanged"] == 2 and again.json()["changed"] == 0
+
+
+async def test_selection_clear_excludes_resources_the_caller_would_lose(api, database_engine):
+    client, actors, _, rid = await fixture(api, database_engine, 3)
+    owner = replace(actors[0], permissions=actors[0].permissions | {"resources:associate"})
+    colleague = replace(
+        owner,
+        actor_id="colleague",
+        display_name="Colleague",
+        permissions=owner.permissions - {"resources:intake-manage"},
+    )
+    actors[0] = colleague
+    url = await snapshot(client, {"ids": [rid, "map-1", "map-2"]})
+    result = await client.put(url, headers=headers(), json={"target_set_id": None})
+    assert result.status_code == 200, result.text
+    body = result.json()
+    assert body["changed"] == 0 and body["excluded"] == 3
+    assert all("hidden from you" in row["reason"] for row in body["exclusions"])
+    async with database_engine.connect() as conn:
+        assert not set(
+            await conn.scalars(select(resources.c.id).where(resources.c.set_id.is_(None)))
+        )
+
+
+async def test_bulk_lookups_accept_more_ids_than_driver_arguments(database_engine):
+    """asyncpg allows 32,767 arguments; ID lists travel as one array parameter."""
+    from app.sets.membership import busy_resources, complete_intake_assignments
+
+    identifiers = [f"missing-{n}" for n in range(40000)]
+    async with database_engine.begin() as conn:
+        assert await busy_resources(conn, identifiers) == set()
+        await complete_intake_assignments(conn, identifiers)

@@ -42,7 +42,13 @@ function setup(
     }
     if (url.includes('?q='))
       return json({
-        items: mode === 'association' ? [managingSet] : [resource],
+        // Set searches ask for status=all so retired destinations are offered.
+        items:
+          mode === 'association'
+            ? url.includes('status=all')
+              ? [managingSet]
+              : []
+            : [resource],
       });
     return json(mode === 'association' ? record : managingSet);
   });

@@ -17,7 +17,8 @@ export function ResourceSetField<T extends Resource>({
 }: {
   item: T;
   disabled?: boolean;
-  onChanged: (value: T) => void;
+  /** committed is the version the Set change saved; current may be newer. */
+  onChanged: (current: T, committed: number) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -28,9 +29,9 @@ export function ResourceSetField<T extends Resource>({
     setError('');
     setStatus('');
     try {
-      await saveResourceSet(item, target);
+      const saved = await saveResourceSet(item, target);
       const current = await request<T>(resourceApiPath(item.id));
-      onChanged(current);
+      onChanged(current, saved.lock_version);
       setOpen(false);
       setStatus(
         target
@@ -136,7 +137,10 @@ export function SetPicker({
   }, []);
   useEffect(() => {
     let active = true;
-    request<Page<SetRecord>>(`${setBase}?q=${encodeURIComponent(q)}&limit=25`)
+    // status=all includes retired Sets for staff allowed to see them.
+    request<Page<SetRecord>>(
+      `${setBase}?q=${encodeURIComponent(q)}&status=all&limit=25`
+    )
       .then((page) => {
         if (!active) return;
         setChoices(page.items.filter((item) => item.set_id !== current));

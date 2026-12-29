@@ -480,13 +480,19 @@ function EditorForm({
         <ResourceSetField
           item={base}
           disabled={busy || !!latest}
-          onChanged={(current) => {
-            // Unsaved metadata stays in the form and applies to the new version.
-            setBase(current);
-            onSaved(current);
+          onChanged={(current, committed) => {
             setPreview(null);
             setError(null);
             receipt.current = null;
+            if (dirty && current.lock_version !== committed) {
+              // Someone saved after the Set change. Compare before adopting
+              // their version so unsaved edits cannot silently overwrite it.
+              setLatest(current);
+              return;
+            }
+            // Unsaved metadata stays in the form and applies to the new version.
+            setBase(current);
+            onSaved(current);
           }}
         />
         <div

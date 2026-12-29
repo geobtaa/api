@@ -5,13 +5,15 @@ import json
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import String, any_, bindparam, func, insert, select, update
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.activity import activity
 from app.domain import DomainError
 from app.identity.actors import actor_identity
 from app.jobs.models import items, jobs
+from app.persistence import actors
 from app.resources.intake_models import drafts
 from app.resources.models import projection_requests, resources
 from app.resources.search import resource_visible
@@ -176,11 +178,36 @@ async def representative(engine, actor, set_id, command, key, software_version):
         return result
 
 
+STANDALONE_ACCESS = (
+    "Removing the Set would hide this Resource from you. Standalone Resources are visible "
+    "only to their creator and intake managers. Ask one of them, or move it to another Set."
+)
+
+
+def among(column, identifiers):
+    """One array parameter, so selections of any size stay under the driver's argument limit."""
+    return column == any_(bindparam(None, list(identifiers), type_=ARRAY(String)))
+
+
+def keeps_standalone_access(actor, actor_id, created_by_actor_id):
+    """Standalone Resources are visible only to their creator and intake managers."""
+    return "resources:intake-manage" in actor.permissions or created_by_actor_id == actor_id
+
+
+async def existing_actor_id(connection, actor):
+    """Look up the caller's actor row without creating one (safe in read-only previews)."""
+    return await connection.scalar(
+        select(actors.c.id).where(
+            actors.c.kind == actor.kind, actors.c.subject_key == actor.actor_id
+        )
+    )
+
+
 async def complete_intake_assignments(connection, identifiers):
     """Remove assigned catalog drafts from the queue using their original import receipts."""
     await connection.execute(
         update(drafts)
-        .where(drafts.c.catalog_id.in_(identifiers), drafts.c.assigned_import.is_(None))
+        .where(among(drafts.c.catalog_id, identifiers), drafts.c.assigned_import.is_(None))
         .values(
             assigned_import=select(resources.c.import_id.cast(drafts.c.assigned_import.type))
             .where(resources.c.id == drafts.c.catalog_id)
@@ -194,7 +221,7 @@ async def busy_resources(connection, identifiers):
         await connection.scalars(
             select(items.c.resource_id)
             .join(jobs)
-            .where(items.c.resource_id.in_(identifiers), jobs.c.state.in_(["queued", "running"]))
+            .where(among(items.c.resource_id, identifiers), jobs.c.state.in_(["queued", "running"]))
         )
     )
 
@@ -295,6 +322,10 @@ async def associate(engine, actor, resource_id, command, key, software_version):
                 else "Resource is already standalone"
             )
             raise DomainError(422, "no_changes", message)
+        if command.target_set_id is None and not keeps_standalone_access(
+            actor, actor_id, row["created_by_actor_id"]
+        ):
+            raise DomainError(409, "standalone_access", STANDALONE_ACCESS)
         if await busy_resources(connection, [resource_id]):
             raise DomainError(
                 409, "active_jobs", "Finish or cancel active work before reassignment"

@@ -332,6 +332,9 @@ async def move_destinations(connection, actor, rows, existing):
     if not moves:
         return {}
     destinations = {None: STANDALONE}
+    actor_id = (
+        await membership.existing_actor_id(connection, actor) if None in moves.values() else None
+    )
     busy = set()
     allowed = membership.has_permission(actor, "resources:associate")
     if allowed:
@@ -360,6 +363,10 @@ async def move_destinations(connection, actor, rows, existing):
             )
         elif rid in busy:
             row["errors"].append("Finish or cancel active work before reassignment.")
+        elif dest is STANDALONE and not membership.keeps_standalone_access(
+            actor, actor_id, existing[rid]["created_by_actor_id"]
+        ):
+            row["errors"].append(membership.STANDALONE_ACCESS)
         else:
             resolved[rid] = dest
     return resolved

@@ -325,3 +325,29 @@ async def test_association_evidence_failure_rolls_back_membership_and_receipt(ap
     assert (await client.get(f"/api/v1/admin/sets/{source['set_id']}")).json()[
         "resource_count"
     ] == 1
+
+
+async def test_clearing_refuses_when_caller_would_lose_access(api, database_engine):
+    """Standalone Resources are visible only to their creator and intake managers."""
+    client, actors = api
+    _, source = await setup(api, database_engine)
+    colleague = replace(
+        MANAGER,
+        actor_id="colleague",
+        display_name="Colleague",
+        permissions=(MANAGER.permissions | {"resources:associate"}) - {"resources:intake-manage"},
+    )
+    actors[0] = colleague
+    path = "/api/v1/admin/resources/resource-0/set"
+    spec = {"source_set_id": source["set_id"], "target_set_id": None, "resource_version": 1}
+    refused = await client.put(path, headers=headers(), json=spec)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "standalone_access"
+    saved = (await client.get("/api/v1/admin/resources/resource-0")).json()
+    assert saved["set_id"] == source["set_id"] and saved["lock_version"] == 1
+    actors[0] = replace(colleague, permissions=colleague.permissions | {"resources:intake-manage"})
+    key = headers()
+    assert (await client.put(path, headers=key, json=spec)).status_code == 200
+    # The intake manager can still read and replay after clearing.
+    assert (await client.put(path, headers=key, json=spec)).status_code == 200
+    assert (await client.get("/api/v1/admin/resources/resource-0")).json()["set_id"] is None
