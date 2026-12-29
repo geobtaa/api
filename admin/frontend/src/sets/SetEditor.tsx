@@ -150,7 +150,7 @@ export function SetPage({
                     {contract.can_publish && (
                       <GroupPublication
                         key={item.set_id}
-                        scope="Resources in this Set"
+                        scope={`Resources in Set “${item.title}”`}
                         url={
                           setBase +
                           '/' +

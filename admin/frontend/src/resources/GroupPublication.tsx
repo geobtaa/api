@@ -146,9 +146,7 @@ export function GroupPublication({
                   ref={trigger}
                   className={ui.primary}
                   disabled={busy || !affected}
-                  onClick={() =>
-                    target === 'restore' ? setReview(true) : void change()
-                  }
+                  onClick={() => setReview(true)}
                 >
                   {busy
                     ? 'Saving…'
@@ -175,6 +173,7 @@ export function GroupPublication({
         <PublicationDialog
           scope={scope}
           summary={summary}
+          target={target}
           cancel={() => {
             setReview(false);
             trigger.current?.focus();

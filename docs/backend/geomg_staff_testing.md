@@ -76,7 +76,9 @@ blocks requests outside the mounted test app. Use synthetic data only.
   vary. Every browser catalog includes two Sets, standalone and suppressed Resources,
   all four publication states and a record outside the search.
 - Each selection must export exactly the intended IDs, including those
-  ineligible for publication. The menu must explain exclusions. After each
+  ineligible for publication. The menu must explain exclusions. For a page
+  or all matches, confirm the action with the expected changed count.
+  Escape must preserve the all-matches selection and return focus to Bulk Actions. After each
   save the visible badge must agree before and after reload. An independent
   expected catalog checks every ID, assignment, state, version, deletion flag,
   suppression flag, Code and seeded descriptive fields in PostgreSQL.

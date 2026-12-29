@@ -3,8 +3,9 @@
 On the Resources page, each result has a badge showing its saved state.
 Draft is gray, Published is green and Unpublished is red. Check a result,
 open **Bulk Actions** and choose **Publish**, **Unpublish** or **Set as Draft**
-under **Publication State**. The action saves immediately and uses the
-individual Resource permissions when one row is checked. Results and facet
+under **Publication State**. With one row checked, the action saves immediately
+and uses individual Resource permissions. For multiple rows or **Select all …
+matches**, review the affected count and confirm the change. Results and facet
 counts refresh after saving. A Resource that no longer matches the filters
 disappears from the list.
 
@@ -220,18 +221,24 @@ to stop the disposable database after testing.
 
 ## Publish groups of Resources
 
-Source and Set detail pages show state counts for eligible Resources. A Set
-covers its current Resources. A Source covers the Resources managed by its
-current Sets, including retired Sets. For Resources retained after a Set
+Source and Set detail pages show state counts for eligible Resources. Choose
+a target state and select the action beside it to review the change. A Set
+covers its current Resources. A Source covers its standalone Resources and
+Resources managed by its current Sets, including retired Sets. For Resources retained after a Set
 was deleted, use the Resources page. The action leaves Source and Set status
 unchanged and has no effect on future additions.
 
 On the Resources page, search or filter by **Publication state**. Check
 multiple rows or use the checkbox above the results to select the page.
 For a search with more than one page, **Select all … matches** saves the
-matching IDs and versions across every page. Check the selected count beside
-**Bulk Actions** before choosing a publication action. There is no confirmation
-dialog. Use **Clear** to start a new selection.
+matching IDs and versions across every page. Use **Clear** to start a new selection.
+
+Before a group change, the confirmation dialog identifies the scope, counts
+Resources that will change, those already in the target state and those
+excluded, and explains the effect on Geoportal search. Check the count on
+the confirmation button. **Cancel** or Escape keeps the selection without
+saving. If the group changed, refresh counts for a Source or Set, or refresh
+the search results and select the Resources again.
 
 **Bulk Actions** also includes metadata editing, CSV export and selection review.
 **Delete selected** opens a separate review for checked rows or all matches.

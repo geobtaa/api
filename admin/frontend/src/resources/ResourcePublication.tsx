@@ -102,6 +102,7 @@ export function ResourcePublication({
         {review && item.can_restore && (
           <PublicationDialog
             scope={`${item.metadata.dct_title_s ?? 'Resource'} (${item.id})`}
+            target="restore"
             cancel={() => {
               setReview(false);
               restore.current?.focus();
