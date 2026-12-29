@@ -19,6 +19,7 @@ from app.resources import (
     editor,
     group_publication,
     intake,
+    reference,
     relationships,
     search,
     selections,
@@ -181,6 +182,16 @@ async def commit(
     return await service.commit(
         database, actor, command, key, request.app.state.settings.app_version
     )
+
+
+@contract_router.get(
+    "/resources/schema",
+    response_model=reference.ResourceReference,
+    operation_id="resources_schema_reference",
+    summary="View the Resource schema and attribute guide",
+)
+async def resource_schema(actor: Reader):
+    return reference.resource_reference(actor)
 
 
 @contract_router.get(

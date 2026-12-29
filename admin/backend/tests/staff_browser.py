@@ -246,3 +246,37 @@ async def test_set_move_skips_record_changed_in_another_tab(page, set_fixture, d
         page.get_by_text(f"Moved {moved} Resources to South.", exact=False)
     ).to_be_visible()
     await verify(database_engine, expected)
+
+
+@pytest.mark.parametrize(
+    "browser_permissions", [pytest.param(sorted(CATALOG_EDITOR_PERMISSIONS), id="editor")]
+)
+async def test_schema_guide_preserves_unsaved_metadata(
+    page, admin_url, set_fixture, database_engine
+):
+    expected = await catalog(set_fixture[0], database_engine, Random(625), 4)
+    await page.get_by_role("link", name="Schema", exact=True).click()
+    await expect(page.get_by_role("heading", name="Resource schema")).to_be_visible()
+    await expect(page.get_by_role("status")).to_have_text("63 of 63 attributes")
+    await page.get_by_role("combobox", name="Show", exact=True).select_option(
+        label="Required to publish"
+    )
+    await expect(page.get_by_role("status")).to_have_text("2 of 63 attributes")
+    await page.goto(f"{admin_url}/resources/atlas-000")
+    title = page.get_by_label("Title", exact=True)
+    await title.fill("Unsaved map title")
+    await page.get_by_role("tab", name="Spatial", exact=True).click()
+    async with page.expect_popup() as popup:
+        await page.get_by_role("link", name="Spatial field guide").click()
+    guide = await popup.value
+    await expect(guide.get_by_role("combobox", name="Section", exact=True)).to_have_value("Spatial")
+    await guide.get_by_label("Search attributes").fill("dcat_bbox")
+    await expect(guide.get_by_role("status")).to_have_text("1 of 63 attributes")
+    await guide.locator("summary").click()
+    await expect(guide.get_by_text("-97,43,-89,49", exact=True)).to_be_visible()
+    await guide.set_viewport_size({"width": 375, "height": 812})
+    assert await guide.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    await guide.close()
+    await page.get_by_role("tab", name="Description", exact=True).click()
+    await expect(title).to_have_value("Unsaved map title")
+    await verify(database_engine, expected)

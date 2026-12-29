@@ -17,6 +17,7 @@ import {
   useLocation,
 } from 'react-router';
 
+import { SchemaReference } from './resources/SchemaReference';
 import { NewResource } from './resources/NewResource';
 import {
   BulkEditPage,
@@ -124,6 +125,9 @@ function Layout() {
           className="flex flex-wrap gap-1 lg:border-l lg:border-white/30 lg:pl-4"
           aria-label="Account and system"
         >
+          <NavLink className={ui.navLink} to="/schema">
+            Schema
+          </NavLink>
           <NavLink className={ui.navLink} to="/access">
             Access
           </NavLink>
@@ -210,6 +214,7 @@ function Layout() {
             <Route path="/jobs/:jobId" element={<JobPage />} />
           </>
         )}
+        <Route path="/schema" element={<SchemaReference />} />
         <Route path="/access" element={<AccessPage />} />
         <Route path="/system" element={<SystemPage />} />
         <Route path="*" element={<NotFoundPage />} />
