@@ -40,7 +40,7 @@ async def export(page, name, ids, expected):
         assert row["dct_title_s"] == record["dct_title_s"]
         assert row["b1g_code_s"] == record["b1g_code_s"]
         assert row["set_id"] == (record["set_id"] or "")
-        assert row["lock_version"] == str(record["lock_version"])
+        assert "lock_version" not in row
         assert row["b1g_publication_state_s"] == record["publication_state"]
         assert json.loads(row["dct_subject_sm"]) == record["dct_subject_sm"]
     assert sorted(r["id"] for r in rows) == sorted(ids)
@@ -69,7 +69,7 @@ async def publish(page, rng, scope, ids, expected):
                 "Publication cannot change while this Resource is retired.", exact=False
             )
         ).to_be_visible()
-    rows = await export(page, "Export selected CSV", ids, expected)
+    await export(page, "Export selected CSV", ids, expected)
     await menu.click()
     await page.get_by_role("button", name=ACTIONS[target], exact=True).click()
     # The menu changes its label to Saving… before the request has committed.
@@ -86,7 +86,6 @@ async def publish(page, rng, scope, ids, expected):
     await expect(item.get_by_text(target.title(), exact=True)).to_be_visible()
     await page.reload()
     await expect(item.get_by_text(target.title(), exact=True)).to_be_visible()
-    return rows[changed[0]]
 
 
 async def preview(page, path, row):
@@ -123,11 +122,11 @@ async def test_source_filtered_export_and_published_updates(page, set_fixture, d
         await page.get_by_role("button", name="Clear selection").click()
 
     published = [rid for rid in ids if expected[rid]["publication_state"] == "published"]
-    lines = ["ID,Lock Version,Title,Provider,License,B1G Language"]
+    lines = ["ID,Title,Provider,License,B1G Language"]
     for rid in (published[0], published[-1]):
         row = expected[rid]
         title = f"Revised {rid}"
-        lines.append(f"{rid},{row['lock_version']},{title},,,")
+        lines.append(f"{rid},{title},,,")
         row["dct_title_s"] = title
         row["lock_version"] += 1
     await page.get_by_role("link", name="Import CSV").click()
@@ -154,25 +153,15 @@ async def test_staff_round_trip(page, set_fixture, database_engine, tmp_path, se
     ]
     selections = {"one": [rng.choice(assigned)], "page": ids[:25], "all": ids}
     for scope in rng.sample(list(selections), len(selections)):
-        before = await publish(page, rng, scope, selections[scope], expected)
+        await publish(page, rng, scope, selections[scope], expected)
         await verify(database_engine, expected)
-        if scope == "one":
-            stale = before
 
-    # A spreadsheet saved before a publication change must not undo that change.
-    rid = stale["id"]
-    destination = "north" if stale["set_id"] == "south" else "south"
+    # A targeted upload needs only the ID and the intended changes.
+    rid = selections["one"][0]
+    destination = "north" if expected[rid]["set_id"] == "south" else "south"
     edits = {"dct_title_s": f"Revised, Québec {rid}", "set_id": destination}
-    print(f"Reassign {rid} to {destination}: stale export, then fresh export")
-    status = await preview(page, tmp_path / "old.csv", stale | edits)
-    await expect(status).to_have_text("0 records ready. conflict 1")
-    await expect(page.get_by_text("Lock Version is stale.", exact=False)).to_be_visible()
-    await expect(page.get_by_role("button", name="Apply 0 ready rows")).to_be_disabled()
-    await verify(database_engine, expected)
-
-    await search(page, size)
     fresh = await export(page, "Export filtered CSV", ids, expected)
-    status = await preview(page, tmp_path / "fresh.csv", fresh[rid] | edits)
+    status = await preview(page, tmp_path / "changes.csv", {"id": rid, **edits})
     await expect(status).to_have_text("1 records ready. update 1")
     await page.get_by_role("button", name="Apply 1 ready row and move 1 Resource").click()
     await expect(status).to_have_text("1 records applied. updated 1")
@@ -181,7 +170,7 @@ async def test_staff_round_trip(page, set_fixture, database_engine, tmp_path, se
     await verify(database_engine, expected)
     await search(page, size)
     saved = await export(page, "Export filtered CSV", ids, expected)
-    fresh[rid].update(edits | {"lock_version": str(expected[rid]["lock_version"])})
+    fresh[rid].update(edits)
     assert saved == fresh
 
 
@@ -279,4 +268,33 @@ async def test_schema_guide_preserves_unsaved_metadata(
     await guide.close()
     await page.get_by_role("tab", name="Description", exact=True).click()
     await expect(title).to_have_value("Unsaved map title")
+    await verify(database_engine, expected)
+
+
+@pytest.mark.parametrize(
+    "browser_permissions", [pytest.param(sorted(CATALOG_EDITOR_PERMISSIONS), id="editor")]
+)
+async def test_two_tabs_can_save_ordinary_resource_edits(
+    page, admin_url, set_fixture, database_engine
+):
+    expected = await catalog(set_fixture[0], database_engine, Random(625), 4)
+    other = await page.context.new_page()
+    for tab in (page, other):
+        await tab.goto(f"{admin_url}/resources/atlas-000")
+        await expect(tab.get_by_label("Title", exact=True)).to_have_value("Map atlas-000")
+    await page.get_by_label("Title", exact=True).fill("First title")
+    await page.get_by_label("Description 1", exact=True).fill("First description")
+    await other.get_by_label("Title", exact=True).fill("Second title")
+    for tab in (page, other):
+        async with tab.expect_request(lambda request: request.method == "PATCH") as sent:
+            await tab.get_by_role("button", name="Save changes", exact=True).click()
+        assert "lock_version" not in (await sent.value).post_data_json
+        await expect(tab.get_by_text("Changes saved.", exact=True)).to_be_visible()
+    await page.reload()
+    await expect(page.get_by_label("Title", exact=True)).to_have_value("Second title")
+    await expect(page.get_by_label("Description 1", exact=True)).to_have_value("First description")
+    row = expected["atlas-000"]
+    row["dct_title_s"] = "Second title"
+    row["dct_description_sm"][0] = "First description"
+    row["lock_version"] += 2
     await verify(database_engine, expected)

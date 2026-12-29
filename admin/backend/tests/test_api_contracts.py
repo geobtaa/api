@@ -224,7 +224,6 @@ def test_resource_schema_matches_editor_import_and_publication_contracts():
     assert fields["b1g_publication_state_s"]["choices"] == ["draft", "published", "unpublished"]
     reader = Actor("staff", "user", "Staff", None, frozenset({"resources:read"}))
     assert {n for n, f in fields.items() if f["csv_heading"]} == set(csv_io.columns(reader)) - {
-        "lock_version",
         "_csv_encoding",
     }
     for name, field in fields.items():

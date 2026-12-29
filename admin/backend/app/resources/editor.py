@@ -495,7 +495,7 @@ def prepare_changes(
     """Validate selective changes against a locked row or preview snapshot."""
     if row["publication_state"] not in allowed_states:
         raise DomainError(409, "read_only", "This Resource is read-only for this operation")
-    if row["lock_version"] != command.lock_version:
+    if command.lock_version is not None and row["lock_version"] != command.lock_version:
         raise DomainError(
             409,
             "stale_version",

@@ -149,7 +149,12 @@ class AccessLink(BaseModel):
 class ResourceUpdate(BaseModel):
     access_links: list[AccessLink] | None = Field(default=None, max_length=1000)
     model_config = ConfigDict(extra="forbid")
-    lock_version: int = Field(strict=True, ge=1)
+    lock_version: int | None = Field(
+        default=None,
+        strict=True,
+        ge=1,
+        description="Optional precondition for API clients. Ordinary edits omit it.",
+    )
     values: dict[str, Any] = Field(
         default_factory=dict,
         max_length=100,
@@ -203,6 +208,10 @@ class EditorContract(BaseModel):
     )
 
 
+class PublishedResourceUpdate(ResourceUpdate):
+    lock_version: int = Field(strict=True, ge=1)
+
+
 class PublishedEditPreview(BaseModel):
     preview_id: UUID
     changes: dict[str, dict[str, Any]]
@@ -212,4 +221,4 @@ class ConfirmPublishedEdit(BaseModel):
     model_config = ConfigDict(extra="forbid")
     preview_id: UUID
     confirmed: Literal[True]
-    edit: ResourceUpdate
+    edit: PublishedResourceUpdate

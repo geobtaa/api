@@ -53,7 +53,7 @@ def test_profile_field_order_and_publication_gates():
         n
         for n in PROFILE
         if n in EDITABLE or n in {"id", "source_id", "set_id", "b1g_publication_state_s"}
-    ] + ["lock_version", "_csv_encoding"]
+    ] + ["_csv_encoding"]
     assert (
         editor.publication_problems({"dct_title_s": "Map", "gbl_resourceClass_sm": ["Legacy"]})
         == []

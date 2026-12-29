@@ -255,7 +255,7 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
         {links
           ? 'Upload one link per row. Add links keeps existing links in order. Replace links uses the complete ordered list in your file for each included Resource.'
           : resourceScope
-            ? 'Include id for each Resource. Title and Resource Class are required to publish. Matching IDs update existing Resources. Omit columns to keep existing values. An empty editable metadata cell clears that field on update. Use JSON arrays for lists, and YYYY-YYYY ranges separated by pipes for Date Range.'
+            ? 'Include id for each Resource. Title and Resource Class are required to publish. Matching IDs update existing Resources. Older files can overwrite newer edits. Omitted columns keep their current values. An empty editable metadata cell clears that field on update. Use JSON arrays for lists, and YYYY-YYYY ranges separated by pipes for Date Range.'
             : 'Use stable IDs to create records. To update records, edit a current export and keep its lock_version column.'}
         {!resourceScope &&
           ' Blank cells preserve stored values. Use a companion __clear column with true to clear a field.'}
