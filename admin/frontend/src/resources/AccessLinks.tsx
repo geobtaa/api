@@ -54,6 +54,7 @@ export function AccessLinks({
           {(['institution_code', 'access_url'] as const).map((key) => (
             <TextInput
               key={key}
+              id={`resource-field-access_links.${index}.${key}`}
               aria-label={
                 (key === 'institution_code'
                   ? 'Institution code '

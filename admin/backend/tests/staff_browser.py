@@ -12,6 +12,7 @@ from staff_catalog import catalog, verify
 from test_managing_sets import api as set_api
 
 from app.identity.local_schemas import CATALOG_EDITOR_PERMISSIONS
+from app.resources.profile import EDITABLE, PROFILE, SECTIONS
 
 pytest_plugins = ("browser_support",)
 pytestmark = pytest.mark.integration
@@ -298,3 +299,105 @@ async def test_two_tabs_can_save_ordinary_resource_edits(
     row["dct_description_sm"][0] = "First description"
     row["lock_version"] += 2
     await verify(database_engine, expected)
+
+
+@pytest.mark.parametrize(
+    "browser_permissions", [pytest.param(sorted(CATALOG_EDITOR_PERMISSIONS), id="editor")]
+)
+async def test_profile_form_recovers_from_invalid_coordinates_across_sections(page, admin_url):
+    await page.goto(f"{admin_url}/resources/new")
+    await page.get_by_role("button", name="Create draft", exact=True).click()
+    await expect(page.get_by_role("heading", name="Untitled", exact=True)).to_be_visible()
+    await expect(page.get_by_label("Title", exact=True)).to_have_value("")
+    save = page.get_by_role("button", name="Save changes", exact=True)
+
+    async def visit(section):
+        await page.get_by_role("tab", name=section, exact=True).click()
+        await expect(save).to_be_visible()
+        return {
+            name: field["example"]
+            for name, field in PROFILE.items()
+            if name in EDITABLE and field["section"] == section
+        }
+
+    for section in SECTIONS:
+        for name, example in (await visit(section)).items():
+            control = page.locator("#resource-field-" + name)
+            if await control.evaluate("element => element.tagName") == "BUTTON":
+                await control.click()
+            if await control.evaluate("element => element.tagName") == "SELECT":
+                await control.select_option(example)
+            else:
+                await control.fill("invalid" if name == "dcat_bbox" else example)
+
+    # A save in Distributions should focus the invalid Spatial field and keep all edits.
+    await save.click()
+    box = page.locator("#resource-field-dcat_bbox")
+    await expect(box).to_be_focused()
+    await box.fill(PROFILE["dcat_bbox"]["example"])
+    await save.click()
+    await expect(page.get_by_text("Changes saved.", exact=True)).to_be_visible()
+    await page.reload()
+    for section in SECTIONS:
+        for name, example in (await visit(section)).items():
+            await expect(page.locator("#resource-field-" + name)).to_have_value(example)
+
+
+@pytest.mark.parametrize(
+    "browser_permissions", [pytest.param(sorted(CATALOG_EDITOR_PERMISSIONS), id="editor")]
+)
+async def test_nested_link_errors_focus_the_invalid_row_after_switching_sections(page, admin_url):
+    await page.goto(f"{admin_url}/resources/new")
+    await page.get_by_role("button", name="Create draft", exact=True).click()
+    await page.get_by_label("Title", exact=True).fill("Unfinished links")
+    await page.get_by_role("tab", name="Distributions", exact=True).click()
+    await page.get_by_role("button", name="Add Distribution").click()
+    await page.get_by_label("URL 1", exact=True).fill("https://example.org/map")
+
+    async def correct_link(label):
+        field = page.get_by_label(label, exact=True)
+        await field.fill("ftp://example.org/download")
+        await page.get_by_role("tab", name="Description", exact=True).click()
+        await expect(page.get_by_label("Title", exact=True)).to_have_value("Unfinished links")
+        await page.get_by_role("button", name="Save changes", exact=True).click()
+        await expect(page.get_by_role("heading", name="Changes need attention")).to_be_visible()
+        await expect(field).to_be_focused()
+        await expect(field).to_have_value("ftp://example.org/download")
+        await field.fill("https://example.org/download")
+
+    await page.get_by_role("button", name="Add Distribution").click()
+    await correct_link("URL 2")
+    await page.get_by_role("button", name="Add Access Link").click()
+    await page.get_by_label("Institution code 1").fill("umn")
+    await correct_link("Access URL 1")
+    await page.get_by_role("button", name="Save changes", exact=True).click()
+    await expect(page.get_by_text("Changes saved.", exact=True)).to_be_visible()
+
+
+@pytest.mark.parametrize(
+    "browser_permissions", [pytest.param(sorted(CATALOG_EDITOR_PERMISSIONS), id="editor")]
+)
+async def test_access_links_csv_round_trip_keeps_distributions(page, admin_url):
+    await page.goto(f"{admin_url}/resources/new")
+    await page.get_by_role("button", name="Create draft", exact=True).click()
+    tab = page.get_by_role("tab", name="Distributions", exact=True)
+    await tab.click()
+    await page.get_by_role("button", name="Add Distribution").click()
+    await page.get_by_label("URL 1", exact=True).fill("https://example.org/map")
+    url = "https://example.org/access?ids=1,2"
+    await page.get_by_role("button", name="Add Access Link").click()
+    await page.get_by_label("Institution code 1").fill("umn")
+    await page.get_by_label("Access URL 1").fill(url)
+    async with page.expect_download() as download:
+        await page.get_by_role("link", name="Export Access Links CSV").click()
+    path = await (await download.value).path()
+    await page.get_by_role("button", name="Remove link", exact=True).click()
+    await page.get_by_label("Replace links from CSV").set_input_files(path)
+    await expect(page.get_by_label("Access URL 1")).to_have_value(url)
+    await page.get_by_role("button", name="Save changes", exact=True).click()
+    await expect(page.get_by_text("Changes saved.", exact=True)).to_be_visible()
+    await page.reload()
+    await tab.click()
+    await expect(page.get_by_label("Institution code 1")).to_have_value("umn")
+    await expect(page.get_by_label("Access URL 1")).to_have_value(url)
+    await expect(page.get_by_label("URL 1", exact=True)).to_have_value("https://example.org/map")

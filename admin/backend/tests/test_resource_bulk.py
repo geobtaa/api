@@ -411,3 +411,15 @@ async def test_published_list_rechecks_versions_and_revert_permission(api, datab
         assert (
             await conn.execute(select(resources.c.gbl_indexYear_im).order_by(resources.c.id))
         ).scalars().all() == [[2025], [1998]]
+
+
+async def test_quality_warnings_are_grouped_and_do_not_block_bulk_edits(api, database_engine):
+    client, _ = api
+    payload = await start(api, database_engine, count=3)
+    payload["values"] = {"dct_issued_s": "Spring"}
+    path = await preview(client, payload)
+    report = (await client.get(path)).json()
+    assert report["warnings"]["Date Issued: expected YYYY, YYYY-MM or YYYY-MM-DD"] == 3
+    assert (await apply(client, path)).status_code == 200
+    async with database_engine.connect() as conn:
+        assert list(await conn.scalars(select(resources.c.dct_issued_s))) == ["Spring"] * 3
