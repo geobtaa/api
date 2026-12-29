@@ -54,11 +54,11 @@ with a restricted account.
 | [GEOMG #112](https://github.com/geobtaa/geomg-v2/issues/112) / [API #624](https://github.com/geobtaa/api/issues/624) | Partial | In an isolated catalog, create real-shaped synthetic Sources and Sets, import existing IDs and move batches through the UI and CSV. Check Code, versions and metadata. The full rehearsal depends on changing a Set’s Source. No live data cleanup is part of this test. |
 | [GEOMG #113](https://github.com/geobtaa/geomg-v2/issues/113) | Covered | `test_distribution_import_rechecks_published_edit_access` checks Add links and Replace links, access revoked after preview, saved links, suppression and publication state. `resource_csv_browser.py` imports a link while published. |
 | [GEOMG #114](https://github.com/geobtaa/geomg-v2/issues/114) | Covered | The 112-match browser case updates published rows with blank Provider, License and B1G Language. `test_staff_csv.py` checks publication on final values. The separate Language field remains required. |
-| [GEOMG #115](https://github.com/geobtaa/geomg-v2/issues/115) / [API #625](https://github.com/geobtaa/api/issues/625) | Partial | `test_resource_profile.py` checks the field registry, publication gates, derived metadata, drafts, Source changes, Access Links and CSV round trips. See [profile coverage and exceptions](geomg_staff_testing.md#resource-profile-v2) for remaining review items. |
+| [GEOMG #115](https://github.com/geobtaa/geomg-v2/issues/115) / [API #625](https://github.com/geobtaa/api/issues/625) | Covered | [Resource profile checks](#resource-profile-checks) exercise draft creation, validation, Source changes, editor recovery and CSV round trips. See [profile compatibility notes](geomg_staff_testing.md#resource-profile-v2) for legacy values and OGM mapping decisions. |
 | [GEOMG #116](https://github.com/geobtaa/geomg-v2/issues/116) / [API #621](https://github.com/geobtaa/api/issues/621) | Pending | Save headings, lists, links, emphasis, tables and code in Set scope and notes. Check formatted detail, unchanged Markdown on edit and inert unsupported HTML. |
 | [GEOMG #117](https://github.com/geobtaa/geomg-v2/issues/117) / [API #622](https://github.com/geobtaa/api/issues/622) | Pending | Migrate a populated Set, check `set_notes` in API, editor, CSV and export and ensure the original text survives. Source `admin_notes` must remain separate. The current Set contract still uses `admin_notes`. |
 
-### Profile checks that can disagree with passing regressions
+### Resource profile checks
 
 Use the working profile linked from [GEOMG #115](https://github.com/geobtaa/geomg-v2/issues/115)
 and the current [API #625](https://github.com/geobtaa/api/issues/625) criteria.
@@ -66,18 +66,25 @@ Compare the field names with `admin/frontend/src/resources/editor.contract.fixtu
 Check ID, publication, associations, system fields and nested tables in their
 own controls before treating a missing editor entry as an unsupported field.
 
-1. Create an untitled draft. Expect a display placeholder and no synthesized
-   title in stored metadata. Publishing without a title must fail. Check both
-   manual entry and a one-column CSV containing only the ID.
-2. Create a Resource with no class. Check for the creation default of Other.
-   Confirm an unrelated partial update does not reset an existing class.
-3. Assign a Source without a Set. Then select a Set under another Source,
-   clear the Set and reload. The most recent Source should survive. Verify
-   the Source facet and the exported Source ID after the change.
-4. Compare the editor and CSV names, groups, order, cardinality, controls
-   and requiredness with each profile row. Check the save, publish and OGM
-   export gates independently. Run a second update after reimport to detect
-   accidental changes to existing values.
+1. `test_resource_profile.py` checks untitled manual and ID-only CSV drafts,
+   creation defaults and publication requirements. A missing Distribution
+   triggers an OGM warning while publication and metadata preview still work.
+2. The batch Source test moves two drafts from a standalone Source into a
+   Set with a different parent. Clearing the Set retains the new Source in
+   facets and exports. The IDs and explicitly chosen Resource Class survive.
+3. The CSV example test imports all standard profile columns, checks their
+   exported values and previews an unchanged reimport. A second import edits
+   only the title and verifies every other exported cell.
+4. `staff_browser.py` creates a blank draft, checks the Untitled placeholder
+   and fills the editable fields across all sections. Saving from Distributions
+   focuses an invalid bounding box in Spatial. After correction and reload,
+   every value must match its example.
+5. The link tests in `staff_browser.py` verify that a save from another
+   section focuses the invalid Distribution or Access Link row and keeps
+   unsaved edits. Exporting and reimporting Access Links must preserve the
+   separate Distribution, even when the access URL contains a comma.
+6. `test_resource_bulk.py` checks that three identical Date Issued warnings
+   appear as one warning with a count of three and that all edits persist.
 
 ## Geoportal checks
 

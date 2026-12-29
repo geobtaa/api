@@ -173,18 +173,25 @@ function EditorForm({
         (failure.code === 'publication_incomplete' &&
           failure.message.includes(f.label))
     );
+    // Published confirmations wrap the same fields in "edit". The URL
+    // validator on a Distribution can report the entire row as invalid.
+    const linkField = failure.fields
+      .map((issue) => issue.field.replace(/^edit\./, ''))
+      .find((path) => /^(distributions|access_links)(\.|$)/.test(path))
+      ?.replace(/^(distributions\.\d+)$/, '$1.url');
+    const target = field?.name ?? linkField;
     if (field) setSection(field.section);
     else if (
+      linkField ||
+      failure.code === 'invalid_distributions' ||
       failure.message.includes('Access Link') ||
-      failure.fields.some((issue) =>
-        JSON.stringify(issue).includes('access_links')
-      )
+      failure.fields.some((issue) => issue.message.includes('Access Link'))
     )
       setSection('Distributions');
     setError(failure);
     requestAnimationFrame(() => {
       const input =
-        field && document.getElementById('resource-field-' + field.name);
+        target && document.getElementById('resource-field-' + target);
       if (input) input.focus();
       else summary.current?.focus();
     });
@@ -918,6 +925,7 @@ function DistributionFields({
             <label>
               Type {index + 1}
               <SelectControl
+                id={`resource-field-distributions.${index}.distribution_type_id`}
                 value={link.distribution_type_id}
                 onChange={(event) =>
                   update(index, {
@@ -935,6 +943,7 @@ function DistributionFields({
             <label>
               URL {index + 1}
               <TextInput
+                id={`resource-field-distributions.${index}.url`}
                 type="url"
                 value={link.url}
                 onChange={(event) => update(index, { url: event.target.value })}
@@ -943,6 +952,7 @@ function DistributionFields({
             <label>
               Label {index + 1}
               <TextInput
+                id={`resource-field-distributions.${index}.label`}
                 value={link.label ?? ''}
                 onChange={(event) =>
                   update(index, { label: event.target.value || null })

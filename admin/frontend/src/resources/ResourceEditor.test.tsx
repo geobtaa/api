@@ -445,13 +445,14 @@ it('recovers from editor contract failure', async () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   );
 });
-it('shows nested Distribution validation errors without losing input', async () => {
+it('returns to the invalid Distribution URL without losing input', async () => {
   const { fetch } = setup();
   await ready();
   tab('Distributions');
   fireEvent.change(screen.getByLabelText('URL 1'), {
     target: { value: 'bad' },
   });
+  tab('Description');
   fetch.mockResolvedValueOnce({
     ok: false,
     status: 422,
@@ -465,6 +466,7 @@ it('shows nested Distribution validation errors without losing input', async () 
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'distributions.0.url: Use an HTTP(S) URL'
   );
+  await waitFor(() => expect(screen.getByLabelText('URL 1')).toHaveFocus());
   expect(screen.getByLabelText('URL 1')).toHaveValue('bad');
 });
 
