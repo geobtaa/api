@@ -165,6 +165,16 @@ function EditorForm({
       event.returnValue = '';
     }
   });
+  const errorField = useRef<string | undefined>(undefined);
+  // Focus only after React has mounted the section and re-enabled its controls.
+  useEffect(() => {
+    if (!error || busy) return;
+    const target = errorField.current;
+    errorField.current = undefined;
+    const input = target && document.getElementById('resource-field-' + target);
+    if (input) input.focus();
+    else summary.current?.focus();
+  }, [error, busy]);
   function showError(failure: ApiError) {
     const field = contract.fields.find(
       (f) =>
@@ -179,7 +189,7 @@ function EditorForm({
       .map((issue) => issue.field.replace(/^edit\./, ''))
       .find((path) => /^(distributions|access_links)(\.|$)/.test(path))
       ?.replace(/^(distributions\.\d+)$/, '$1.url');
-    const target = field?.name ?? linkField;
+    errorField.current = field?.name ?? linkField;
     if (field) setSection(field.section);
     else if (
       linkField ||
@@ -189,12 +199,6 @@ function EditorForm({
     )
       setSection('Distributions');
     setError(failure);
-    requestAnimationFrame(() => {
-      const input =
-        target && document.getElementById('resource-field-' + target);
-      if (input) input.focus();
-      else summary.current?.focus();
-    });
   }
   useEffect(() => {
     if (!dirty && !busy && blocker.state === 'blocked') blocker.proceed();
