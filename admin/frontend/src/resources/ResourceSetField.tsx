@@ -13,19 +13,21 @@ type SetChoice = Pick<SetRecord, 'set_id' | 'title' | 'source_id' | 'status'>;
 export function ResourceSetField<T extends Resource>({
   item,
   disabled,
+  onSavingChange,
   onChanged,
 }: {
   item: T;
   disabled?: boolean;
+  onSavingChange: (saving: boolean) => void;
   /** committed is the version the Set change saved; current may be newer. */
   onChanged: (current: T, committed: number) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   async function choose(target: string | null) {
-    setBusy(true);
+    if (disabled) return;
+    onSavingChange(true);
     setError('');
     setStatus('');
     try {
@@ -41,7 +43,7 @@ export function ResourceSetField<T extends Resource>({
     } catch (failure) {
       setError((failure as Error).message || 'Could not change the Set.');
     } finally {
-      setBusy(false);
+      onSavingChange(false);
     }
   }
   return (
@@ -76,7 +78,7 @@ export function ResourceSetField<T extends Resource>({
             <ActionButton
               type="button"
               className={ui.textAction}
-              disabled={disabled || busy}
+              disabled={disabled}
               aria-expanded={open}
               onClick={() => setOpen(!open)}
             >
@@ -86,7 +88,7 @@ export function ResourceSetField<T extends Resource>({
               <ActionButton
                 type="button"
                 className={ui.textAction}
-                disabled={disabled || busy}
+                disabled={disabled}
                 onClick={() => void choose(null)}
               >
                 Remove from Set
@@ -95,8 +97,7 @@ export function ResourceSetField<T extends Resource>({
           </>
         )}
       </div>
-      {busy && <p role="status">Saving Set…</p>}
-      {!busy && status && (
+      {status && (
         <p role="status" className={ui.saved}>
           {status}
         </p>
@@ -109,7 +110,7 @@ export function ResourceSetField<T extends Resource>({
       {open && (
         <SetPicker
           current={item.set_id}
-          disabled={disabled || busy}
+          disabled={disabled}
           onChoose={(choice) => void choose(choice.set_id)}
         />
       )}

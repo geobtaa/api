@@ -107,9 +107,48 @@ it('clears the Set for a selection', async () => {
   const { puts } = setup();
   fireEvent.click(screen.getByRole('button', { name: 'Bulk Actions' }));
   fireEvent.click(screen.getByRole('button', { name: 'Change Set' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Remove from Sets' }));
+  const remove = screen.getByRole('button', { name: 'Remove from Sets' });
+  await waitFor(() => expect(remove).toBeEnabled());
+  fireEvent.click(remove);
   await waitFor(() => expect(puts).toHaveLength(1));
   expect(puts[0].body).toEqual({ target_set_id: null });
+});
+
+it('requires a successful selection retry before moving or clearing', async () => {
+  const { puts, getSelection } = setup();
+  let finishRetry!: () => void;
+  getSelection
+    .mockRejectedValueOnce(new Error('Selection failed'))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishRetry = () => resolve({ selection_id: 'retry', total: 3 });
+        })
+    );
+  fireEvent.click(screen.getByRole('button', { name: 'Bulk Actions' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Change Set' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Selection failed'
+  );
+  const move = await screen.findByRole('button', {
+    name: 'State maps (state)',
+  });
+  const remove = screen.getByRole('button', { name: 'Remove from Sets' });
+  expect(move).toBeDisabled();
+  expect(remove).toBeDisabled();
+  fireEvent.click(remove);
+  expect(getSelection).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Retry selection' }));
+  expect(move).toBeDisabled();
+  expect(remove).toBeDisabled();
+  finishRetry();
+  await waitFor(() => expect(move).toBeEnabled());
+  expect(remove).toBeEnabled();
+  expect(puts).toHaveLength(0);
+  fireEvent.click(move);
+  await waitFor(() => expect(puts).toHaveLength(1));
+  expect(puts[0].url).toBe('/api/v1/admin/resources/selections/retry/set');
+  expect(getSelection).toHaveBeenCalledTimes(2);
 });
 
 it('hides Change Set without association access', () => {

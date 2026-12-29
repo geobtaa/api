@@ -65,7 +65,13 @@ function setup(record: Resource = item) {
       router={createMemoryRouter([
         {
           path: '/',
-          element: <ResourceSetField item={record} onChanged={onChanged} />,
+          element: (
+            <ResourceSetField
+              item={record}
+              onSavingChange={vi.fn()}
+              onChanged={onChanged}
+            />
+          ),
         },
       ])}
     />
@@ -175,55 +181,73 @@ it('summarizes batch changes with per-row exclusions', () => {
   ).toBe('Moved 1 Resource out of their Sets (now standalone).');
 });
 
-it('compares before adopting a colleague’s newer version over unsaved edits', async () => {
+async function setupConcurrentEdit() {
   const { ResourceEditor } = await import('./ResourceEditor');
   const contract = (await import('./editor.contract.fixture.json')).default;
-  let current = {
+  const record = {
     ...item,
     editable: true,
     distributions: [],
     source_record: {},
     import_warnings: [],
   };
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (url: string, options?: RequestInit) => {
-      if (url.includes('/contracts/resources')) return json(contract);
-      if (options?.method === 'PUT') {
-        // The Set change commits version 5; a colleague then saves version 6.
-        current = {
-          ...current,
-          set_id: null,
-          set_title: null,
-          source_id: null,
-          lock_version: 6,
-          metadata: { dct_title_s: 'Colleague title' },
-        };
-        return json({ lock_version: 5 });
-      }
-      return json(current);
-    })
-  );
+  let finishRefresh!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finishRefresh = resolve;
+  });
+  const refresh = vi.fn(async () => {
+    await pending;
+    return json({
+      ...record,
+      lock_version: 6,
+      set_id: null,
+      set_title: null,
+      source_id: null,
+      metadata: { dct_title_s: 'Colleague title' },
+    });
+  });
+  vi.stubGlobal('fetch', async (url: string, options?: RequestInit) => {
+    if (url.includes('/contracts/resources')) return json(contract);
+    if (options?.method === 'PUT') return json({ lock_version: 5 });
+    return refresh();
+  });
   const onSaved = vi.fn();
   render(
     <RouterProvider
       router={createMemoryRouter([
         {
           path: '/',
-          element: <ResourceEditor item={current} onSaved={onSaved} />,
+          element: <ResourceEditor item={record} onSaved={onSaved} />,
         },
       ])}
     />
   );
-  fireEvent.change(await screen.findByLabelText('Title (required)'), {
+  const title = await screen.findByLabelText('Title (required)');
+  return { title, refresh, finishRefresh, onSaved };
+}
+
+it('locks the editor until the Set change and Resource refresh finish', async () => {
+  const { title, refresh, finishRefresh } = await setupConcurrentEdit();
+  expect(title).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Remove from Set' }));
+  expect(title).toBeDisabled();
+  await waitFor(() => expect(refresh).toHaveBeenCalled());
+  expect(title).toBeDisabled();
+  finishRefresh();
+  await waitFor(() => expect(title).toBeEnabled());
+  expect(title).toHaveValue('Colleague title');
+});
+
+it('compares before adopting a colleague’s newer version over unsaved edits', async () => {
+  const { title, finishRefresh, onSaved } = await setupConcurrentEdit();
+  fireEvent.change(title, {
     target: { value: 'My draft title' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Remove from Set' }));
+  finishRefresh();
   expect(
     await screen.findByRole('heading', { name: 'Review saved version 6' })
   ).toBeVisible();
   expect(onSaved).not.toHaveBeenCalled();
-  expect(screen.getByLabelText('Title (required)')).toHaveValue(
-    'My draft title'
-  );
+  expect(title).toHaveValue('My draft title');
 });

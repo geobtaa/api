@@ -26,33 +26,30 @@ export function BulkSetDialog({
   const key = useRef<{ target: string | null; key: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  // Save the selection as soon as the dialog opens, so Resources a colleague
-  // changes while the picker is open are reported as exclusions, not moved.
-  const selection = useRef<Promise<SavedSelection> | null>(null);
+  // A move must use an existing snapshot, even if the initial request failed.
+  const [selectionId, setSelectionId] = useState<string | null>(null);
   const snapshot = useRef(getSelection);
-  function saved() {
-    selection.current ??= snapshot.current().catch((e) => {
-      selection.current = null;
-      throw e;
-    });
-    return selection.current;
+  function loadSelection() {
+    snapshot
+      .current()
+      .then((selection) => setSelectionId(selection.selection_id))
+      .catch((e: Error) => setError(e.message));
   }
   useEffect(() => {
     const element = dialog.current;
     element?.showModal?.();
-    saved().catch((e: Error) => setError(e.message));
+    loadSelection();
     return () => element?.close?.();
   }, []);
   async function move(target: string | null, title: string | null) {
-    if (busy) return;
+    if (busy || !selectionId) return;
     setBusy(true);
     setError('');
     if (key.current?.target !== target)
       key.current = { target, key: crypto.randomUUID() };
     try {
-      const { selection_id } = await saved();
       const result = await request<GroupAssociationResult>(
-        `/api/v1/admin/resources/selections/${selection_id}/set`,
+        `/api/v1/admin/resources/selections/${selectionId}/set`,
         {
           method: 'PUT',
           headers: {
@@ -88,10 +85,11 @@ export function BulkSetDialog({
         changed since selection or with active jobs are skipped and listed.
       </p>
       <SetPicker
-        disabled={busy}
+        disabled={busy || !selectionId}
         label="Move to Set"
         onChoose={(choice) => void move(choice.set_id, choice.title)}
       />
+      {!selectionId && !error && <p role="status">Saving selection…</p>}
       {busy && <p role="status">Saving…</p>}
       {error && (
         <p role="alert" className="text-danger">
@@ -99,9 +97,20 @@ export function BulkSetDialog({
         </p>
       )}
       <div className={ui.actions}>
+        {!selectionId && error && (
+          <ActionButton
+            className={ui.secondary}
+            onClick={() => {
+              setError('');
+              loadSelection();
+            }}
+          >
+            Retry selection
+          </ActionButton>
+        )}
         <ActionButton
           className={ui.secondary}
-          disabled={busy}
+          disabled={busy || !selectionId}
           onClick={() => void move(null, null)}
         >
           Remove from Sets

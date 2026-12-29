@@ -81,17 +81,19 @@ publication state, and needs no confirmation or written reason.
 - **One Resource:** the **Set** field at the top of the Resource editor shows
   the current Set and its Source. Choose **Change Set** (or **Assign Set**)
   and pick a Set, or choose **Remove from Set** to make the Resource
-  standalone. Unsaved metadata edits stay in the form and save onto the new
-  version. If someone else saved the Resource in the meantime, the editor
+  standalone. Editing pauses while the Set saves and the Resource reloads.
+  Unsaved metadata edits stay in the form and save onto the new version.
+  If someone else saved the Resource in the meantime, the editor
   shows its usual comparison first. The Set pickers include retired Sets for
   staff with `sets:retired-read`.
 - **Many Resources:** on the Resources page, check rows or use
   **Select all … matches**, then choose **Bulk Actions → Change Set**. The
-  selection is saved when the dialog opens. Pick a
-  destination Set or **Remove from Sets**. Resources changed since you made
-  the selection, or with active jobs, are skipped and listed by ID with the
-  reason; the rest move in one save. Resources already in the destination
-  keep their versions.
+  dialog saves the selection when it opens. If that fails, choose
+  **Retry selection** before picking a destination Set or **Remove from Sets**.
+  The system skips Resources that have active jobs or have changed since
+  the selection was saved. It lists their IDs and the reason for each skip.
+  The rest move in one save. Resources already in the destination keep
+  their versions.
 - **CSV:** see the next section.
 
 Any publication state can move, including into or out of a retired Set.

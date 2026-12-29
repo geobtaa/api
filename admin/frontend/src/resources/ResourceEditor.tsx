@@ -104,7 +104,7 @@ function EditorForm({
   const [clears, setClears] = useState<string[]>([]);
   const [links, setLinks] = useState<Distribution[] | null>(null);
   const [operation, setOperation] = useState<
-    'metadata' | 'publication' | 'reload' | null
+    'metadata' | 'publication' | 'reload' | 'set' | null
   >(null);
   const busy = operation !== null;
   const [error, setError] = useState<ApiError | null>(null);
@@ -197,6 +197,7 @@ function EditorForm({
   }
   function saveStatus() {
     if (operation === 'reload') return 'Loading latest version…';
+    if (operation === 'set') return 'Saving Set…';
     if (busy) return 'Saving…';
     if (dirty) return 'Unsaved changes';
     if (saved === 'publication')
@@ -247,7 +248,7 @@ function EditorForm({
   }
   async function save(event: React.FormEvent) {
     event.preventDefault();
-    if (!editable) return;
+    if (!editable || busy || latest) return;
     setOperation('metadata');
     setError(null);
     setSaved(null);
@@ -480,9 +481,11 @@ function EditorForm({
         <ResourceSetField
           item={base}
           disabled={busy || !!latest}
+          onSavingChange={(saving) => setOperation(saving ? 'set' : null)}
           onChanged={(current, committed) => {
             setPreview(null);
             setError(null);
+            setSaved(null);
             receipt.current = null;
             if (dirty && current.lock_version !== committed) {
               // Someone saved after the Set change. Compare before adopting
