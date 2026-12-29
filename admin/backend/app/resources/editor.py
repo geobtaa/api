@@ -320,13 +320,14 @@ async def edit(
                     403, "permission_denied", "Published Resource editing permission required"
                 )
             if (
-                not set_id
-                or row["publication_state"] != "published"
+                row["publication_state"] != "published"
                 or row["gbl_suppressed_b"]
                 or row["set_status"] == "retired"
             ):
                 raise DomainError(
-                    409, "read_only", "Choose a visible published Resource in a non-retired Set"
+                    409,
+                    "read_only",
+                    "Choose an unsuppressed published Resource outside retired Sets",
                 )
             actor_id = await actor_identity(connection, actor)
             preview_operation = f"published-preview:{identifier}"

@@ -120,7 +120,7 @@ export function SaveSelection({
             canSelect={canSelect}
             bulk={bulk}
             exportUrl={appUrl('/api/v1/admin/resources/csv/export?' + csv)}
-            onDelete={onDelete && selected.length ? onDelete : undefined}
+            onDelete={onDelete}
             selected={selected}
             getSelection={() =>
               allMatches ? Promise.resolve(allMatches) : saveSelection(true)
@@ -156,6 +156,7 @@ type Page = {
     set_id: string | null;
     resource_version: number;
     current_version: number;
+    publication_blocker?: string | null;
   }[];
   total: number;
 };
@@ -279,6 +280,7 @@ function Selection({ id }: { id: string }) {
                   <th scope="col">Selected version</th>
                   <th scope="col">Current version</th>
                   <th scope="col">Status</th>
+                  <th scope="col">Publication</th>
                 </tr>
               </thead>
               <tbody>
@@ -295,6 +297,12 @@ function Selection({ id }: { id: string }) {
                       {item.current_version === item.resource_version
                         ? 'Unchanged'
                         : 'Changed since selection'}
+                    </td>
+                    <td>
+                      {item.publication_blocker ??
+                        (item.current_version === item.resource_version
+                          ? 'Eligible for a state change'
+                          : 'Select again to change publication')}
                     </td>
                   </tr>
                 ))}

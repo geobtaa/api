@@ -502,11 +502,39 @@ async def test_withdraw_incomplete_legacy_record_and_enforce_scope(api, database
     assert (await client.get(path)).json()["projection_status"] == "unlisted"
     publish = {**unpublish, "lock_version": 2, "target": "published"}
     assert (await client.put(url, headers=headers(), json=publish)).status_code == 422
-    for change in ({"gbl_suppressed_b": True}, {"gbl_suppressed_b": False, "set_id": None}):
-        async with database_engine.begin() as conn:
-            await conn.execute(update(resources).values(**change))
-        assert (await client.get(path)).json()["publication_targets"] == []
-        assert (await client.put(url, headers=headers(), json=publish)).status_code == 409
+    async with database_engine.begin() as conn:
+        await conn.execute(update(resources).values(gbl_suppressed_b=True))
+    assert (await client.get(path)).json()["publication_targets"] == []
+    assert (await client.put(url, headers=headers(), json=publish)).status_code == 409
+    async with database_engine.begin() as conn:
+        await conn.execute(update(resources).values(gbl_suppressed_b=False, set_id=None))
+    assert "published" in (await client.get(path)).json()["publication_targets"]
+    assert (await client.put(url, headers=headers(), json=publish)).status_code == 422
+    draft = await client.put(url, headers=headers(), json={**publish, "target": "draft"})
+    assert draft.status_code == 200, draft.text
+    assert draft.json()["set_id"] is None
+
+
+async def test_published_standalone_metadata_edit_requires_review_and_permission(
+    api, database_engine
+):
+    client, actors, _, record = await seed(api)
+    path = BASE + "/" + encode_id(record["id"])
+    async with database_engine.begin() as conn:
+        await conn.execute(update(resources).values(set_id=None, publication_state="published"))
+    assert not (await client.get(path)).json()["editable"]
+    actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
+    assert (await client.get(path)).json()["editable"]
+    body = {"lock_version": 1, "values": {"dct_title_s": "Standalone edit"}}
+    preview = await client.post(path + "/published-edits/preview", headers=headers(), json=body)
+    assert preview.status_code == 200, preview.text
+    result = await client.post(
+        path + "/published-edits",
+        headers=headers(),
+        json={"edit": body, "confirmed": True, "preview_id": preview.json()["preview_id"]},
+    )
+    assert result.status_code == 200, result.text
+    assert result.json()["set_id"] is None and result.json()["publication_state"] == "published"
 
 
 async def test_search_result_publication_uses_individual_permissions_and_current_version(

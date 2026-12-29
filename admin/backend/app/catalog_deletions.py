@@ -2,16 +2,19 @@
 
 from datetime import datetime
 from typing import Annotated, Literal
+from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import String, any_, bindparam, case, func, insert, literal, select, update
 from sqlalchemy.dialects.postgresql import ARRAY
 
 from app.auth import can_delete_catalog
 from app.domain import DomainError
 from app.identity.actors import actor_identity
+from app.resources import selections
 from app.resources.models import projection_requests, resources
 from app.resources.search import resource_visible
+from app.resources.selection_models import selection_items
 from app.resources.service import digest
 from app.sets.models import commands, sets
 from app.sets.service import command_receipt, set_scope
@@ -26,9 +29,18 @@ class Selection(BaseModel):
     model_config = ConfigDict(extra="forbid")
     kind: Kind
     cascade: bool = False
-    ids: list[Annotated[str, Field(min_length=1, max_length=512)]] = Field(
-        min_length=1, max_length=100
+    ids: list[Annotated[str, Field(min_length=1, max_length=512)]] | None = Field(
+        default=None, min_length=1, max_length=100
     )
+    selection_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def validate_scope(self):
+        if (self.ids is None) == (self.selection_id is None):
+            raise ValueError("Provide either ids or selection_id")
+        if self.selection_id is not None and (self.kind != "resources" or self.cascade):
+            raise ValueError("Saved selections only support Resource deletion without cascade")
+        return self
 
 
 class Confirmation(Selection):
@@ -59,10 +71,44 @@ def selected(column, ids):
     return column == any_(bindparam(None, list(ids), type_=ARRAY(String)))
 
 
+async def saved_resources(conn, actor, selection_id, *, lock):
+    # Never re-run the search or expand the snapshot into client-supplied IDs.
+    await selections.readable(conn, actor, selection_id)
+    query = (
+        select(
+            resources.c.id,
+            resources.c.lock_version,
+            resources.c.set_id,
+            selection_items.c.resource_version,
+            selection_items.c.set_id.label("original_set"),
+        )
+        .join(selection_items, selection_items.c.resource_id == resources.c.id)
+        .where(selection_items.c.selection_id == selection_id)
+        .order_by(resources.c.id)
+    )
+    if lock:
+        query = query.with_for_update(of=resources)
+    rows = (await conn.execute(query)).mappings().all()
+    if lock:
+        await selections.readable(conn, actor, selection_id)
+    if not rows:
+        raise DomainError(422, "empty_selection", "Select at least one Resource to delete.")
+    selections.require_current(rows)
+    return [(r["id"], r["lock_version"]) for r in rows]
+
+
 async def plan(conn, actor, selection, *, lock=False):
     if not can_delete_catalog(actor, selection.kind):
         raise DomainError(403, "permission_denied", "Catalog deletion permission required")
     kind = selection.kind
+    if selection.selection_id is not None:
+        rows = await saved_resources(conn, actor, selection.selection_id, lock=lock)
+        return Preview(
+            counts=Counts(resources=len(rows)),
+            can_cascade=False,
+            sets_with_open_tasks=[],
+            preview_hash=digest([kind, str(selection.selection_id), rows]),
+        ), {"resources": rows}
     ids = sorted(set(selection.ids))
     affected = {}
     counts = {}
@@ -138,7 +184,7 @@ async def commit(engine, actor, command, key):
         raise DomainError(403, "permission_denied", "Catalog deletion permission required")
     async with engine.begin() as conn:
         actor_id = await actor_identity(conn, actor)
-        payload = command.model_dump()
+        payload = command.model_dump(mode="json", exclude_none=True)
         payload["scope"] = sorted(actor.set_ids) if actor.set_ids is not None else None
         criteria, prior = await command_receipt(
             conn, actor_id, "catalog-deletion", key, payload, Deleted

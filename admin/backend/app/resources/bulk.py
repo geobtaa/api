@@ -107,11 +107,7 @@ def ineligible(row, actor):
     if row["set_status"] == "retired" or row["set_deleted_at"] is not None:
         return "read_only"
     if row["publication_state"] == "published":
-        if (
-            "resources:edit-published" not in actor.permissions
-            or not row["set_id"]
-            or row["gbl_suppressed_b"]
-        ):
+        if "resources:edit-published" not in actor.permissions or row["gbl_suppressed_b"]:
             return "read_only"
     elif row["publication_state"] != "draft":
         return "read_only"

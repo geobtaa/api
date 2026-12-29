@@ -317,8 +317,8 @@ def can_change_publication(actor):
 def publication_blocker(actor, row, set_status):
     if not can_change_publication(actor):
         return "You need published-edit permission to change publication."
-    if not row["set_id"] or row["set_deleted"]:
-        return "Assign this Resource to a current Set before changing publication."
+    if row["set_deleted"]:
+        return "The managing Set was deleted. Reassign this Resource before changing publication."
     if set_status == "retired":
         return "Restore the retired Set before changing publication."
     if row["gbl_suppressed_b"]:
@@ -332,7 +332,7 @@ def publication_options(actor, row, set_status):
         return [], blocker
     states = get_args(PublicationState)
     if row["publication_state"] not in states:
-        return [], "Publication cannot change in this Resource state."
+        return [], f"Publication cannot change while this Resource is {row['publication_state']}."
     return [state for state in states if state != row["publication_state"]], None
 
 
@@ -405,7 +405,6 @@ async def detail(engine, actor, identifier, connection=None):
                 row["publication_state"] in ("draft", "unpublished")
                 or (
                     row["publication_state"] == "published"
-                    and row["set_id"] is not None
                     and not row["gbl_suppressed_b"]
                     and "resources:edit-published" in actor.permissions
                 )

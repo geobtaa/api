@@ -267,7 +267,8 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
           the current assignment. Leave Source ID blank or use the destination
           Set’s Source ID. Use <strong>Publication State</strong> to set draft,
           published, unpublished or retired. Leave it blank to keep the current
-          state or create a draft. Publication changes require a managing Set.
+          state or create a draft. Choose a Set when creating a non-draft
+          Resource.
         </p>
       )}
       <div className="mb-4 flex flex-wrap gap-3">

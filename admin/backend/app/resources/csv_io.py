@@ -291,8 +291,6 @@ def update_restriction(actor, command, record, requested_set):
     if record["publication_state"] == "published":
         if "resources:edit-published" not in actor.permissions:
             return "Ask an administrator for permission to edit published Resources."
-        if not record["set_id"]:
-            return "Assign this published Resource to a managing Set before importing."
         if record["gbl_suppressed_b"]:
             return (
                 "This published Resource is suppressed. Ask an administrator to lift suppression."

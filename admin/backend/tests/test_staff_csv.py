@@ -781,6 +781,30 @@ async def test_csv_validates_publication_against_final_metadata_and_rechecks_acc
     assert list(result.json()["items"][0]["changes"]) == ["dct_title_s"]
 
 
+async def test_csv_publication_round_trip_for_existing_standalone_resource(api, database_engine):
+    client, actors, _, _ = await seed(api)
+    actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
+    async with database_engine.begin() as db:
+        await db.execute(
+            update(resources).values(
+                set_id=None,
+                gbl_mdVersion_s="Aardvark",
+                dct_language_sm=["eng"],
+                dct_accessRights_s="Public",
+            )
+        )
+    for state in ("published", "unpublished", "draft"):
+        body, plan = await preview(
+            client, RESOURCE, None, f"ID,Publication State\neditor/test,{state}"
+        )
+        assert plan["ready"] == 1, plan
+        await apply(client, RESOURCE, body)
+        async with database_engine.connect() as db:
+            assert (
+                await db.execute(select(resources.c.set_id, resources.c.publication_state))
+            ).one() == (None, state)
+
+
 async def test_csv_rejects_blocked_state_changes_without_applying_metadata(api, database_engine):
     client, actors, _, _ = await seed(api)
     actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})

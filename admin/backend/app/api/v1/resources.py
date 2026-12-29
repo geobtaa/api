@@ -349,8 +349,9 @@ async def csv_preview(command: CsvRequest, actor: Importer, database: Database):
     Staff may assign those Resources to a Set later.
     Matching IDs update existing Resources in place. Publication State accepts draft,
     published, unpublished or retired. An omitted or blank state keeps the current state
-    or creates a draft. State changes require a current managing Set and published-edit
-    permission. Publishing validates the metadata after applying the row's edits.
+    or creates a draft. State changes require published-edit permission. Existing
+    Resources may be standalone. New non-drafts require a Set. Publishing validates
+    the metadata after applying the row's edits.
     For existing IDs an explicit, different Set ID requests reassignment, including
     from deleted Sets. Both Sets must be in scope and resources:associate is required.
     Source ID, when present, must match the destination Set's Source.

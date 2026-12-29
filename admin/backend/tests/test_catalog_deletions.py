@@ -306,3 +306,110 @@ async def test_inbox_files_can_leave_deleted_set(api, database_engine, monkeypat
         assert res.status_code == 200, res.text
     assert (await client.get(assets, params={"inbox": True})).json()["total"] == 0
     assert (await client.get(assets, params={"resource_id": "second"})).json()["total"] == 1
+
+
+async def test_delete_all_matches_uses_exact_snapshot_and_replays(api, database_engine):
+    client, actors = api
+    await setup_tree(client, actors, database_engine)
+    async with database_engine.begin() as conn:
+        actor_id = await actor_identity(conn, actors[0])
+        await conn.execute(
+            insert(resources),
+            [
+                {
+                    "id": f"extra-{i}",
+                    "set_id": "one",
+                    "dct_title_s": "Extra",
+                    "created_by_actor_id": actor_id,
+                }
+                for i in range(195)
+            ],
+        )
+    saved = await client.post("/api/v1/admin/resources/selections", headers=headers(), json={})
+    assert saved.json()["total"] == 198
+    scope = {"kind": "resources", "selection_id": saved.json()["selection_id"], "cascade": False}
+    async with database_engine.begin() as conn:
+        await conn.execute(
+            insert(resources).values(
+                id="later", set_id="one", dct_title_s="Later", created_by_actor_id=actor_id
+            )
+        )
+    preview = await client.post(BASE + "/preview", json=scope)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["counts"]["resources"] == 198
+    assert not preview.json()["can_cascade"]
+    command = {**scope, "preview_hash": preview.json()["preview_hash"]}
+    invalid = await client.post(BASE, json={**command, "preview_hash": "0" * 64}, headers=headers())
+    assert invalid.status_code == 409
+    key = headers()
+    deleted = await client.post(BASE, json=command, headers=key)
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["counts"]["resources"] == 198
+    assert (await client.post(BASE, json=command, headers=key)).json() == deleted.json()
+    async with database_engine.connect() as conn:
+        remaining = await conn.scalars(
+            select(resources.c.id).where(resources.c.deleted_at.is_(None))
+        )
+        assert list(remaining) == ["later"]
+        assert (
+            await conn.scalar(
+                select(resources.c.publication_state).where(resources.c.id == "second")
+            )
+            == "unpublished"
+        )
+        queued = await conn.scalars(select(projection_requests.c.resource_id))
+        assert len(set(queued)) == 198
+
+
+async def test_selection_deletion_rechecks_access_and_versions(api, database_engine):
+    client, actors = api
+    await setup_tree(client, actors, database_engine)
+    saved = await client.post("/api/v1/admin/resources/selections", headers=headers(), json={})
+    scope = {"kind": "resources", "selection_id": saved.json()["selection_id"], "cascade": False}
+    preview = await client.post(BASE + "/preview", json=scope)
+    command = {**scope, "preview_hash": preview.json()["preview_hash"]}
+    for invalid in [
+        dict(ids=["second"]),
+        dict(kind="sets"),
+        dict(cascade=True),
+        dict(selection_id=None),
+    ]:
+        assert (await client.post(BASE + "/preview", json=scope | invalid)).status_code == 422
+    staff = actors[0]
+    for actor, status in [
+        (replace(staff, actor_id="someone-else"), 404),
+        (replace(staff, set_ids=frozenset({"one"})), 404),
+        (replace(staff, permissions=staff.permissions - {"resources:delete"}), 403),
+    ]:
+        actors[0] = actor
+        assert (await client.post(BASE + "/preview", json=scope)).status_code == status
+        assert (await client.post(BASE, json=command, headers=headers())).status_code == status
+    actors[0] = staff
+    async with database_engine.begin() as conn:
+        await conn.execute(
+            update(resources).where(resources.c.id == "second").values(lock_version=2)
+        )
+    for path, body in [(BASE, command), (BASE + "/preview", scope)]:
+        result = await client.post(path, json=body, headers=headers())
+        assert result.status_code == 409 and result.json()["detail"]["code"] == "stale_selection"
+    assert (await client.get("/api/v1/admin/resources")).json()["total"] == 3
+
+
+async def test_saved_deletion_rejects_empty_or_reassigned_selection(api, database_engine):
+    client, actors = api
+    await setup_tree(client, actors, database_engine)
+    path = "/api/v1/admin/resources/selections"
+    empty = await client.post(path, headers=headers(), json={"q": "no matches"})
+    scope = {"kind": "resources", "selection_id": empty.json()["selection_id"]}
+    assert (await client.post(BASE + "/preview", json=scope)).status_code == 422
+
+    saved = await client.post(path, headers=headers(), json={})
+    scope["selection_id"] = saved.json()["selection_id"]
+    preview = await client.post(BASE + "/preview", json=scope)
+    # Simulate a changed assignment even if the saved version still matches.
+    async with database_engine.begin() as conn:
+        await conn.execute(update(resources).where(resources.c.id == "second").values(set_id="one"))
+    command = {**scope, "cascade": False, "preview_hash": preview.json()["preview_hash"]}
+    result = await client.post(BASE, json=command, headers=headers())
+    assert result.status_code == 409 and result.json()["detail"]["code"] == "stale_selection"
+    assert (await client.get("/api/v1/admin/resources")).json()["total"] == 3

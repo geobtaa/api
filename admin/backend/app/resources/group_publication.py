@@ -28,6 +28,7 @@ Kind = Literal["sources", "sets", "selections"]
 class PublicationSummary(BaseModel):
     counts: dict[PublicationState, int]
     excluded: int
+    exclusion_reasons: dict[str, int]
     revision: str
 
 
@@ -111,17 +112,19 @@ async def plan(conn, actor, kind: Kind, identifier, *, lock=False):
     if kind == "selections":
         if lock:
             await selections.readable(conn, actor, identifier)
-        if any(
-            r["resource_version"] != r["lock_version"] or r["original_set"] != r["set_id"]
-            for r in rows
-        ):
-            raise DomainError(
-                409, "stale_selection", "Resources changed. Select the search results again."
-            )
-    eligible = [r for r in rows if publication_options(actor, r, managers.get(r["set_id"]))[0]]
+        selections.require_current(rows)
+    eligible = []
+    reasons = Counter()
+    for row in rows:
+        _, blocker = publication_options(actor, row, managers.get(row["set_id"]))
+        if blocker:
+            reasons[blocker] += 1
+        else:
+            eligible.append(row)
     summary = PublicationSummary(
         counts=Counter(r["publication_state"] for r in eligible),
-        excluded=len(rows) - len(eligible),
+        excluded=reasons.total(),
+        exclusion_reasons=reasons,
         revision=digest(
             [
                 kind,
@@ -231,6 +234,7 @@ async def change(engine, actor, kind, identifier, command, key, version):
                         dict(
                             id=uuid4(),
                             set_id=row["set_id"],
+                            resource_id=row["id"] if row["set_id"] is None else None,
                             actor_id=actor_id,
                             actor_display_name=actor.display_name,
                             action="resource.updated",

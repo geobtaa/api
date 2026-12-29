@@ -9,6 +9,7 @@ from test_resources import api as resource_api
 
 from app.activity import activity
 from app.resources.models import projection_requests, resources
+from app.sets.models import sets
 from app.url_ids import encode_id
 
 api = resource_api
@@ -138,3 +139,97 @@ async def test_publish_filtered_selection_across_pages_and_reject_stale_versions
     assert (await client.put(selected, headers=headers(), json=change)).json()["changed"] == 1
     assert (await client.get(SOURCE)).json()["counts"] == {"published": 30, "draft": 2}
     assert (await client.get(BASE + "/" + encode_id(rid))).json()["lock_version"] == 1
+
+
+async def test_all_matches_standalone_publication_and_intake_scope(api, database_engine):
+    client, actors, _, _ = await fixture(api, database_engine, 199)
+    async with database_engine.begin() as conn:
+        await conn.execute(
+            update(resources).where(resources.c.id.like("map-%")).values(set_id=None)
+        )
+    saved = await client.post(BASE + "/selections", headers=headers(), json={"q": "map-"})
+    assert saved.json()["total"] == 198
+    url = BASE + "/selections/" + saved.json()["selection_id"] + "/publication"
+    summary = (await client.get(url)).json()
+    assert summary["counts"] == {"draft": 198}
+    assert summary["exclusion_reasons"] == {}
+    change = {"target": "published", "revision": summary["revision"]}
+    owner = actors[0]
+    actors[0] = replace(owner, permissions=owner.permissions - {"resources:edit-published"})
+    assert (await client.put(url, headers=headers(), json=change)).status_code == 403
+    actors[0] = replace(
+        owner, actor_id="other", permissions=owner.permissions - {"resources:intake-manage"}
+    )
+    assert (await client.get(url)).status_code == 404
+    assert (await client.get(BASE + "/map-1")).status_code == 404
+    actors[0] = owner
+    result = await client.put(url, headers=headers(), json=change)
+    assert result.status_code == 200, result.text
+    assert result.json()["changed"] == 198
+    async with database_engine.connect() as conn:
+        events = await conn.scalars(
+            select(activity.c.resource_id).where(
+                activity.c.action == "resource.updated", activity.c.set_id.is_(None)
+            )
+        )
+        assert set(events) == {f"map-{i}" for i in range(1, 199)}
+        assert (
+            await conn.scalar(
+                select(func.count())
+                .select_from(projection_requests)
+                .where(projection_requests.c.resource_version == 2)
+            )
+            == 198
+        )
+
+
+async def test_mixed_sets_and_standalone_show_reasons_and_skip_blocked(api, database_engine):
+    client, _, _, rid = await fixture(api, database_engine, 8)
+    await create(client, set_id="old")
+    await create(client, set_id="removed")
+    async with database_engine.begin() as conn:
+        await conn.execute(update(resources).where(resources.c.id == "map-1").values(set_id=None))
+        await conn.execute(update(resources).where(resources.c.id == "map-2").values(set_id="old"))
+        await conn.execute(update(sets).where(sets.c.set_id == "old").values(status="retired"))
+        await conn.execute(
+            update(resources).where(resources.c.id == "map-6").values(set_id="removed")
+        )
+        await conn.execute(
+            update(sets).where(sets.c.set_id == "removed").values(deleted_at=func.now())
+        )
+        await conn.execute(
+            update(resources).where(resources.c.id == "map-7").values(publication_state="retired")
+        )
+        await conn.execute(
+            update(resources)
+            .where(resources.c.id.in_(["map-3", "map-4"]))
+            .values(gbl_suppressed_b=True)
+        )
+    saved = await client.post(BASE + "/selections", headers=headers(), json={})
+    path = BASE + "/selections/" + saved.json()["selection_id"]
+    url = path + "/publication"
+    summary = (await client.get(url)).json()
+    assert summary["counts"] == {"draft": 3}
+    assert summary["excluded"] == 5
+    items = (await client.get(path)).json()["items"]
+    reasons = {item["resource_id"]: item["publication_blocker"] for item in items}
+    assert "retired" in reasons["map-2"]
+    assert "suppressed" in reasons["map-3"]
+    assert "deleted" in reasons["map-6"]
+    assert "retired" in reasons["map-7"]
+    assert summary["exclusion_reasons"] == {
+        reasons["map-2"]: 1,
+        reasons["map-3"]: 2,
+        reasons["map-6"]: 1,
+        reasons["map-7"]: 1,
+    }
+    assert reasons["map-1"] is None
+    result = await client.put(
+        url, headers=headers(), json={"target": "published", "revision": summary["revision"]}
+    )
+    assert result.json()["changed"] == 3
+    async with database_engine.connect() as conn:
+        published = await conn.scalars(
+            select(resources.c.id).where(resources.c.publication_state == "published")
+        )
+        assert set(published) == {rid, "map-1", "map-5"}

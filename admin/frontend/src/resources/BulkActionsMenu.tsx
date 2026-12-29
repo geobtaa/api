@@ -204,9 +204,26 @@ export function BulkActionsMenu({
                   })
                 )}
                 {!!group?.excluded && (
-                  <p className="m-0 px-3 py-1 text-xs text-text-secondary">
-                    {group.excluded} ineligible
-                  </p>
+                  <div className="px-3 py-1 text-xs text-text-secondary">
+                    <strong>
+                      {group.excluded.toLocaleString()} ineligible
+                    </strong>
+                    <ul className="my-1 list-disc space-y-1 pl-4">
+                      {Object.entries(group.exclusion_reasons ?? {}).map(
+                        ([reason, count]) => (
+                          <li key={reason}>
+                            {count.toLocaleString()} · {reason}
+                          </li>
+                        )
+                      )}
+                    </ul>
+                    <ActionButton
+                      className={ui.textAction}
+                      onClick={() => void run('review')}
+                    >
+                      Review affected Resources
+                    </ActionButton>
+                  </div>
                 )}
               </div>
             )}
@@ -223,7 +240,7 @@ export function BulkActionsMenu({
             <a className={item} href={exportUrl} onClick={() => setOpen(false)}>
               Export selected CSV
             </a>
-            {canSelect && (
+            {canSelect && !group?.excluded && (
               <ActionButton className={item} onClick={() => void run('review')}>
                 {allMatches
                   ? 'Review saved selection'
@@ -250,6 +267,7 @@ export function BulkActionsMenu({
         <DeleteDialog
           kind="resources"
           ids={selected}
+          savedSelection={allMatches}
           cancel={() => {
             setDeleting(false);
             trigger.current?.focus();
