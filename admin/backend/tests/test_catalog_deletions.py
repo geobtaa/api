@@ -246,7 +246,8 @@ async def test_resource_can_leave_deleted_retired_set(api, database_engine):
     async with database_engine.begin() as conn:
         await conn.execute(update(sets).where(sets.c.set_id == "two").values(status="retired"))
     path = "/api/v1/admin/resources/second"
-    assert not (await client.get(path)).json()["can_associate"]
+    # A retired Set no longer blocks routine reassignment.
+    assert (await client.get(path)).json()["can_associate"]
     spec, _ = await review(client, "sets", ["two"])
     assert (await client.post(BASE, json=spec, headers=headers())).status_code == 200
     assert (await client.get(path)).json()["can_associate"]

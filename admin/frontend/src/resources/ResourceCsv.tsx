@@ -263,12 +263,12 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
           Choose <strong>All accessible Resources</strong> to update across
           Sets. Selecting a Set limits updates and moves to that Set and places
           new Resources there. To move an existing Resource, enter the
-          destination <strong>Set ID</strong> in the CSV. A blank Set ID keeps
-          the current assignment. Leave Source ID blank or use the destination
-          Set’s Source ID. Use <strong>Publication State</strong> to set draft,
-          published, unpublished or retired. Leave it blank to keep the current
-          state or create a draft. Choose a Set when creating a non-draft
-          Resource.
+          destination <strong>Set ID</strong> in the CSV, or <code>(none)</code>{' '}
+          to make it standalone. A blank Set ID keeps the current assignment.
+          Leave Source ID blank or use the destination Set’s Source ID. Use{' '}
+          <strong>Publication State</strong> to set draft, published,
+          unpublished or retired. Leave it blank to keep the current state or
+          create a draft. Choose a Set when creating a non-draft Resource.
         </p>
       )}
       <div className="mb-4 flex flex-wrap gap-3">

@@ -1073,9 +1073,7 @@ async def test_csv_move_rechecks_access_and_set_versions_and_records_both_sides(
         )
 
 
-async def test_csv_moves_blocked_by_active_jobs_retired_or_deleted_destination(
-    api, database_engine
-):
+async def test_csv_moves_blocked_by_active_jobs_or_deleted_destination(api, database_engine):
     from test_jobs import setup, submit
 
     client, actors = api
@@ -1093,11 +1091,64 @@ async def test_csv_moves_blocked_by_active_jobs_retired_or_deleted_destination(
     await apply(client, RESOURCE, body, status=409)
     _, blocked = await preview(client, RESOURCE, None, source)
     assert "active work" in str(blocked["items"][0]["errors"])
-    for values in [dict(status="retired"), dict(status="active", deleted_at=func.now())]:
-        async with database_engine.begin() as db:
-            await db.execute(update(sets).where(sets.c.set_id == dest).values(**values))
-        _, blocked = await preview(client, RESOURCE, None, source)
-        assert blocked["ready"] == 0 and "destination" in str(blocked["items"][0]["errors"])
+    async with database_engine.begin() as db:
+        await db.execute(update(sets).where(sets.c.set_id == dest).values(deleted_at=func.now()))
+    _, blocked = await preview(client, RESOURCE, None, source)
+    assert blocked["ready"] == 0 and "destination" in str(blocked["items"][0]["errors"])
+
+
+async def test_csv_clears_and_assigns_sets_without_routine_gates(api, database_engine):
+    """(none) clears the Set, blank keeps it, and retired Sets or published state do not block."""
+    client, actors, scope, _ = await seed(api)
+    actors[0] = replace(
+        actors[0],
+        permissions=actors[0].permissions | {"resources:associate", "resources:edit-published"},
+    )
+    target = await create(client, code="retired-county")
+    async with database_engine.begin() as db:
+        await db.execute(update(resources).values(publication_state="published"))
+        await db.execute(
+            update(sets).where(sets.c.set_id == target["set_id"]).values(status="retired")
+        )
+    _, kept = await preview(client, RESOURCE, None, "ID,Title,Set ID\neditor/test,Original title,")
+    assert kept["items"][0]["outcome"] == "unchanged" or "set_id" not in str(
+        kept["items"][0]["changes"]
+    )
+    source = "ID,Title,Set ID\neditor/test,Original title,(NONE)"
+    body, plan = await preview(client, RESOURCE, None, source)
+    row = plan["items"][0]
+    assert plan["ready"] == 1, row
+    assert row["changes"]["set_id"]["before"] == scope["set_id"]
+    assert row["changes"]["set_id"]["after"] is None and row["set_id"] is None
+    await apply(client, RESOURCE, body)
+    async with database_engine.connect() as db:
+        saved = (await db.execute(select(resources))).mappings().one()
+        facts = (
+            (await db.execute(select(activity).where(activity.c.resource_id == "editor/test")))
+            .mappings()
+            .all()
+        )
+    assert saved["id"] == "editor/test" and saved["set_id"] is None
+    assert saved["publication_state"] == "published"
+    assert {(f["action"], f["set_id"]) for f in facts} >= {
+        ("resource.associated", scope["set_id"]),
+        ("resource.updated", None),
+    }
+    # A published standalone Resource can move straight into a retired Set.
+    body, plan = await preview(
+        client, RESOURCE, None, f"ID,Title,Set ID\neditor/test,Original title,{target['set_id']}"
+    )
+    assert plan["ready"] == 1, plan["items"][0]
+    await apply(client, RESOURCE, body)
+    async with database_engine.connect() as db:
+        assert await db.scalar(select(resources.c.set_id)) == target["set_id"]
+    # Metadata edits inside a retired Set stay read-only.
+    _, edit = await preview(
+        client, RESOURCE, None, f"ID,Title,Set ID\neditor/test,Edited,{scope['set_id']}"
+    )
+    assert edit["ready"] == 1, edit["items"][0]
+    _, stuck = await preview(client, RESOURCE, None, "ID,Title,Set ID\neditor/test,Edited,")
+    assert stuck["ready"] == 0
 
 
 async def test_csv_assigns_intake_and_publishes_in_one_revision(api, database_engine):
@@ -1127,3 +1178,21 @@ async def test_csv_assigns_intake_and_publishes_in_one_revision(api, database_en
             "published",
             2,
         )
+
+
+async def test_csv_clear_refused_when_caller_would_lose_access(api):
+    client, actors, _, _ = await seed(api)
+    colleague = replace(
+        actors[0],
+        actor_id="colleague",
+        display_name="Colleague",
+        permissions=(actors[0].permissions | {"resources:associate"}) - {"resources:intake-manage"},
+    )
+    actors[0] = colleague
+    source = "ID,Title,Set ID\neditor/test,Original title,(none)"
+    _, plan = await preview(client, RESOURCE, None, source)
+    assert plan["ready"] == 0
+    assert "hide this Resource from you" in str(plan["items"][0]["errors"])
+    actors[0] = replace(colleague, permissions=colleague.permissions | {"resources:intake-manage"})
+    _, plan = await preview(client, RESOURCE, None, source)
+    assert plan["ready"] == 1, plan["items"][0]

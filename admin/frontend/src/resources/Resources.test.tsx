@@ -146,13 +146,10 @@ it('opens standalone metadata and offers first assignment to authorized staff', 
   expect(
     screen.queryByRole('link', { name: 'Change managing Set' })
   ).not.toBeInTheDocument();
-  expect(screen.queryByText('Unassigned')).not.toBeInTheDocument();
-  expect(screen.getByRole('link', { name: 'Assign to a Set' })).toHaveAttribute(
-    'href',
-    '/resources/~bWFwLzE/set'
-  );
+  expect(await screen.findByText('None (standalone)')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Assign Set' })).toBeEnabled();
   expect(
-    screen.queryByText(/Inherited from managing Set/)
+    screen.queryByRole('button', { name: 'Remove from Set' })
   ).not.toBeInTheDocument();
   expect(fetch).toHaveBeenCalledWith(
     '/api/v1/admin/resources/~bWFwLzE',

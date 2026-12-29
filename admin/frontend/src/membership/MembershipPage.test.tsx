@@ -42,7 +42,13 @@ function setup(
     }
     if (url.includes('?q='))
       return json({
-        items: mode === 'association' ? [managingSet] : [resource],
+        // Set searches ask for status=all so retired destinations are offered.
+        items:
+          mode === 'association'
+            ? url.includes('status=all')
+              ? [managingSet]
+              : []
+            : [resource],
       });
     return json(mode === 'association' ? record : managingSet);
   });
@@ -71,7 +77,7 @@ function setup(
   return { fetch, mutations };
 }
 
-it('confirms explicit reassignment and retries a lost response with the same key', async () => {
+it('reassigns without a reason or confirmation and retries a lost response with the same key', async () => {
   const { mutations } = setup('association', true);
   fireEvent.click(
     await screen.findByRole('button', {
@@ -81,13 +87,10 @@ it('confirms explicit reassignment and retries a lost response with the same key
   expect(
     screen.getByText(/Source: original-source → new-source/)
   ).toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText('Reason'), {
-    target: { value: 'Approved move' },
-  });
+  expect(screen.queryByLabelText('Reason')).not.toBeInTheDocument();
   expect(
-    screen.getByRole('button', { name: 'Save association' })
-  ).toBeDisabled();
-  fireEvent.click(screen.getByLabelText('I confirm this association change.'));
+    screen.queryByLabelText('I confirm this association change.')
+  ).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Save association' }));
   await waitFor(() => expect(screen.getByRole('alert')).toHaveFocus());
   fireEvent.click(screen.getByRole('button', { name: 'Save association' }));
@@ -97,38 +100,47 @@ it('confirms explicit reassignment and retries a lost response with the same key
     source_set_id: 'source',
     target_set_id: 'target',
     resource_version: 1,
-    reason: 'Approved move',
-    confirmed: true,
   });
 });
 
-it('assigns an unassigned draft with an explicit reason and confirmation', async () => {
+it('clears the Set to make the Resource standalone', async () => {
+  const { mutations } = setup('association');
+  fireEvent.click(
+    await screen.findByLabelText('Remove from its Set (standalone Resource)')
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Save association' }));
+  await screen.findByRole('link', { name: 'View updated record' });
+  expect(JSON.parse(String(mutations[0].body))).toEqual({
+    source_set_id: 'source',
+    target_set_id: null,
+    resource_version: 1,
+  });
+});
+
+it('assigns a standalone Resource to its first Set', async () => {
   const { mutations } = setup('association', false, {
     ...resource,
     set_id: null,
     source_id: null,
   });
   await screen.findByRole('heading', { name: 'Assign to a Set' });
+  const submit = screen.getByRole('button', { name: 'Assign to a Set' });
+  expect(submit).toBeDisabled();
+  expect(
+    screen.queryByLabelText('Remove from its Set (standalone Resource)')
+  ).not.toBeInTheDocument();
   fireEvent.click(
     await screen.findByRole('button', {
       name: 'Choose Target collection (target)',
     })
   );
   expect(screen.getByText(/Unassigned → new-source/)).toBeVisible();
-  const submit = screen.getByRole('button', { name: 'Assign to a Set' });
-  expect(submit).toBeDisabled();
-  fireEvent.change(screen.getByLabelText('Reason'), {
-    target: { value: 'Cataloged for this collection' },
-  });
-  fireEvent.click(screen.getByLabelText('I confirm this association change.'));
   fireEvent.click(submit);
   await screen.findByRole('link', { name: 'View updated record' });
   expect(JSON.parse(String(mutations[0].body))).toEqual({
     source_set_id: null,
     target_set_id: 'target',
     resource_version: 1,
-    reason: 'Cataloged for this collection',
-    confirmed: true,
   });
 });
 
@@ -168,17 +180,13 @@ it('clears a representative deliberately and protects unsaved navigation', async
   });
 });
 
-it('recovers choice and record reads without bypassing confirmation', async () => {
+it('recovers choice and record reads after a failed save', async () => {
   const { fetch } = setup('association', true);
   fireEvent.click(
     await screen.findByRole('button', {
       name: 'Choose Target collection (target)',
     })
   );
-  fireEvent.change(screen.getByLabelText('Reason'), {
-    target: { value: 'Move' },
-  });
-  fireEvent.click(screen.getByLabelText('I confirm this association change.'));
   fireEvent.click(screen.getByRole('button', { name: 'Save association' }));
   await screen.findByRole('alert');
   fireEvent.click(
@@ -187,9 +195,6 @@ it('recovers choice and record reads without bypassing confirmation', async () =
   await waitFor(() =>
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   );
-  expect(
-    screen.getByRole('button', { name: 'Save association' })
-  ).toBeDisabled();
   fetch.mockRejectedValue(new Error('denied'));
   fireEvent.change(screen.getByLabelText('Search sets'), {
     target: { value: 'unavailable' },

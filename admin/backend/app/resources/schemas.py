@@ -82,6 +82,7 @@ class ResourceResponse(BaseModel):
 
 class ResourcePage(BaseModel):
     can_publish: bool = False
+    can_associate: bool = False
     can_delete: bool = False
     can_create: bool = False
     can_bulk_edit: bool = False
