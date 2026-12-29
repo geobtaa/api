@@ -217,8 +217,8 @@ async def test_mixed_selection_excludes_only_retired_resources(api, database_eng
     items = (await client.get(path)).json()["items"]
     reasons = {item["resource_id"]: item["publication_blocker"] for item in items}
     assert "retired" in reasons["map-7"]
-    assert summary["exclusion_reasons"] == {reasons.pop("map-7"): 1}
-    assert all(reason is None for reason in reasons.values())
+    assert summary["exclusion_reasons"] == {reasons["map-7"]: 1}
+    assert all(reason is None for key, reason in reasons.items() if key != "map-7")
     result = await client.put(
         url, headers=headers(), json={"target": "published", "revision": summary["revision"]}
     )
