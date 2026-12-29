@@ -1,8 +1,10 @@
 """Replayable staff journeys. Run with make -C admin e2e GEOMG_SEEDS=614,615."""
 
 import csv
+import json
 import os
 from random import Random
+from urllib.parse import urlencode, urljoin
 
 import pytest
 from playwright.async_api import expect
@@ -96,6 +98,44 @@ async def preview(page, path, row):
     await page.get_by_label("CSV file").set_input_files(path)
     await page.get_by_role("button", name="Preview CSV").click()
     return page.get_by_role("region", name="CSV outcomes").get_by_role("status")
+
+
+@pytest.mark.parametrize(
+    "browser_permissions", [pytest.param(sorted(CATALOG_EDITOR_PERMISSIONS), id="editor")]
+)
+async def test_source_filtered_export_and_published_updates(page, set_fixture, database_engine):
+    """GEOMG #103, #107 and #114. Follow both paths from a 25-row page to 112 matches."""
+    expected = await catalog(set_fixture[0], database_engine, Random(103), 112, assigned_only=True)
+    ids = sorted(rid for rid in expected if rid != "outside-search")
+    await page.get_by_role("link", name="Resources", exact=True).click()
+    filters = urlencode({"filters": json.dumps({"source": ["parent"]})})
+    await page.goto(urljoin(page.url, "?" + filters))
+    await expect(page.get_by_role("navigation", name="Resource pagination top")).to_contain_text(
+        "1–25 of 112"
+    )
+    for page_first in (False, True):
+        if page_first:
+            await page.get_by_role("checkbox", name="Select all Resources on this page").check()
+        await page.get_by_role("button", name="Select all 112 matches").click()
+        await expect(page.get_by_text("All 112 selected", exact=True)).to_be_visible()
+        await page.get_by_role("button", name="Bulk Actions").click()
+        await export(page, "Export selected CSV", ids, expected)
+        await page.get_by_role("button", name="Clear selection").click()
+
+    published = [rid for rid in ids if expected[rid]["publication_state"] == "published"]
+    lines = ["ID,Lock Version,Title,Provider,License,B1G Language"]
+    for rid in (published[0], published[-1]):
+        row = expected[rid]
+        title = f"Revised {rid}"
+        lines.append(f"{rid},{row['lock_version']},{title},,,")
+        row["dct_title_s"] = title
+        row["lock_version"] += 1
+    await page.get_by_role("link", name="Import CSV").click()
+    await page.get_by_label("CSV text").fill("\n".join(lines))
+    await page.get_by_role("button", name="Preview CSV").click()
+    await page.get_by_role("button", name="Apply 2 ready rows").click()
+    await expect(page.get_by_role("heading", name="Import results")).to_be_visible()
+    await verify(database_engine, expected)
 
 
 @pytest.mark.parametrize("browser_permissions", [pytest.param(MANAGER, id="manager")])

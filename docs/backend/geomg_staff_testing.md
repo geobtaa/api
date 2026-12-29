@@ -1,5 +1,8 @@
 # Testing daily GEOMG catalog work
 
+The [December regression checklist](catalog_regression_checklist.md) maps
+each original catalog report to tests or acceptance steps.
+
 Start with a task a curator needs to finish. For example, find 198 maps,
 change publication across pages, correct a spreadsheet that has gone stale,
 move a map and verify the next export. A passing test means the curator can

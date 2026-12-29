@@ -7,13 +7,13 @@ from app.resources.models import resources
 from app.sources.models import sources
 
 
-async def catalog(client, engine, rng, size):
+async def catalog(client, engine, rng, size, *, assigned_only=False):
     for name in ("north", "south"):
         await create(client, set_id=name, title=name.title())
 
     # Guarantee a mixed first page regardless of the seed. Titles sort by zero-padded ID.
     states = ["draft", "published", "unpublished", "retired"]
-    owners = ["north", "south", None]
+    owners = ["north", "south"] if assigned_only else ["north", "south", None]
     expected = {}
     async with engine.begin() as conn:
         creator = await conn.scalar(select(sources.c.created_by_actor_id))
@@ -37,6 +37,8 @@ async def catalog(client, engine, rng, size):
                 created_by_actor_id=creator,
                 deleted_at=None,
             )
+            if assigned_only and i == size:
+                expected[rid]["set_id"] = None
         await conn.execute(insert(resources), list(expected.values()))
     return expected
 
