@@ -23,7 +23,7 @@ function setup(path: string, allowed = true) {
       applied_at: applied.has(id) ? '2026-11-19T15:00:00Z' : null,
       applied_by: applied.has(id) ? 'Staff member' : null,
       field_labels: {
-        dct_publisher_sm: 'Publishers',
+        dct_publisher_sm: 'Publisher',
         schema_provider_s: 'Provider',
       },
     };
@@ -138,12 +138,12 @@ it('snapshots the filtered results, previews multiple fields, confirms, and reve
   });
   const fields = await screen.findByLabelText('Add a field');
   fireEvent.change(fields, { target: { value: 'dct_publisher_sm' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Add publishers' }));
-  fireEvent.change(screen.getByLabelText('Publishers 1'), {
+  fireEvent.click(screen.getByRole('button', { name: 'Add publisher' }));
+  fireEvent.change(screen.getByLabelText('Publisher 1'), {
     target: { value: 'Library' },
   });
   fireEvent.change(fields, { target: { value: 'schema_provider_s' } });
-  fireEvent.change(screen.getByLabelText('New provider'), {
+  fireEvent.change(screen.getByLabelText('New institutional holdings'), {
     target: { value: 'New provider' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Preview changes' }));
@@ -265,8 +265,10 @@ it('distinguishes clearing a field from replacing it, and protects unfinished ed
   const { posts } = setup('/resources/selections/saved/bulk-edit');
   const fields = await screen.findByLabelText('Add a field');
   fireEvent.change(fields, { target: { value: 'schema_provider_s' } });
-  fireEvent.click(screen.getByLabelText('Clear provider'));
-  expect(screen.queryByLabelText('New provider')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText('Clear institutional holdings'));
+  expect(
+    screen.queryByLabelText('New institutional holdings')
+  ).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('link', { name: '← Saved selection' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }));
   fireEvent.click(screen.getByRole('button', { name: 'Preview changes' }));
@@ -339,7 +341,7 @@ it.each([false, true])(
       screen.getByRole('link', { name: 'Export selected CSV' })
     ).toHaveAttribute(
       'href',
-      '/api/v1/admin/resources/csv/export?format=geomg&selection_id=saved'
+      '/api/v1/admin/resources/csv/export?format=technical&selection_id=saved'
     );
     expect(posts).toHaveLength(1);
     expect(posts[0].body).toEqual({ q: '', set_id: null, filters });
@@ -365,7 +367,7 @@ it('discards a delayed select-all response after the user changes the checked ro
     await screen.findByRole('link', { name: 'Export selected CSV' })
   ).toHaveAttribute(
     'href',
-    '/api/v1/admin/resources/csv/export?format=geomg&ids=map%2F2'
+    '/api/v1/admin/resources/csv/export?format=technical&ids=map%2F2'
   );
   expect(screen.getByText('1 selected')).toBeVisible();
 });
@@ -381,23 +383,23 @@ it('previews distinct operations on multiple list fields and ignores cleared inp
     });
   const preview = screen.getByRole('button', { name: 'Preview changes' });
   add('dct_publisher_sm');
-  choose('publishers', 'append');
-  fireEvent.click(screen.getByRole('button', { name: 'Add publishers' }));
+  choose('publisher', 'append');
+  fireEvent.click(screen.getByRole('button', { name: 'Add publisher' }));
   expect(preview).toBeDisabled();
-  fireEvent.change(screen.getByLabelText('Publishers 1'), {
+  fireEvent.change(screen.getByLabelText('Publisher 1'), {
     target: { value: 'Museum' },
   });
   add('gbl_indexYear_im');
-  choose('index years', 'remove');
+  choose('index year', 'remove');
   fireEvent.click(
     screen.getByRole('button', { name: 'Enter a value to remove' })
   );
-  fireEvent.change(screen.getByLabelText('Index years 1'), {
+  fireEvent.change(screen.getByLabelText('Index Year 1'), {
     target: { value: '1999' },
   });
   add('dct_subject_sm');
-  choose('subjects', 'clear');
-  expect(screen.queryByRole('button', { name: 'Add subjects' })).toBeNull();
+  choose('subject', 'clear');
+  expect(screen.queryByRole('button', { name: 'Add subject' })).toBeNull();
   add('dct_format_s');
   expect(screen.queryByLabelText('Action for format')).toBeNull();
   fireEvent.change(screen.getByLabelText('New format'), {

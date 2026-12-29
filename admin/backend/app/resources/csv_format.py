@@ -3,6 +3,8 @@
 Code and Publication State are editable. Other legacy administration stays in evidence.
 """
 
+from app.resources.profile import LABELS as PROFILE_LABELS
+
 PRIMARY = {
     "Title": "dct_title_s",
     "Alternative Title": "dct_alternative_sm",
@@ -84,7 +86,16 @@ EXTRA = {
     "Distributions": "distributions",
     "CSV Encoding": "_csv_encoding",
 }
-ALIASES = PRIMARY | EXTRA
+ALIASES = (
+    {
+        label: name
+        for name, label in PROFILE_LABELS.items()
+        if name not in {"b1g_publication_state_s", "dct_references_s", "b1g_access_s"}
+    }
+    | PRIMARY
+    | EXTRA
+)
+EVIDENCE -= ALIASES.keys()
 LABELS = {name: label for label, name in ALIASES.items()}
 
 
@@ -122,7 +133,7 @@ def crosswalk(columns):
     legacy = {label: name for name, label in LEGACY_PUBLICATION_FIELDS.items()}
     rules = {
         "id": "Required Resource ID for create and update",
-        "dct_title_s": "Required on create. Omit on update to keep the title. Blank is invalid.",
+        "dct_title_s": "Required for publication only. Blank clears a draft title.",
         "lock_version": "Checks for edits since export. Leave blank to use the version at preview.",
         "publication_state": (
             "Also accepts b1g_publication_state_s. Use draft, published, unpublished or retired. "
@@ -132,8 +143,8 @@ def crosswalk(columns):
             "For existing IDs, enter the destination Set ID to move, (none) to make the "
             "Resource standalone, or leave blank to keep the current Set."
         ),
-        "source_id": "If supplied, must match the destination Set’s Source.",
-        "gbl_mdVersion_s": "Defaults to Aardvark on create. Blank clears the version on update",
+        "source_id": "Match the Set’s Source if assigned. Use (none) to clear a standalone Source.",
+        "gbl_mdVersion_s": "Generated as Aardvark for OGM export.",
         "_csv_encoding": "Keep this marker when editing an exported file",
         "distributions": "Ordered JSON list. A blank cell removes all links on update",
     }
@@ -141,6 +152,7 @@ def crosswalk(columns):
         name = field_name(label)
         rule = rules.get(name, "Editable metadata. A blank cell clears the value on update")
         yield label, name, rule
+    yield "B1G Language", "b1g_language_sm", "Derived from Language. Legacy input ignored."
     for label in sorted(EVIDENCE):
         yield (
             label,

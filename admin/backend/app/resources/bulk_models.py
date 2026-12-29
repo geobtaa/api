@@ -42,6 +42,7 @@ items = Table(
     Column("set_id", String(128), ForeignKey("sets.set_id")),
     Column("before_version", Integer, nullable=False),
     Column("status", Text, nullable=False),
+    Column("warnings", JSONB, nullable=False, server_default="[]"),
     Column("changes", JSONB, nullable=False),
     CheckConstraint("before_version > 0"),
     CheckConstraint("status IN ('ready','unchanged','conflict','read_only','active_job')"),

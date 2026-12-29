@@ -86,6 +86,7 @@ class BulkItem(BaseModel):
 
 
 class BulkDetail(BulkSummary):
+    warnings: dict[str, int] = {}
     totals: dict[str, int]
     items: list[BulkItem]
     total: int

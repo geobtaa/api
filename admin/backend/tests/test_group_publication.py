@@ -102,11 +102,11 @@ async def test_incomplete_blocks_entire_group_and_draft_removal_survives_edit(ap
     client, _, url, rid = await fixture(api, database_engine)
     async with database_engine.begin() as conn:
         await conn.execute(
-            update(resources).where(resources.c.id == "map-1").values(dct_language_sm=[])
+            update(resources).where(resources.c.id == "map-1").values(gbl_resourceClass_sm=[])
         )
     change = await command(client, SOURCE, "published")
     result = await client.put(SOURCE, headers=headers(), json=change)
-    assert result.status_code == 422 and "map-1" in result.text and "Languages" in result.text
+    assert result.status_code == 422 and "map-1" in result.text and "Resource Class" in result.text
     assert (await client.get(SOURCE)).json()["counts"] == {"draft": 2}
     change = await command(client, url, "published")
     assert (await client.put(url, headers=headers(), json=change)).status_code == 200

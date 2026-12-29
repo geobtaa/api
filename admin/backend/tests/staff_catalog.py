@@ -23,11 +23,13 @@ async def catalog(client, engine, rng, size, *, assigned_only=False):
             expected[rid] = dict(
                 id=rid,
                 set_id=owners[i] if i < len(owners) else rng.choice(owners),
+                standalone_source_id=None,
                 dct_title_s=f"Map {rid}",
                 dct_description_sm=[f'County, "Café" {i}', "Line one\nLine two"],
                 dct_subject_sm=["Roads", f"District {i}"],
                 dct_language_sm=["eng"],
                 dct_accessRights_s="Public",
+                gbl_resourceClass_sm=["Maps"],
                 gbl_mdVersion_s="Aardvark",
                 gbl_suppressed_b=i % 5 == 0,
                 b1g_code_s=f"code-{i}",

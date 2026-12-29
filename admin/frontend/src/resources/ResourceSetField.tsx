@@ -1,3 +1,4 @@
+import { SourcePicker } from '../sources/SourcePicker';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { resourceApiPath } from '../urlIds';
@@ -25,13 +26,13 @@ export function ResourceSetField<T extends Resource>({
   const [open, setOpen] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
-  async function choose(target: string | null) {
+  async function choose(target: string | null, source?: string | null) {
     if (disabled) return;
     onSavingChange(true);
     setError('');
     setStatus('');
     try {
-      const saved = await saveResourceSet(item, target);
+      const saved = await saveResourceSet(item, target, undefined, source);
       const current = await request<T>(resourceApiPath(item.id));
       onChanged(current, saved.lock_version);
       setOpen(false);
@@ -97,6 +98,16 @@ export function ResourceSetField<T extends Resource>({
           </>
         )}
       </div>
+      {!item.set_id && (
+        <SourcePicker
+          compact
+          canRead
+          canUse={!!item.can_associate && !disabled}
+          saved={item.source_id ?? null}
+          value={item.source_id ?? null}
+          change={(id) => void choose(null, id)}
+        />
+      )}
       {status && (
         <p role="status" className={ui.saved}>
           {status}

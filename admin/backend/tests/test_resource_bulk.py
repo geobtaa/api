@@ -156,7 +156,7 @@ async def test_bulk_authority_validation_and_atomicity(api, database_engine):
         {"values": {"publication_state": "published"}},
         {"values": {"dct_publisher_sm": "not an array"}},
         {"values": {}},
-        {"clear_fields": ["dct_title_s"]},
+        {"clear_fields": ["gbl_mdVersion_s"]},
         {"clear_fields": ["schema_provider_s"]},
     ]:
         assert (
@@ -319,12 +319,12 @@ async def test_published_bulk_permission_and_required_fields(api, database_engin
     actor[0] = STAFF
     async with database_engine.begin() as conn:
         await conn.execute(
-            update(resources).values(publication_state="published", dct_language_sm=["eng"])
+            update(resources).values(publication_state="published", gbl_resourceClass_sm=["Maps"])
         )
         await conn.execute(
             update(resources)
             .where(resources.c.id == "resource-1")
-            .values(set_id=None, dct_language_sm=["eng", "spa"])
+            .values(set_id=None, gbl_resourceClass_sm=["Maps", "Other"])
         )
         await conn.execute(
             update(resources).where(resources.c.id == "resource-2").values(gbl_suppressed_b=True)
@@ -335,7 +335,7 @@ async def test_published_bulk_permission_and_required_fields(api, database_engin
             .values(publication_state="unpublished")
         )
     selection = (await client.post(SELECT, json={}, headers=headers())).json()["selection_id"]
-    payload = {"selection_id": selection, "remove_values": {"dct_language_sm": ["eng"]}}
+    payload = {"selection_id": selection, "remove_values": {"gbl_resourceClass_sm": ["Maps"]}}
     path = await preview(client, payload)
     assert (await client.get(path)).json()["totals"] == {"read_only": 4}
     actor[0] = PUBLISHER
@@ -345,16 +345,18 @@ async def test_published_bulk_permission_and_required_fields(api, database_engin
     assert (await apply(client, path)).status_code == 200
     assert (await client.get(path)).json()["totals"] == {"read_only": 4}
     actor[0] = PUBLISHER
-    path = await preview(client, {"selection_id": selection, "clear_fields": ["dct_language_sm"]})
+    path = await preview(
+        client, {"selection_id": selection, "clear_fields": ["gbl_resourceClass_sm"]}
+    )
     assert (await client.get(path)).json()["totals"] == {"read_only": 4}
     path = await preview(
         client, {"selection_id": selection, "values": {"dct_accessRights_s": "Public"}}
     )
     assert (await apply(client, path)).status_code == 200
     assert (await client.get(path)).json()["totals"] == {"read_only": 1, "changed": 3}
-    # Reverting must not strip a newly supplied publication requirement.
+    # Access Rights is optional and may be reverted.
     undo = (await client.post(path + "/reversions", headers=headers())).json()
-    assert (await client.get(BASE + "/" + undo["id"])).json()["totals"] == {"read_only": 3}
+    assert (await client.get(BASE + "/" + undo["id"])).json()["totals"] == {"ready": 3}
 
 
 async def test_invalid_bulk_list_operations(api, database_engine):

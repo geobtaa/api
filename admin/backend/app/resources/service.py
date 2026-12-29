@@ -12,9 +12,11 @@ from app.activity import activity
 from app.auth import Actor, can_delete_catalog
 from app.domain import DomainError
 from app.identity.actors import actor_identity
-from app.resources import source_membership
+from app.resources import profile, source_membership
+from app.resources.association_models import resource_licensed_accesses as access
 from app.resources.models import distributions, evidence, imports, projection_requests, resources
 from app.resources.projection import queue_projections
+from app.resources.relationships import warn_unresolved
 from app.resources.schemas import (
     ImportCommit,
     ImportPreview,
@@ -76,6 +78,15 @@ async def plan(connection, actor, command: ImportRequest):
                 warnings=warnings,
             )
         )
+    await warn_unresolved(
+        connection,
+        actor,
+        (
+            (item.resource_id, record, item.warnings)
+            for item, record in zip(outcomes, command.records, strict=True)
+            if not item.errors
+        ),
+    )
     hash_value = digest(
         {
             "request": command.model_dump(mode="json", exclude={"preview_hash", "confirmed"}),
@@ -208,7 +219,7 @@ def resource_query():
         resources,
         sets.c.title.label("set_title"),
         sets.c.status.label("set_status"),
-        sets.c.source_id,
+        func.coalesce(sets.c.source_id, resources.c.standalone_source_id).label("source_id"),
         sets.c.deleted_at.is_not(None).label("set_deleted"),
     ).outerjoin(sets, resources.c.set_id == sets.c.set_id)
 
@@ -226,6 +237,16 @@ async def serialize(connection, actor, rows):
         .mappings()
         .all()
     )
+    access_by_id = {}
+    if ids:
+        for link in (
+            await connection.execute(
+                select(access).where(access.c.resource_id.in_(ids)).order_by(access.c.id)
+            )
+        ).mappings():
+            access_by_id.setdefault(link["resource_id"], {})[link["institution_code"]] = link[
+                "access_url"
+            ]
     by_id = {identifier: {} for identifier in ids}
     uri_by_type = {value: key for key, value in TYPES.items()}
     for link in links:
@@ -237,6 +258,7 @@ async def serialize(connection, actor, rows):
     excluded = {
         "lifecycle_id",
         "source_id",
+        "standalone_source_id",
         "legacy_source_id",
         "set_id",
         "set_title",
@@ -255,6 +277,11 @@ async def serialize(connection, actor, rows):
         metadata = {
             key: value for key, value in row.items() if key not in excluded and value is not None
         }
+        if row["id"] in access_by_id:
+            metadata["b1g_access_s"] = access_by_id[row["id"]]
+        metadata["date_created_dtsi"] = row["date_created_dtsi"] or row["created_at"]
+        metadata["date_modified_dtsi"] = row["updated_at"]
+        metadata["gbl_mdModified_dt"] = row["updated_at"].isoformat().replace("+00:00", "Z")
         metadata["b1g_publication_state_s"] = row["publication_state"]
         refs = {
             uri: values[0]["url"]
@@ -382,6 +409,7 @@ async def detail(engine, actor, identifier, connection=None):
         return {
             **item,
             "projection_status": projection,
+            "export_warnings": profile.export_warnings(item["metadata"], links),
             "can_delete": can_delete_catalog(actor, "resources"),
             "can_associate": has_permission(actor, "resources:associate")
             and (actor.set_ids is None or bool(actor.set_ids)),

@@ -6,7 +6,8 @@ import type { Resource } from './ResourcePages';
 export async function saveResourceSet(
   item: Pick<Resource, 'id' | 'set_id' | 'lock_version'>,
   target: string | null,
-  key: string = crypto.randomUUID()
+  key: string = crypto.randomUUID(),
+  source?: string | null
 ) {
   return request<{ set_id: string | null; lock_version: number }>(
     `${resourceApiPath(item.id)}/set`,
@@ -19,6 +20,7 @@ export async function saveResourceSet(
       },
       body: JSON.stringify({
         source_set_id: item.set_id,
+        target_source_id: source,
         target_set_id: target,
         resource_version: item.lock_version,
       }),

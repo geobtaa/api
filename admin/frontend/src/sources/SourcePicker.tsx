@@ -8,6 +8,7 @@ import { sourceBase, type Page, type Source } from './api';
 
 export function SourcePicker({
   compact = false,
+  required = false,
   value,
   saved,
   canRead,
@@ -15,6 +16,7 @@ export function SourcePicker({
   change,
 }: {
   compact?: boolean;
+  required?: boolean;
   value: string | null;
   saved: string | null;
   canRead: boolean;
@@ -65,7 +67,7 @@ export function SourcePicker({
           >
             {open ? 'Hide Source choices' : 'Choose Source'}
           </ActionButton>
-          {value !== null && (
+          {!required && value !== null && (
             <ActionButton
               type="button"
               className={ui.secondary}

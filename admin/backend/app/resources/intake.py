@@ -130,7 +130,7 @@ async def save_batch(connection, actor, actor_id, command, report, key, software
                         batch_id=batch_id,
                         row_number=row["row"],
                         resource_id=row["resource_id"],
-                        title=row["values"]["dct_title_s"],
+                        title=row["values"].get("dct_title_s") or "Untitled",
                         cells=cells,
                         catalog_id=row["resource_id"],
                     )
@@ -318,7 +318,7 @@ async def edit(engine, actor, batch_id, number, command, key):
                         version=command.version + 1,
                         cells=next(reader),
                         resource_id=row["resource_id"],
-                        title=row["values"]["dct_title_s"],
+                        title=row["values"].get("dct_title_s") or "Untitled",
                     ).returning(drafts)
                 )
             )
@@ -443,6 +443,7 @@ async def assign(engine, actor, batch_id, command, key=None, software_version=No
                 .where(resources.c.id.in_(identifiers), resources.c.set_id.is_(None))
                 .values(
                     set_id=scope.set_id,
+                    standalone_source_id=None,
                     lock_version=resources.c.lock_version + 1,
                     updated_at=func.clock_timestamp(),
                 )

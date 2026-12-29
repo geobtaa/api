@@ -83,7 +83,7 @@ it('builds a faceted result set with counts and exports the identical filters', 
     screen.getByRole('link', { name: 'Export filtered CSV' })
   ).toHaveAttribute(
     'href',
-    '/api/v1/admin/resources/csv/export?q=&format=geomg'
+    '/api/v1/admin/resources/csv/export?q=&format=technical'
   );
 });
 it('retains filters in Resource detail return links', async () => {

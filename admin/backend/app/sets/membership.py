@@ -49,6 +49,7 @@ class Association(BaseModel):
     target_set_id: SetID | None = Field(
         description="Destination Set, or null to make the Resource standalone"
     )
+    target_source_id: SetID | None = None
     resource_version: int = Field(gt=0)
     reason: str | None = Field(
         default=None, max_length=1000, description="Optional note kept in Activity"
@@ -238,6 +239,20 @@ def association_events(
     software_version,
 ):
     for set_id in (source_set_id, result["set_id"]):
+        if not source_set_id and not result["set_id"]:
+            yield {
+                "id": uuid4(),
+                "actor_id": actor_id,
+                "actor_display_name": actor.display_name,
+                "action": "resource.updated",
+                "software_version": software_version,
+                "correlation_id": correlation_id,
+                "idempotency_key": key,
+                "reason": reason,
+                "resource_id": result["resource_id"],
+                "details": {"previous_source_id": previous_source_id, **result},
+            }
+            return
         if set_id is not None:
             yield {
                 "id": uuid4(),
@@ -306,7 +321,7 @@ async def associate(engine, actor, resource_id, command, key, software_version):
             actor_id,
             f"association:{resource_id}",
             key,
-            command.model_dump(mode="json", exclude={"confirmed"}),
+            command.model_dump(mode="json", exclude={"confirmed"}, exclude_unset=True),
         )
         if replay is not None:
             return replay
@@ -315,7 +330,18 @@ async def associate(engine, actor, resource_id, command, key, software_version):
             or row["set_id"] != command.source_set_id
         ):
             raise DomainError(409, "stale_version", "Resource changed. Reload and try again")
-        if command.source_set_id == command.target_set_id:
+        sources = {root["set_id"]: root["source_id"] for root in roots}
+        previous_source = sources.get(command.source_set_id, row["standalone_source_id"])
+        next_source = sources.get(command.target_set_id, previous_source)
+        if "target_source_id" in command.model_fields_set:
+            if command.target_set_id and command.target_source_id != next_source:
+                raise DomainError(422, "source_mismatch", "Source must match the Set parent")
+            next_source = command.target_source_id
+            if next_source:
+                from app.sources.service import get_source
+
+                await get_source(connection, actor, next_source)
+        if command.source_set_id == command.target_set_id and previous_source == next_source:
             message = (
                 "Resource already belongs to this Set"
                 if command.target_set_id
@@ -335,6 +361,7 @@ async def associate(engine, actor, resource_id, command, key, software_version):
             .where(resources.c.id == resource_id)
             .values(
                 set_id=command.target_set_id,
+                standalone_source_id=None if command.target_set_id else next_source,
                 lock_version=resources.c.lock_version + 1,
                 updated_at=func.clock_timestamp(),
             )
@@ -350,12 +377,11 @@ async def associate(engine, actor, resource_id, command, key, software_version):
             and row["import_id"] is not None
         ):
             await complete_intake_assignments(connection, [resource_id])
-        sources = {root["set_id"]: root["source_id"] for root in roots}
         correlation_id = uuid4()
         result = {
             "resource_id": resource_id,
             "set_id": command.target_set_id,
-            "source_id": sources.get(command.target_set_id),
+            "source_id": next_source,
             "lock_version": command.resource_version + 1,
         }
         await connection.execute(
@@ -366,7 +392,7 @@ async def associate(engine, actor, resource_id, command, key, software_version):
                     actor_id,
                     result,
                     command.source_set_id,
-                    sources.get(command.source_set_id),
+                    previous_source,
                     command.reason,
                     key,
                     correlation_id,

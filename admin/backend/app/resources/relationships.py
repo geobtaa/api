@@ -5,6 +5,7 @@ from sqlalchemy import func, literal, select, union
 
 from app.domain import DomainError
 from app.resources.models import resources
+from app.resources.profile import LABELS, RELATIONSHIPS
 from app.resources.search import resource_visible
 from app.sets.models import sets
 
@@ -84,3 +85,27 @@ async def page(engine, actor, identifier, offset, limit):
         ).mappings()
         items = [dict(row, set_id=str(row["set_id"]) if row["set_id"] else None) for row in rows]
     return dict(items=items, total=total, offset=offset, limit=limit)
+
+
+async def warn_unresolved(connection, actor, edits):
+    """Check changed IDs in batches, without disclosing inaccessible records."""
+    pending = []
+    ids = set()
+    for rid, values, warnings in edits:
+        for name in sorted(RELATIONSHIPS.intersection(values)):
+            targets = set(values[name] or []) - {rid}
+            if targets:
+                pending.append((name, targets, warnings))
+                ids.update(targets)
+    visible = set()
+    ids = sorted(ids)
+    for offset in range(0, len(ids), 1000):
+        query = (
+            select(resources.c.id)
+            .outerjoin(sets, sets.c.set_id == resources.c.set_id)
+            .where(resource_visible(actor), resources.c.id.in_(ids[offset : offset + 1000]))
+        )
+        visible.update(await connection.scalars(query))
+    for name, targets, warnings in pending:
+        if targets - visible:
+            warnings.append(f"{LABELS[name]}: related ID not found in the accessible catalog")

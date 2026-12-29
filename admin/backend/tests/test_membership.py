@@ -146,11 +146,15 @@ async def test_routine_assign_reassign_and_clear_without_gates(api, database_eng
     assert result.json() == {
         "resource_id": "map",
         "set_id": None,
-        "source_id": None,
+        "source_id": other["source_id"],
         "lock_version": 4,
     }
     saved = (await client.get(base + "/map")).json()
-    assert saved["id"] == "map" and saved["set_id"] is None and saved["source_id"] is None
+    assert (
+        saved["id"] == "map"
+        and saved["set_id"] is None
+        and saved["source_id"] == other["source_id"]
+    )
     assert saved["publication_state"] == "published"
     standalone = {"source_set_id": None, "target_set_id": None, "resource_version": 4}
     assert (await client.put(path, json=standalone, headers=headers())).status_code == 422

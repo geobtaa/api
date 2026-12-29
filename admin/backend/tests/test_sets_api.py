@@ -80,7 +80,7 @@ def test_openapi_has_independent_set_contract():
     assert "status" not in schemas["SetUpdate"]["properties"]
     assert create["properties"]["status"]["const"] == "active"
     assert "set_id" not in schemas["SetUpdate"]["properties"]
-    assert "source_id" not in schemas["SetUpdate"]["properties"]
+    assert "source_id" in schemas["SetUpdate"]["properties"]
     assert schemas["SetUpdate"]["properties"]["lock_version"]["minimum"] == 1
     assert "admin_notes" in schemas["SetResponse"]["properties"]
     assert BASE in document["paths"] and "/api/v1/sets" not in document["paths"]

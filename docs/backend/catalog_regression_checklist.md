@@ -39,7 +39,7 @@ with a restricted account.
 | [GEOMG #94](https://github.com/geobtaa/geomg-v2/issues/94) / [API #620](https://github.com/geobtaa/api/issues/620) | Partial | `test_set_metadata.py` checks migration, discrete tags, dates and browse filters. Compare every requested field and browse column with the saved Set. Include the notes rename and Markdown below. |
 | [GEOMG #95](https://github.com/geobtaa/geomg-v2/issues/95) | Covered | `test_catalog_deletions.py` covers individual, batch and cascade operations. Check parent-only retention, stale versions, denied scope, and exactly 198 selected Resources with a later addition left untouched. |
 | [GEOMG #96](https://github.com/geobtaa/geomg-v2/issues/96) / [API #630](https://github.com/geobtaa/api/issues/630) | Pending | At desktop width, edit a title and open then close the viewer. The editor should use the available width and preserve the unsaved title. The current layout reserves a preview column. |
-| [GEOMG #100](https://github.com/geobtaa/geomg-v2/issues/100) / [API #616](https://github.com/geobtaa/api/issues/616) | Pending | Create Sources A and B and a Set under A. As an authorized editor select B, save and reload. Check both Source listings, unchanged Set and Resource IDs and the derived Resource Source. Deny an inaccessible B. The current Set update contract excludes `source_id`. |
+| [GEOMG #100](https://github.com/geobtaa/geomg-v2/issues/100) / [API #616](https://github.com/geobtaa/api/issues/616) | Covered | `test_change_source_keeps_identity_and_requires_source_use` checks authorization, stale versions, retries, both Source listings and the existing Resource. `Sets.test.tsx` reopens the editor and detail page after moving the Set. |
 | [GEOMG #101](https://github.com/geobtaa/geomg-v2/issues/101) / [API #631](https://github.com/geobtaa/api/issues/631) | Covered | `test_resource_csv_geomg.py` previews and applies short technical, friendly and legacy headers. Omitted fields survive, blank editable cells clear and a missing ID or missing new title is rejected. |
 | [GEOMG #102](https://github.com/geobtaa/geomg-v2/issues/102) / [API #619](https://github.com/geobtaa/api/issues/619) | Covered | `staff_browser.py`, `test_resource_editor.py` and `test_group_publication.py` change publication individually and across pages. Check badges on reload, exclusions, standalone Resources, required metadata and queued changes. Public index propagation requires a separate integration check. |
 | [GEOMG #103](https://github.com/geobtaa/geomg-v2/issues/103) | Covered | `test_source_filtered_export_and_published_updates` starts with a Source filter and 112 matches. Try Select all directly, then select the first page before Select all. Each file must have the exact same 112 IDs and versions. Exclude the unrelated record. |
@@ -54,7 +54,7 @@ with a restricted account.
 | [GEOMG #112](https://github.com/geobtaa/geomg-v2/issues/112) / [API #624](https://github.com/geobtaa/api/issues/624) | Partial | In an isolated catalog, create real-shaped synthetic Sources and Sets, import existing IDs and move batches through the UI and CSV. Check Code, versions and metadata. The full rehearsal depends on changing a Set’s Source. No live data cleanup is part of this test. |
 | [GEOMG #113](https://github.com/geobtaa/geomg-v2/issues/113) | Covered | `test_distribution_import_rechecks_published_edit_access` checks Add links and Replace links, access revoked after preview, saved links, suppression and publication state. `resource_csv_browser.py` imports a link while published. |
 | [GEOMG #114](https://github.com/geobtaa/geomg-v2/issues/114) | Covered | The 112-match browser case updates published rows with blank Provider, License and B1G Language. `test_staff_csv.py` checks publication on final values. The separate Language field remains required. |
-| [GEOMG #115](https://github.com/geobtaa/geomg-v2/issues/115) / [API #625](https://github.com/geobtaa/api/issues/625) | Partial | The editor contract and CSV tests check supported fields. Compare each active profile row against type, cardinality, label, control, defaults, save and publication requirements, bulk availability and CSV order. Test deprecated columns and a lossless round trip. Full profile parity is unverified. |
+| [GEOMG #115](https://github.com/geobtaa/geomg-v2/issues/115) / [API #625](https://github.com/geobtaa/api/issues/625) | Partial | `test_resource_profile.py` checks the field registry, publication gates, derived metadata, drafts, Source changes, Access Links and CSV round trips. See [profile coverage and exceptions](geomg_staff_testing.md#resource-profile-v2) for remaining review items. |
 | [GEOMG #116](https://github.com/geobtaa/geomg-v2/issues/116) / [API #621](https://github.com/geobtaa/api/issues/621) | Pending | Save headings, lists, links, emphasis, tables and code in Set scope and notes. Check formatted detail, unchanged Markdown on edit and inert unsupported HTML. |
 | [GEOMG #117](https://github.com/geobtaa/geomg-v2/issues/117) / [API #622](https://github.com/geobtaa/api/issues/622) | Pending | Migrate a populated Set, check `set_notes` in API, editor, CSV and export and ensure the original text survives. Source `admin_notes` must remain separate. The current Set contract still uses `admin_notes`. |
 
@@ -67,14 +67,13 @@ Check ID, publication, associations, system fields and nested tables in their
 own controls before treating a missing editor entry as an unsupported field.
 
 1. Create an untitled draft. Expect a display placeholder and no synthesized
-   title in stored metadata. Publishing without a title must fail. The current
-   CSV test for missing titles explicitly expects creation to fail. Resolve
-   this discrepancy when implementing the profile.
+   title in stored metadata. Publishing without a title must fail. Check both
+   manual entry and a one-column CSV containing only the ID.
 2. Create a Resource with no class. Check for the creation default of Other.
    Confirm an unrelated partial update does not reset an existing class.
 3. Assign a Source without a Set. Then select a Set under another Source,
-   clear the Set and reload. The most recent Source should survive. Today
-   Source is derived from Set membership.
+   clear the Set and reload. The most recent Source should survive. Verify
+   the Source facet and the exported Source ID after the change.
 4. Compare the editor and CSV names, groups, order, cardinality, controls
    and requiredness with each profile row. Check the save, publish and OGM
    export gates independently. Run a second update after reimport to detect

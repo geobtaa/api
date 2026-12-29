@@ -83,10 +83,11 @@ class SetCreate(SetFields):
         default_factory=lambda: uuid4().hex,
         description="Immutable case-sensitive identity; omit to generate",
     )
-    source_id: SourceID = Field(description="Required existing Source; immutable in this increment")
+    source_id: SourceID = Field(description="Required existing Source")
 
 
 class SetUpdate(SetFields):
+    source_id: SourceID | None = None
     title: Title | None = None
     lock_version: int = Field(ge=1, strict=True)
 
@@ -95,6 +96,8 @@ class SetUpdate(SetFields):
         changed = self.model_fields_set - {"lock_version"}
         if not changed:
             raise ValueError("Supply at least one editable field")
+        if "source_id" in changed and self.source_id is None:
+            raise ValueError("Source cannot be cleared")
         if "title" in changed and self.title is None:
             raise ValueError("Title cannot be cleared")
         return self
@@ -183,6 +186,7 @@ class SetStatePreview(BaseModel):
 
 
 class SetEditorContract(BaseModel):
+    change_source: bool = False
     can_publish: bool = False
     can_delete: bool = False
     create: bool

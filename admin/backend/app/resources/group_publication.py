@@ -15,6 +15,7 @@ from app.resources import selections
 from app.resources.editor import can_bulk_edit, publication_problems
 from app.resources.models import projection_requests, resources
 from app.resources.schemas import PublicationState
+from app.resources.search import resource_visible
 from app.resources.selection_models import selection_items
 from app.resources.service import can_change_publication, digest, publication_options
 from app.resources.validation import PUBLICATION_REQUIRED
@@ -100,6 +101,11 @@ async def plan(conn, actor, kind: Kind, identifier, *, lock=False):
                 selection_items.c.resource_version, selection_items.c.set_id.label("original_set")
             )
         )
+    elif kind == "sources":
+        query = query.outerjoin(sets, sets.c.set_id == resources.c.set_id).where(
+            selected(resources.c.set_id, managers)
+            | ((resources.c.standalone_source_id == identifier) & resource_visible(actor))
+        )
     else:
         query = query.where(selected(resources.c.set_id, managers))
     if lock:
@@ -147,7 +153,7 @@ async def preview(engine, actor, kind, identifier):
 async def validate_metadata(conn, ids):
     # Read descriptive fields only on publish, in bounded batches.
     rows = await conn.stream(
-        select(*(resources.c[name] for name in sorted(PUBLICATION_REQUIRED)))
+        select(resources.c.id, *(resources.c[name] for name in sorted(PUBLICATION_REQUIRED)))
         .where(selected(resources.c.id, ids))
         .order_by(resources.c.id)
     )
