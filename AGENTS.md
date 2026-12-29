@@ -123,6 +123,44 @@ See [docs/backend/scripts.md](docs/backend/scripts.md) and
 
 ---
 
+## GEOMG Collection Management Principles
+
+GEOMG (`admin/`) is a staff tool. Staff must be able to keep working, especially
+while they test the app for production launch. A check that blocks an
+authorized staff member from routine work is a bug, not a safeguard. These rules
+replace older guidance that added gates feature by feature.
+
+Enforce only these:
+
+- Authentication, and the coarse role: catalog staff versus administrators.
+  Administrators alone manage accounts, reset passwords, delete Sources or Sets,
+  and change the workflow catalog.
+- Set scope for staff whose account is explicitly limited to certain Sets.
+- Stale-version checks (`lock_version`) and idempotent retries.
+- Required metadata when a Resource is published.
+- Activity and audit history for every change.
+
+Do not add:
+
+- Extra fine-grained permissions for routine actions. Bulk edit, publication,
+  CSV import, Set reassignment and Resource deletion are part of the catalog
+  staff role. Add new routine actions to `CATALOG_EDITOR_PERMISSIONS` in
+  `admin/backend/app/identity/local_schemas.py`.
+- A required Source or Set. Resources can stand alone, and Set assignment is
+  optional and can change at any time without changing the Resource ID.
+- Blocks based on suppression or on a retired or deleted Set. Show the state
+  instead.
+- Confirmation dialogs or written justification for routine, reversible
+  work. Keep explicit confirmation only for deletion.
+- All-or-nothing batch rules. Apply eligible rows and report each excluded
+  row with its reason and how to fix it.
+- Strict file formats. Accept CSVs that omit unused columns and keep existing
+  values for omitted fields.
+
+When a request is rejected, explain why and what the staff member can do.
+
+---
+
 ## Public Documentation Hygiene
 
 - Do not duplicate long docs in `AGENTS.md`; link to safe public docs.

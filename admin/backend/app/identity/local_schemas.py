@@ -15,6 +15,9 @@ Email = Annotated[
 ]
 
 
+# One role for routine catalog work: every tester can do whatever staff do day to day.
+# Account management, password resets, Source/Set deletion and the workflow catalog stay
+# with administrators. Sessions recompute this set, so changes apply to existing testers.
 CATALOG_EDITOR_PERMISSIONS = frozenset(
     {
         SESSION_READ_PERMISSION,
@@ -23,8 +26,24 @@ CATALOG_EDITOR_PERMISSIONS = frozenset(
         "resources:update",
         "resources:edit-published",
         "resources:intake-manage",
+        "resources:associate",
+        "resources:import",
+        "resources:bulk-update",
+        "resources:delete",
         "sets:read",
+        "sets:create",
+        "sets:update",
+        "sets:retired-read",
+        "sets:retire",
+        "sets:restore",
+        "set-activity:read",
         "sources:read",
+        "sources:use",
+        "sources:create",
+        "sources:update",
+        "source-activity:read",
+        "source-activity:create",
+        "workflows:read",
     }
 )
 
