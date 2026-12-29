@@ -26,10 +26,12 @@ function SelectionToolbar({
   selected = [],
   total = 1005,
   onPublished = vi.fn(),
+  onDelete,
 }: {
   selected?: string[];
   total?: number;
   onPublished?: (message: string) => void;
+  onDelete?: () => void;
 }) {
   const [saved, save] = useState<SavedSelection | null>(null);
   return (
@@ -45,6 +47,7 @@ function SelectionToolbar({
       canSelect
       canPublishGroup
       onPublished={onPublished}
+      onDelete={onDelete}
     />
   );
 }
@@ -87,6 +90,8 @@ it('shows saved/current versions, paginates and hides results after revocation',
           set_id: 'scope',
           resource_version: 1,
           current_version: 2,
+          publication_blocker:
+            'Publication cannot change while this Resource is retired.',
         },
         {
           resource_id: 'two',
@@ -109,6 +114,11 @@ it('shows saved/current versions, paginates and hides results after revocation',
     </MemoryRouter>
   );
   await screen.findByText('Changed since selection');
+  expect(
+    screen.getByText(
+      'Publication cannot change while this Resource is retired.'
+    )
+  ).toBeVisible();
   expect(
     screen.queryByRole('button', { name: 'Validate saved selection' })
   ).not.toBeInTheDocument();
@@ -236,6 +246,114 @@ it.each([
     expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({
       revision: 'snapshot',
       target: 'published',
+    });
+  }
+);
+
+it('shows exclusion counts and lets staff inspect the same saved selection', async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(json({ selection_id: 'saved', total: 198 }))
+    .mockResolvedValueOnce(
+      json({
+        counts: { draft: 195 },
+        revision: 'snapshot',
+        excluded: 3,
+        exclusion_reasons: { 'Retired Resource': 3 },
+      })
+    );
+  vi.stubGlobal('fetch', fetch);
+  render(
+    <MemoryRouter initialEntries={['/resources']}>
+      <Routes>
+        <Route path="/resources" element={<SelectionToolbar total={198} />} />
+        <Route
+          path="/resources/selections/saved"
+          element={<p>Selection review</p>}
+        />
+      </Routes>
+    </MemoryRouter>
+  );
+  fireEvent.click(screen.getByText('Select all 198 matches'));
+  fireEvent.click(await screen.findByText('Bulk Actions'));
+  expect(await screen.findByText('3 ineligible')).toBeVisible();
+  expect(screen.getByText('3 · Retired Resource')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Set as Draft' })).toBeDisabled();
+  expect(screen.queryByText('Delete selected')).toBeNull();
+  fireEvent.click(screen.getByText('Review affected Resources'));
+  await screen.findByText('Selection review');
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it.each([true, false])(
+  'reviews all pages before deletion and checks the preview count (matches %s)',
+  async (matches) => {
+    vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(
+      function (this: HTMLDialogElement) {
+        this.open = true;
+      }
+    );
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(json({ selection_id: 'saved', total: 198 }))
+      .mockResolvedValueOnce(
+        json({
+          counts: {},
+          excluded: 198,
+          exclusion_reasons: { 'Retired Resource': 198 },
+          revision: 'snapshot',
+        })
+      )
+      .mockResolvedValueOnce(
+        json({
+          counts: { resources: matches ? 198 : 25 },
+          can_cascade: false,
+          sets_with_open_tasks: [],
+          preview_hash: 'reviewed',
+        })
+      )
+      .mockResolvedValueOnce(json({}));
+    vi.stubGlobal('fetch', fetch);
+    const done = vi.fn();
+    render(
+      <MemoryRouter>
+        <SelectionToolbar total={198} onDelete={done} />
+      </MemoryRouter>
+    );
+    fireEvent.click(screen.getByText('Select all 198 matches'));
+    fireEvent.click(await screen.findByText('Bulk Actions'));
+    expect(
+      await screen.findByRole('button', { name: 'Publish' })
+    ).toBeDisabled();
+    fireEvent.click(screen.getByText('Delete selected'));
+    expect(await screen.findByText(/across every page/)).toBeVisible();
+    const spec = { kind: 'resources', selection_id: 'saved', cascade: false };
+    expect(fetch.mock.calls[2][0]).toBe(
+      '/api/v1/admin/catalog-deletions/preview'
+    );
+    expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual(spec);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    if (!matches) {
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'selection count changed'
+      );
+      expect(
+        screen.queryByRole('button', { name: 'Delete 198 Resources' })
+      ).toBeNull();
+      expect(done).not.toHaveBeenCalled();
+      return;
+    }
+    const confirm = screen.getByRole('button', {
+      name: 'Delete 198 Resources',
+    });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+    await waitFor(() => expect(done).toHaveBeenCalledOnce());
+    expect(fetch.mock.calls[3][0]).toBe('/api/v1/admin/catalog-deletions');
+    expect(JSON.parse(fetch.mock.calls[3][1].body)).toEqual({
+      ...spec,
+      preview_hash: 'reviewed',
     });
   }
 );

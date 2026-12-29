@@ -283,27 +283,23 @@ def update_restriction(actor, command, record, requested_set):
             "Ask an administrator for Set and Source read permissions to update assigned Resources."
         )
     moving = requested_set and requested_set != record["set_id"]
-    if record["set_status"] == "retired" and not (moving and record["set_deleted"]):
+    if moving and record["set_status"] == "retired" and not record["set_deleted"]:
         return "The managing Set is retired. Ask an administrator to restore it before importing."
     if command.set_id and (requested_set or record["set_id"]) != command.set_id:
         reason = "belongs to a different Set" if record["set_id"] else "has no managing Set"
         return f"This Resource {reason}. Choose All accessible Resources and preview again."
-    if record["publication_state"] == "published":
-        if "resources:edit-published" not in actor.permissions:
-            return "Ask an administrator for permission to edit published Resources."
-        if not record["set_id"]:
-            return "Assign this published Resource to a managing Set before importing."
-        if record["gbl_suppressed_b"]:
-            return (
-                "This published Resource is suppressed. Ask an administrator to lift suppression."
-            )
+    if (
+        record["publication_state"] == "published"
+        and "resources:edit-published" not in actor.permissions
+    ):
+        return "Ask an administrator for permission to edit published Resources."
     return None
 
 
 def validate_publication(actor, state, record, values):
     """Validate the final metadata, including edits made in the same spreadsheet row."""
-    if blocker := service.publication_blocker(actor, record, record["set_status"]):
-        raise ValueError(blocker)
+    if not service.can_change_publication(actor):
+        raise ValueError("You need published-edit permission to change publication.")
     if state == "published":
         problems = editor.publication_problems({**record, **values})
         if problems:
@@ -362,7 +358,7 @@ async def plan_rows(connection, actor, command, rows):
     """Validate each row against its target and bind the result to the preview."""
     authorize_csv(actor, command)
     scope = await get_set(connection, actor, command.set_id) if command.set_id else None
-    if scope and scope.status == "retired":
+    if scope and scope.status == "retired" and command.mode not in {"update", "upsert"}:
         raise DomainError(
             409, "retired", "The selected Set is retired. Restore it or select another Set."
         )
@@ -437,6 +433,8 @@ async def plan_rows(connection, actor, command, rows):
             command.mode == "upsert" and row["resource_id"] not in occupied
         )
         if creating and scope:
+            if scope.status == "retired":
+                row["errors"].append("Choose a non-retired Set for new Resources.")
             row["errors"].extend(source_membership.assertion_errors(row, scope.source_id))
             row["set_id"] = scope.set_id
         elif not creating and target is not None:
@@ -501,17 +499,7 @@ async def plan_rows(connection, actor, command, rows):
                             "Select a managing Set to create this Resource or leave "
                             "Publication State blank to create an unassigned draft."
                         )
-                    validate_publication(
-                        actor,
-                        state,
-                        {
-                            "set_id": command.set_id,
-                            "set_status": scope.status,
-                            "set_deleted": False,
-                            "gbl_suppressed_b": False,
-                        },
-                        values,
-                    )
+                    validate_publication(actor, state, {}, values)
                 if outcome == "skipped":
                     warnings.append("ID already exists; no existing Resource will be changed")
                 row.update(outcome=outcome, errors=errors, warnings=row["warnings"] + warnings)
@@ -556,7 +544,6 @@ async def plan_rows(connection, actor, command, rows):
                         **target,
                         "set_id": destination["set_id"],
                         "set_status": destination["status"],
-                        "set_deleted": False,
                     }
                 values, links = editor.prepare_changes(
                     effective,
@@ -656,7 +643,15 @@ async def current_owners(connection, actor, rows, *, for_lock=False):
             .where(resource_visible(actor), resources.c.id.in_([r["resource_id"] for r in group]))
         )
         if not for_lock and "sets:retired-read" not in actor.permissions:
-            query = query.where(sets.c.status.is_distinct_from("retired"))
+            # A publication-only receipt follows Resource access, even for a retired Set.
+            publication_only = [
+                row["resource_id"]
+                for row in group
+                if row["outcome"] == "updated" and set(row["changes"]) == {"publication_state"}
+            ]
+            query = query.where(
+                sets.c.status.is_distinct_from("retired") | resources.c.id.in_(publication_only)
+            )
         owners.update((await connection.execute(query)).tuples().all())
     return owners
 

@@ -21,9 +21,14 @@ the Resource before trying again.
 | Published | Publish | Make metadata available in Geoportal search and on the Resource page. |
 | Unpublished | Unpublish | Remove from ordinary search and keep access by direct link and import ID. |
 
-Only Published Resources are eligible for the sitemap and ordinary search.
-Draft and Unpublished are unlisted. Anyone with the URL or import ID can
-view them. Use `/resources/{id}` or `/search?import_id={id}` on the Geoportal.
+Suppression is independent of publication. A suppressed Resource can be
+published and viewed by direct link. It stays out of Geoportal search,
+including import ID searches, and the sitemap. Changing publication preserves
+the suppression flag.
+
+For Resources without suppression, Draft and Unpublished are unlisted.
+Anyone with the URL or import ID can view them.
+Use `/resources/{id}` or `/search?import_id={id}` on the Geoportal.
 The latter uses the exact `include_filters[import_id][]` filter in the search API.
 Unlisted pages and import searches send
 `X-Robots-Tag: noindex, nofollow, noarchive, nosnippet`. This asks compliant
@@ -32,10 +37,13 @@ crawlers to keep them out of search results. Deleted records remain unavailable.
 Staff can move between any two of these states. Metadata and Distributions
 are preserved when changing state.
 Publishing metadata does not change access rights to the underlying data.
-Staff need `resources:read`, `resources:update` and `resources:edit-published`
-within the managing Set's scope. The Set must exist and cannot be retired or
-deleted. The publication dropdown is unavailable for suppressed and retired
-Resources.
+A Resource can stand alone without a Source or Set. Changing publication
+requires `resources:read`, `resources:update` and `resources:edit-published`.
+Staff can access standalone Resources they created or use
+`resources:intake-manage` to work with other staff’s standalone Resources.
+For assigned Resources, staff still need access to the managing Set.
+Retiring or deleting a Set leaves publication controls available for its
+retained Resources. A retired Resource has no publication dropdown.
 
 ## Update metadata by CSV
 
@@ -50,13 +58,15 @@ Matching IDs update existing Resources in place. Set **Publication State**
 for existing IDs and creates drafts for new IDs. Blank editable metadata
 cells clear existing values. Review these changes in the preview.
 
-State changes require `resources:edit-published`, a current managing Set and
-an unsuppressed Resource. Select a Set when creating non-draft Resources.
+State changes require `resources:edit-published`. Existing standalone
+Resources can change state. When importing a new Resource without a Set,
+create it as a draft first.
 Publishing checks the metadata after applying the row's edits. Keep required
 fields populated when editing a published Resource. You can unpublish and
 remove a required value in the same row. Retiring a Resource removes it from
 public search and direct access. CSV can also return a retired Resource to
-another state. A retired managing Set must be restored first.
+another state. For a retired Set, change only the publication state.
+To update Resources retained after Set deletion, choose **All accessible Resources**.
 
 Only ready rows are applied. Check the row report for blocked IDs before
 retrying. If a version is stale, export again and reapply the edits.
@@ -89,7 +99,7 @@ existing links and appends new ones. **Replace links** uses the complete list
 in file order for each included Resource.
 
 Both modes support drafts and published Resources. Published edits require
-`resources:edit-published`, a managing Set and an unsuppressed Resource.
+`resources:edit-published` and access to the Resource.
 Review the public changes in the preview. Applying the file preserves the
 publication state and queues a Geoportal refresh.
 
@@ -121,8 +131,9 @@ to stop the disposable database after testing.
 
 Source and Set detail pages show state counts for eligible Resources. A Set
 covers its current Resources. A Source covers the Resources managed by its
-current Sets. The action leaves Source and Set status unchanged and has no
-effect on future additions.
+current Sets, including retired Sets. For Resources retained after a Set
+was deleted, use the Resources page. The action leaves Source and Set status
+unchanged and has no effect on future additions.
 
 On the Resources page, search or filter by **Publication state**. Check
 multiple rows or use the checkbox above the results to select the page.
@@ -132,17 +143,23 @@ matching IDs and versions across every page. Check the selected count beside
 dialog. Use **Clear** to start a new selection.
 
 **Bulk Actions** also includes metadata editing, CSV export and selection review.
-Checked rows can be deleted after a separate deletion review.
+**Delete selected** opens a separate review for checked rows or all matches.
+The deletion count covers the entire selection, including Resources excluded
+from publication changes. Check the count before confirming.
 **Bulk edit history** in the page header lists metadata edit previews,
 confirmed edits and reversals. Publication changes appear in Activity.
 
 Group changes require the Resource permissions above plus
 `resources:bulk-update`, `sets:read` and `sources:read`. Source actions require
-access to every current Set in that Source. The counts exclude ineligible
-Resources, including those without a current managing Set. Resources already
-in the target state keep their versions. If a version changes or a record
-fails the publication checks, nothing changes. Refresh the counts or select
-the search results again after resolving the problem.
+access to every current Set in that Source. A search selection can include
+multiple Sets and standalone Resources. The menu groups exclusions by reason.
+Choose **Review affected Resources** to see each selected ID, its version and
+any publication restriction. Eligible Resources can change even when other
+rows are excluded. Resources already in the target state keep their versions.
+
+If a selected version or assignment changes, select the results again.
+Publishing still checks required metadata on every Resource being published.
+If one fails validation, the entire change is cancelled.
 
 ## Required metadata
 
@@ -191,8 +208,9 @@ Missing required metadata returns HTTP 422 with field labels.
 ### Group endpoints
 
 Use `GET` on one of the following paths to read eligible state counts,
-the excluded count and a revision. Send `PUT` to the same path with
-`target` and `revision` and the mutation headers above. The result includes
+the excluded count, counts by reason (`exclusion_reasons`) and a revision.
+Send `PUT` to the same path with `target`, `revision` and the mutation
+headers above. The result includes
 the target state and the count changed. Each changed Resource receives
 an Activity entry and a Geoportal refresh request in the same transaction.
 
@@ -202,6 +220,18 @@ an Activity entry and a Geoportal refresh request in the same transaction.
 
 Create a search selection with `POST /api/v1/admin/resources/selections`
 using the current query, Set and filters. Include `ids` for selected rows.
+`GET /api/v1/admin/resources/selections/{selection_id}` returns the paginated
+membership with a `publication_blocker` message or null for each Resource.
+
+### Delete selected Resources
+
+Send `POST /api/v1/admin/catalog-deletions/preview` with `kind` set to
+`resources`, `cascade` set to false and either `ids` (up to 100 explicit IDs)
+or `selection_id` (the saved selection UUID). After reviewing the count,
+send the same body with `preview_hash` and the mutation headers to
+`POST /api/v1/admin/catalog-deletions`. The server checks deletion permission,
+selection ownership, access, Set assignments and versions before soft deletion.
+New search matches are never included. A stale selection requires reselection.
 
 ## Export selected Resources
 
@@ -235,8 +265,8 @@ unchanged and turns `["Fishing"]` into `["Fishing", "Lakes"]`.
 To leave the field untouched, choose **Remove … from edit**.
 
 Staff need Resource read, update and bulk-update permissions. Editing published
-Resources also requires `resources:edit-published`, a managing Set and an
-unsuppressed Resource. Bulk metadata edits preserve the publication state.
+Resources also requires `resources:edit-published` and access to the Resource.
+Bulk metadata edits preserve the publication state.
 Unpublished Resources, retired Sets and Resources with active jobs are skipped.
 A change or revert that would empty a populated required field on a published
 Resource marks the entire row read-only. Other eligible rows can still change.

@@ -81,6 +81,13 @@ export function GroupPublication({
               {summary.excluded > 0 && (
                 <> · {summary.excluded.toLocaleString()} ineligible</>
               )}
+              {Object.entries(summary.exclusion_reasons ?? {}).map(
+                ([reason, count]) => (
+                  <div key={reason}>
+                    {count.toLocaleString()} · {reason}
+                  </div>
+                )
+              )}
             </div>
           )}
           {!summary && !error && <span role="status"> Loading counts…</span>}

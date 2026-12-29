@@ -28,6 +28,7 @@ Kind = Literal["sources", "sets", "selections"]
 class PublicationSummary(BaseModel):
     counts: dict[PublicationState, int]
     excluded: int
+    exclusion_reasons: dict[str, int]
     revision: str
 
 
@@ -67,17 +68,16 @@ async def plan(conn, actor, kind: Kind, identifier, *, lock=False):
         owner = sets.c.source_id == identifier
     else:
         owner = sets.c.set_id == identifier
-    query = (
-        select(sets.c.set_id, sets.c.status)
-        .where(owner, sets.c.deleted_at.is_(None))
-        .order_by(sets.c.set_id)
-    )
-    managers = dict((await conn.execute(query.with_for_update() if lock else query)).all())
+    query = select(sets.c.set_id).where(owner).order_by(sets.c.set_id)
+    # Selections keep their exact Resources even when a managing Set was deleted.
+    if kind != "selections":
+        query = query.where(sets.c.deleted_at.is_(None))
+    managers = list(await conn.scalars(query.with_for_update() if lock else query))
     if kind == "sets" and (
         not managers or actor.set_ids is not None and identifier not in actor.set_ids
     ):
         raise DomainError(404, "not_found", "Set not found")
-    if actor.set_ids is not None and not managers.keys() <= actor.set_ids:
+    if actor.set_ids is not None and not set(managers) <= actor.set_ids:
         raise DomainError(
             403, "permission_denied", "Access to every Set in this Source is required"
         )
@@ -88,10 +88,7 @@ async def plan(conn, actor, kind: Kind, identifier, *, lock=False):
             resources.c.set_id,
             resources.c.lock_version,
             resources.c.publication_state,
-            resources.c.gbl_suppressed_b,
-            sets.c.deleted_at.is_not(None).label("set_deleted"),
         )
-        .outerjoin(sets, sets.c.set_id == resources.c.set_id)
         .where(resources.c.deleted_at.is_(None))
         .order_by(resources.c.id)
     )
@@ -104,24 +101,26 @@ async def plan(conn, actor, kind: Kind, identifier, *, lock=False):
             )
         )
     else:
-        query = query.where(selected(resources.c.set_id, list(managers)))
+        query = query.where(selected(resources.c.set_id, managers))
     if lock:
         query = query.with_for_update(of=resources)
     rows = (await conn.execute(query)).mappings().all()
     if kind == "selections":
         if lock:
             await selections.readable(conn, actor, identifier)
-        if any(
-            r["resource_version"] != r["lock_version"] or r["original_set"] != r["set_id"]
-            for r in rows
-        ):
-            raise DomainError(
-                409, "stale_selection", "Resources changed. Select the search results again."
-            )
-    eligible = [r for r in rows if publication_options(actor, r, managers.get(r["set_id"]))[0]]
+        selections.require_current(rows)
+    eligible = []
+    reasons = Counter()
+    for row in rows:
+        _, blocker = publication_options(actor, row)
+        if blocker:
+            reasons[blocker] += 1
+        else:
+            eligible.append(row)
     summary = PublicationSummary(
         counts=Counter(r["publication_state"] for r in eligible),
-        excluded=len(rows) - len(eligible),
+        excluded=reasons.total(),
+        exclusion_reasons=reasons,
         revision=digest(
             [
                 kind,
@@ -231,6 +230,7 @@ async def change(engine, actor, kind, identifier, command, key, version):
                         dict(
                             id=uuid4(),
                             set_id=row["set_id"],
+                            resource_id=row["id"] if row["set_id"] is None else None,
                             actor_id=actor_id,
                             actor_display_name=actor.display_name,
                             action="resource.updated",

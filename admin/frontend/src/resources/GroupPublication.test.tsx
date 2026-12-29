@@ -11,7 +11,12 @@ it('shows exclusions, preserves retry keys and reloads counts after a change', a
   const fetch = vi
     .fn()
     .mockResolvedValueOnce(
-      json({ counts: { published: 2, draft: 1 }, excluded: 1, revision: 'one' })
+      json({
+        counts: { published: 2, draft: 1 },
+        excluded: 1,
+        exclusion_reasons: { 'Retired Resource': 1 },
+        revision: 'one',
+      })
     )
     .mockRejectedValueOnce(new Error('offline'))
     .mockResolvedValueOnce(json({ changed: 2, target: 'draft' }))
@@ -26,6 +31,7 @@ it('shows exclusions, preserves retry keys and reloads counts after a change', a
     />
   );
   expect(await screen.findByText(/1 ineligible/)).toBeVisible();
+  expect(screen.getByText('1 · Retired Resource')).toBeVisible();
   fireEvent.change(screen.getByRole('combobox'), {
     target: { value: 'draft' },
   });

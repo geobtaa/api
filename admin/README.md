@@ -1,6 +1,6 @@
 # GEOMG Admin
 
-GEOMG is the staff catalog editor for the BTAA Geospatial API. A Resource can belong to one managing Set, which determines its Source and staff editing scope. Confirmed published edits commit the metadata, Activity entry and search refresh request in the same PostgreSQL transaction.
+GEOMG is the staff catalog editor for the BTAA Geospatial API. A Resource can stand alone or belong to one managing Set. For assigned Resources the Set determines the Source and staff editing scope. Confirmed published edits commit the metadata, Activity entry and search refresh request in the same PostgreSQL transaction.
 
 On dev2, confirmation waits briefly for search and detail to serve the saved revision. The editor shows **Live on dev2** once both reads succeed. If indexing takes longer, it shows **Saved · updating dev2** and checks again automatically. Staff can then open the Geoportal search results and record page to see the change.
 
@@ -94,7 +94,9 @@ on those receipts because they were absent from the recorded response.
 ## Catalog deletion
 
 On a Source, Set, or Resource detail page, choose **Delete**. To delete a batch,
-select records on the browse page and choose **Delete selected**. For Sources
+select records on the browse page and choose **Delete selected**. On Resources,
+**Select all … matches** includes every page. Review the full count before
+confirming. If a selected Resource changes, make a fresh selection. For Sources
 and Sets, GEOMG counts the affected Sets and Resources before confirmation.
 The confirmation names the record on detail pages. When related records exist
 and staff have permission, an unchecked **Also delete** option shows their

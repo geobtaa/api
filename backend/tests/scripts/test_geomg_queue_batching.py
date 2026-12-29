@@ -37,6 +37,41 @@ async def test_unpublished_verification_waits_for_both_reads(search_status):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "direct_status, in_search, delivered",
+    [(200, False, True), (200, True, False), (404, False, False)],
+)
+async def test_published_suppressed_resource_needs_direct_access_and_no_search_hit(
+    monkeypatch, direct_status, in_search, delivered
+):
+    row = {
+        "resource_id": "hidden",
+        "resource_version": 3,
+        "publication_state": "published",
+        "gbl_suppressed_b": True,
+        "deleted_at": None,
+        "lease": 1,
+    }
+    record = {"id": "hidden", "meta": {"catalogVersion": 3}}
+
+    async def respond(request):
+        if request.method == "GET":
+            return httpx.Response(direct_status, json={"data": record})
+        return httpx.Response(200, json={"data": [record] if in_search else []})
+
+    db = AsyncMock()
+    monkeypatch.setattr(projector, "database", db)
+    monkeypatch.setenv("ELASTICSEARCH_INDEX", "test")
+    monkeypatch.setattr(projector, "es", AsyncMock())
+    projector.es.get.return_value = {"_source": {"lock_version": 3}}
+    async with httpx.AsyncClient(
+        base_url="http://candidate", transport=httpx.MockTransport(respond)
+    ) as client:
+        await projector.finish_record(client, row, prepared=True)
+    assert db.execute.await_args.args[0].compile().params["delivered"] is delivered
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("staff, size", [(False, 8), (True, 1), (True, 8)])
 async def test_batch_shares_preparation_and_preserves_each_receipt(monkeypatch, staff, size):
     rows = [

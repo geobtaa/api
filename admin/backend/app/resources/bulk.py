@@ -82,7 +82,6 @@ def current_rows(source, actor, columns=(), *, lock=False):
             resources.c.set_id.label("current_set"),
             resources.c.lock_version,
             resources.c.publication_state,
-            resources.c.gbl_suppressed_b,
             sets.c.deleted_at.label("set_deleted_at"),
             sets.c.status.label("set_status"),
             active_job.label("active_job"),
@@ -107,11 +106,7 @@ def ineligible(row, actor):
     if row["set_status"] == "retired" or row["set_deleted_at"] is not None:
         return "read_only"
     if row["publication_state"] == "published":
-        if (
-            "resources:edit-published" not in actor.permissions
-            or not row["set_id"]
-            or row["gbl_suppressed_b"]
-        ):
+        if "resources:edit-published" not in actor.permissions:
             return "read_only"
     elif row["publication_state"] != "draft":
         return "read_only"

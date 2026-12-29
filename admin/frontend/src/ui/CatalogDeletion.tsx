@@ -19,6 +19,17 @@ const relatedKinds: Record<Kind, Kind[]> = {
 };
 const endpoint = '/api/v1/admin/catalog-deletions';
 
+function deletionScope(
+  kind: Kind,
+  ids: string[],
+  cascade: boolean,
+  selectionId?: string
+) {
+  return selectionId
+    ? { kind, selection_id: selectionId, cascade }
+    : { kind, ids, cascade };
+}
+
 function count(kind: Kind, n: number) {
   return `${n.toLocaleString()} ${names[kind]}${n === 1 ? '' : 's'}`;
 }
@@ -71,16 +82,20 @@ export function CatalogDeletion({
 export function DeleteDialog({
   kind,
   ids,
+  savedSelection,
   title,
   cancel,
   done,
 }: {
   kind: Kind;
   ids: string[];
+  savedSelection?: { selection_id: string; total: number } | null;
   title?: string;
   cancel: () => void;
   done: () => void;
 }) {
+  const selectionId = savedSelection?.selection_id;
+  const selectedCount = savedSelection?.total ?? ids.length;
   const dialog = useRef<HTMLDialogElement>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
@@ -102,10 +117,15 @@ export function DeleteDialog({
     request<Preview>(endpoint + '/preview', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ kind, ids, cascade }),
+      body: JSON.stringify(deletionScope(kind, ids, cascade, selectionId)),
     })
       .then((result) => {
         if (!active) return;
+        if (selectionId && result.counts.resources !== selectedCount) {
+          throw new Error(
+            'The selection count changed. Select the results again.'
+          );
+        }
         setPreview(result);
         if (
           cascade &&
@@ -126,7 +146,7 @@ export function DeleteDialog({
     return () => {
       active = false;
     };
-  }, [kind, ids, retry, cascade]);
+  }, [kind, ids, selectionId, selectedCount, retry, cascade]);
   function dismiss() {
     dialog.current?.close();
     cancel();
@@ -157,9 +177,7 @@ export function DeleteDialog({
           'Idempotency-Key': key.current,
         },
         body: JSON.stringify({
-          kind,
-          ids,
-          cascade,
+          ...deletionScope(kind, ids, cascade, selectionId),
           preview_hash: preview.preview_hash,
         }),
       });
@@ -168,7 +186,12 @@ export function DeleteDialog({
       setError((e as Error).message);
       if (
         e instanceof ApiError &&
-        ['stale_preview', 'not_found', 'open_tasks'].includes(e.code)
+        [
+          'stale_preview',
+          'stale_selection',
+          'not_found',
+          'open_tasks',
+        ].includes(e.code)
       ) {
         setReviewed(false);
         setPreview(null);
@@ -179,15 +202,15 @@ export function DeleteDialog({
       setBusy(false);
     }
   }
-  const singular = ids.length === 1;
-  const selection = singular ? names[kind] : count(kind, ids.length);
+  const singular = !savedSelection && selectedCount === 1;
+  const selection = singular ? names[kind] : count(kind, selectedCount);
   const counts = preview?.counts ?? { sources: 0, sets: 0, resources: 0 };
   const related = relatedKinds[kind].filter((child) => counts[child] > 0);
   const relatedLabel = related
     .map((child) => count(child, counts[child]))
     .join(' and ');
   const relatedCount = related.reduce((sum, child) => sum + counts[child], 0);
-  const total = ids.length + relatedCount;
+  const total = selectedCount + relatedCount;
   const action =
     cascade && related.length
       ? `Delete ${total.toLocaleString()} records`
@@ -231,6 +254,12 @@ export function DeleteDialog({
           >
             Delete {singular ? `this ${selection}` : selection}?
           </h2>
+          {savedSelection && (
+            <p className="mt-1 mb-0 text-sm text-text-secondary">
+              This includes all selected Resources across every page, even those
+              ineligible for publication changes.
+            </p>
+          )}
           {singular && (
             <p
               id="deletion-target"

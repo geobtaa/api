@@ -38,13 +38,20 @@ export function ResourcePublication({
       : state === 'unpublished'
         ? 'bg-danger'
         : 'bg-text-muted';
+  const projectionMessage =
+    item.metadata.gbl_suppressed_b === true &&
+    item.projection_status !== 'pending'
+      ? state === 'published'
+        ? 'Published · Hidden from Geoportal search. Accessible by direct link.'
+        : 'Hidden from Geoportal search.'
+      : item.projection_status && projectionMessages[item.projection_status];
   const status =
     item.publication_blocker ||
     (dirty
       ? 'Save your changes first.'
       : saving
         ? 'Saving publication state…'
-        : item.projection_status && projectionMessages[item.projection_status]);
+        : projectionMessage);
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border px-4 py-2.5 text-sm">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-medium">

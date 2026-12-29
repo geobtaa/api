@@ -315,7 +315,8 @@ async def test_bulk_list_edits_preserve_per_resource_values_and_revert(api, data
 
 async def test_published_bulk_permission_and_required_fields(api, database_engine):
     client, actor = api
-    selection = (await start(api, database_engine, count=4))["selection_id"]
+    await setup(api, database_engine, 4)
+    actor[0] = STAFF
     async with database_engine.begin() as conn:
         await conn.execute(
             update(resources).values(publication_state="published", dct_language_sm=["eng"])
@@ -323,7 +324,7 @@ async def test_published_bulk_permission_and_required_fields(api, database_engin
         await conn.execute(
             update(resources)
             .where(resources.c.id == "resource-1")
-            .values(dct_language_sm=["eng", "spa"])
+            .values(set_id=None, dct_language_sm=["eng", "spa"])
         )
         await conn.execute(
             update(resources).where(resources.c.id == "resource-2").values(gbl_suppressed_b=True)
@@ -333,6 +334,7 @@ async def test_published_bulk_permission_and_required_fields(api, database_engin
             .where(resources.c.id == "resource-3")
             .values(publication_state="unpublished")
         )
+    selection = (await client.post(SELECT, json={}, headers=headers())).json()["selection_id"]
     payload = {"selection_id": selection, "remove_values": {"dct_language_sm": ["eng"]}}
     path = await preview(client, payload)
     assert (await client.get(path)).json()["totals"] == {"read_only": 4}
@@ -349,10 +351,10 @@ async def test_published_bulk_permission_and_required_fields(api, database_engin
         client, {"selection_id": selection, "values": {"dct_accessRights_s": "Public"}}
     )
     assert (await apply(client, path)).status_code == 200
-    assert (await client.get(path)).json()["totals"] == {"read_only": 2, "changed": 2}
+    assert (await client.get(path)).json()["totals"] == {"read_only": 1, "changed": 3}
     # Reverting must not strip a newly supplied publication requirement.
     undo = (await client.post(path + "/reversions", headers=headers())).json()
-    assert (await client.get(BASE + "/" + undo["id"])).json()["totals"] == {"read_only": 2}
+    assert (await client.get(BASE + "/" + undo["id"])).json()["totals"] == {"read_only": 3}
 
 
 async def test_invalid_bulk_list_operations(api, database_engine):

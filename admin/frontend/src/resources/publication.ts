@@ -36,6 +36,7 @@ export function usePublicationChange() {
 export type PublicationSummary = {
   counts: Partial<Record<PublicationState, number>>;
   excluded: number;
+  exclusion_reasons: Record<string, number>;
   revision: string;
 };
 type Result = { target: PublicationState; changed: number };

@@ -426,7 +426,9 @@ async def test_distribution_import_rechecks_published_edit_access(api, database_
     async with database_engine.begin() as db:
         await db.execute(
             update(resources).values(
-                publication_state="published", b1g_publication_state_s="published"
+                publication_state="published",
+                b1g_publication_state_s="published",
+                gbl_suppressed_b=True,
             )
         )
     source = document(COLUMNS, ["editor/test", "download", "https://example.org/new", "New"])
@@ -457,9 +459,7 @@ async def test_distribution_import_rechecks_published_edit_access(api, database_
         assert await db.scalar(select(func.max(projection_requests.c.resource_version))) == 2
         labels = await db.scalars(select(distributions.c.label).order_by(distributions.c.position))
         assert list(labels) == ([None, "New"] if mode == "add_links" else ["New"])
-        await db.execute(update(resources).values(gbl_suppressed_b=True))
-    _, blocked = await preview(client, RESOURCE, mode, source)
-    assert blocked["ready"] == 0 and "suppressed" in str(blocked["items"][0]["errors"])
+        assert await db.scalar(select(resources.c.gbl_suppressed_b)) is True
 
 
 async def test_intake_failed_assignment_rolls_back_and_rechecks_asserted_set(api, monkeypatch):
@@ -781,18 +781,99 @@ async def test_csv_validates_publication_against_final_metadata_and_rechecks_acc
     assert list(result.json()["items"][0]["changes"]) == ["dct_title_s"]
 
 
+async def test_csv_publication_round_trip_for_existing_standalone_resource(api, database_engine):
+    client, actors, _, _ = await seed(api)
+    actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
+    async with database_engine.begin() as db:
+        await db.execute(
+            update(resources).values(
+                set_id=None,
+                gbl_mdVersion_s="Aardvark",
+                dct_language_sm=["eng"],
+                dct_accessRights_s="Public",
+            )
+        )
+    for state in ("published", "unpublished", "draft"):
+        body, plan = await preview(
+            client, RESOURCE, None, f"ID,Publication State\neditor/test,{state}"
+        )
+        assert plan["ready"] == 1, plan
+        await apply(client, RESOURCE, body)
+        async with database_engine.connect() as db:
+            assert (
+                await db.execute(select(resources.c.set_id, resources.c.publication_state))
+            ).one() == (None, state)
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+async def test_csv_publication_preserves_suppression_and_managing_set(
+    api, database_engine, deleted
+):
+    client, actors, scope, _ = await seed(api)
+    actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
+    async with database_engine.begin() as db:
+        await db.execute(
+            update(sets).values(deleted_at=func.now())
+            if deleted
+            else update(sets).values(status="retired")
+        )
+        await db.execute(
+            update(resources).values(
+                gbl_suppressed_b=True,
+                gbl_mdVersion_s="Aardvark",
+                dct_language_sm=["eng"],
+                dct_accessRights_s="Public",
+            )
+        )
+    for state in ("published", "unpublished", "draft"):
+        body, plan = await preview(
+            client,
+            RESOURCE,
+            None,
+            f"ID,Publication State\neditor/test,{state}",
+            set_id=None if deleted else scope["set_id"],
+        )
+        assert plan["ready"] == 1, plan
+        key = uuid4()
+        saved = await apply(client, RESOURCE, body, key)
+        assert await apply(client, RESOURCE, body, key) == saved
+        async with database_engine.connect() as db:
+            assert (
+                await db.execute(
+                    select(
+                        resources.c.set_id,
+                        resources.c.publication_state,
+                        resources.c.gbl_suppressed_b,
+                    )
+                )
+            ).one() == (scope["set_id"], state, True)
+    if not deleted:
+        _, restricted = await preview(
+            client,
+            RESOURCE,
+            None,
+            "ID,Title,Publication State\neditor/test,Edited,published\nnew,New,draft",
+            set_id=scope["set_id"],
+        )
+        assert restricted["ready"] == 0
+        assert all("retired" in str(row["errors"]) for row in restricted["items"])
+    actors[0] = replace(actors[0], set_ids=frozenset())
+    # Explicit Set scope returns 404 before an inaccessible receipt can be read.
+    await apply(client, RESOURCE, body, key, status=403 if deleted else 404)
+
+
 async def test_csv_rejects_blocked_state_changes_without_applying_metadata(api, database_engine):
     client, actors, _, _ = await seed(api)
     actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
     async with database_engine.begin() as db:
         await db.execute(update(resources).values(gbl_suppressed_b=True))
     source = (
-        "ID,Title,Publication State\neditor/test,Do not save,unpublished\n"
+        "ID,Title,Publication State\neditor/test,Do not save,published\n"
         "unassigned,No Set,retired\nready,Ready,draft"
     )
     body, plan = await preview(client, RESOURCE, None, source)
     suppressed, unassigned, ready = plan["items"]
-    assert "suppressed" in str(suppressed["errors"])
+    assert "Before publishing" in str(suppressed["errors"])
     assert "Set" in str(unassigned["errors"])
     assert ready["outcome"] == "create" and plan["ready"] == 1
     await apply(client, RESOURCE, body)
@@ -837,6 +918,7 @@ async def test_resource_spreadsheet_reports_restrictions_without_exposing_hidden
         await db.execute(
             update(sets).where(sets.c.set_id == scope["set_id"]).values(status="retired")
         )
+    actors[0] = replace(staff, permissions=staff.permissions | {"resources:edit-published"})
     _, retired = await preview(client, RESOURCE, None, source)
     assert "retired" in str(retired["items"][0]["errors"])
     assert retired["ready"] == 0
