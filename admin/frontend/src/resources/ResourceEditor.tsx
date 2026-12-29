@@ -13,7 +13,7 @@ import { ApiError, request } from '../sets/api';
 import { DiscardDialog } from '../ui/DiscardDialog';
 import { type Resource } from './ResourcePages';
 import { ResourcePublication } from './ResourcePublication';
-import { usePublicationChange, type PublicationState } from './publication';
+import { usePublicationChange, type PublicationAction } from './publication';
 import { ResourceRelationships } from './ResourceRelationships';
 import { ResourceSetField } from './ResourceSetField';
 
@@ -165,6 +165,16 @@ function EditorForm({
       event.returnValue = '';
     }
   });
+  const errorField = useRef<string | undefined>(undefined);
+  // Focus only after React has mounted the section and re-enabled its controls.
+  useEffect(() => {
+    if (!error || busy) return;
+    const target = errorField.current;
+    errorField.current = undefined;
+    const input = target && document.getElementById('resource-field-' + target);
+    if (input) input.focus();
+    else summary.current?.focus();
+  }, [error, busy]);
   function showError(failure: ApiError) {
     const field = contract.fields.find(
       (f) =>
@@ -179,7 +189,7 @@ function EditorForm({
       .map((issue) => issue.field.replace(/^edit\./, ''))
       .find((path) => /^(distributions|access_links)(\.|$)/.test(path))
       ?.replace(/^(distributions\.\d+)$/, '$1.url');
-    const target = field?.name ?? linkField;
+    errorField.current = field?.name ?? linkField;
     if (field) setSection(field.section);
     else if (
       linkField ||
@@ -189,12 +199,6 @@ function EditorForm({
     )
       setSection('Distributions');
     setError(failure);
-    requestAnimationFrame(() => {
-      const input =
-        target && document.getElementById('resource-field-' + target);
-      if (input) input.focus();
-      else summary.current?.focus();
-    });
   }
   useEffect(() => {
     if (!dirty && !busy && blocker.state === 'blocked') blocker.proceed();
@@ -263,9 +267,12 @@ function EditorForm({
     };
   }
   const savePublication = usePublicationChange();
-  async function changePublication(target: PublicationState) {
-    if (!base.publication_targets?.includes(target) || dirty || busy || latest)
-      return;
+  async function changePublication(target: PublicationAction) {
+    const allowed =
+      target === 'restore'
+        ? base.can_restore
+        : base.publication_targets?.includes(target);
+    if (!allowed || dirty || busy || latest) return;
     setOperation('publication');
     setError(null);
     setSaved(null);

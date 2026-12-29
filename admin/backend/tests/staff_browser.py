@@ -64,16 +64,13 @@ async def publish(page, rng, scope, ids, expected):
     menu = page.get_by_role("button", name="Bulk Actions")
     await menu.click()
     if excluded := len(ids) - len(eligible):
-        await expect(page.get_by_text(f"{excluded} ineligible", exact=True)).to_be_visible()
+        await expect(page.get_by_text(f"{excluded} retired", exact=True)).to_be_visible()
         await expect(
-            page.get_by_text(
-                "Publication cannot change while this Resource is retired.", exact=False
-            )
+            page.get_by_text("Use Restore to Draft for retired Resources.", exact=False)
         ).to_be_visible()
     await export(page, "Export selected CSV", ids, expected)
     await menu.click()
     await page.get_by_role("button", name=ACTIONS[target], exact=True).click()
-    # The menu changes its label to Saving… before the request has committed.
     # Single saves wait up to 12s for a projector. The isolated schema has no worker.
     await expect(page.get_by_role("button", name="Dismiss message")).to_be_visible(timeout=20000)
     await expect(page.get_by_role("button", name="Clear selection")).to_be_hidden()
@@ -173,6 +170,49 @@ async def test_staff_round_trip(page, set_fixture, database_engine, tmp_path, se
     saved = await export(page, "Export filtered CSV", ids, expected)
     fresh[rid].update(edits)
     assert saved == fresh
+
+
+@pytest.mark.parametrize(
+    "browser_permissions", [pytest.param(sorted(CATALOG_EDITOR_PERMISSIONS), id="editor")]
+)
+async def test_restore_one_then_restore_only_retired_across_pages(
+    page, set_fixture, database_engine
+):
+    expected = await catalog(set_fixture[0], database_engine, Random(1), 51)
+    await search(page, 51)
+    await page.get_by_role("link", name="Map atlas-003", exact=True).click()
+    restore = page.get_by_role("button", name="Restore to Draft", exact=True)
+    await restore.click()
+    dialog = page.get_by_role("dialog")
+    await expect(dialog).to_contain_text("atlas-003")
+    await dialog.get_by_role("button", name="Cancel").click()
+    await expect(restore).to_be_focused()
+    await verify(database_engine, expected)
+    await restore.click()
+    await dialog.get_by_role("button", name="Restore 1 Resource to Draft").click()
+    await expect(page.get_by_role("combobox", name="Publication state")).to_have_value(
+        "draft", timeout=20000
+    )
+    expected["atlas-003"].update(publication_state="draft", b1g_publication_state_s="draft")
+    expected["atlas-003"]["lock_version"] += 1
+    await verify(database_engine, expected)
+
+    await page.get_by_role("link", name="← Resources", exact=True).click()
+    await page.get_by_role("button", name="Select all 51 matches").click()
+    await page.get_by_role("button", name="Bulk Actions").click()
+    await restore.click()
+    await expect(dialog).to_contain_text("All 51 matches across all pages")
+    changed = [
+        row
+        for rid, row in expected.items()
+        if rid.startswith("atlas-") and row["publication_state"] == "retired"
+    ]
+    await dialog.get_by_role("button", name=f"Restore {len(changed)} Resources to Draft").click()
+    await expect(page.get_by_role("button", name="Dismiss message")).to_be_visible()
+    for row in changed:
+        row.update(publication_state="draft", b1g_publication_state_s="draft")
+        row["lock_version"] += 1
+    await verify(database_engine, expected)
 
 
 @pytest.mark.parametrize(

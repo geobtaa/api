@@ -42,6 +42,27 @@ requires `resources:read`, `resources:update` and `resources:edit-published`.
 Staff can access standalone Resources they created or use
 `resources:intake-manage` to work with other staff’s standalone Resources.
 For assigned Resources, staff still need access to the managing Set.
+### Restore retired Resources to Draft
+
+On a retired Resource, choose **Restore to Draft** beside its state. In
+Resources, check rows or select all matches across pages and choose **Bulk
+Actions → Restore to Draft**. You can also choose **Restore to Draft** in
+the publication controls on a Set or Source. Review the scope and count.
+Cancel or press Escape to leave everything unchanged.
+
+Only retired Resources return to Draft. Ordinary publication commands skip
+them. Restoring preserves metadata (including Date Retired), links, suppression
+and assignments. Anyone with a direct link can view a restored draft again.
+It stays out of ordinary search. Publish it separately when ready.
+
+The staff API returns `can_restore` for individual Resources and
+`restorable` in group publication summaries. Send `"restore_retired": true`
+with `"target": "draft"` on the publication PUT, using the current
+`lock_version` for a Resource or the reviewed `revision` for a group.
+The usual publication permissions, request headers and bulk access checks
+apply. Each restored Resource gets an Activity entry and a Geoportal refresh
+request. Refresh stale records or selections before reviewing again.
+
 Retiring or deleting a Set leaves publication controls available for its
 retained Resources. A retired Resource has no publication dropdown.
 

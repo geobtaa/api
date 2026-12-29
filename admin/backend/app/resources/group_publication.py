@@ -4,7 +4,7 @@ from collections import Counter
 from typing import Literal
 from uuid import uuid4, uuid5
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 from sqlalchemy import String, any_, bindparam, func, insert, select, update
 from sqlalchemy.dialects.postgresql import ARRAY
 
@@ -14,7 +14,7 @@ from app.identity.actors import actor_identity
 from app.resources import selections
 from app.resources.editor import can_bulk_edit, publication_problems
 from app.resources.models import projection_requests, resources
-from app.resources.schemas import PublicationState
+from app.resources.schemas import PublicationRequest, PublicationState
 from app.resources.search import resource_visible
 from app.resources.selection_models import selection_items
 from app.resources.service import can_change_publication, digest, publication_options
@@ -29,13 +29,12 @@ Kind = Literal["sources", "sets", "selections"]
 class PublicationSummary(BaseModel):
     counts: dict[PublicationState, int]
     excluded: int
+    restorable: int
     exclusion_reasons: dict[str, int]
     revision: str
 
 
-class GroupPublicationChange(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    target: PublicationState
+class GroupPublicationChange(PublicationRequest):
     revision: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
@@ -116,37 +115,37 @@ async def plan(conn, actor, kind: Kind, identifier, *, lock=False):
             await selections.readable(conn, actor, identifier)
         selections.require_current(rows)
     eligible = []
+    retired = []
     reasons = Counter()
     for row in rows:
         _, blocker = publication_options(actor, row)
         if blocker:
             reasons[blocker] += 1
+            if row["publication_state"] == "retired":
+                retired.append(row)
         else:
             eligible.append(row)
     summary = PublicationSummary(
         counts=Counter(r["publication_state"] for r in eligible),
         excluded=reasons.total(),
+        restorable=len(retired),
         exclusion_reasons=reasons,
         revision=digest(
             [
                 kind,
                 str(identifier),
                 managers,
-                [
-                    (r["id"], r["set_id"], r["lock_version"], r["publication_state"])
-                    for r in eligible
-                ],
-                len(rows),
+                [(r["id"], r["set_id"], r["lock_version"], r["publication_state"]) for r in rows],
             ]
         ),
     )
-    return summary, eligible
+    return summary, eligible, retired
 
 
 async def preview(engine, actor, kind, identifier):
     async with engine.connect() as conn:
         conn = await conn.execution_options(isolation_level="REPEATABLE READ")
-        summary, _ = await plan(conn, actor, kind, identifier)
+        summary, _, _ = await plan(conn, actor, kind, identifier)
         return summary
 
 
@@ -189,7 +188,7 @@ async def change(engine, actor, kind, identifier, command, key, version):
             operation,
             key,
             {
-                **command.model_dump(),
+                **command.model_dump(exclude_unset=True),
                 "scope": sorted(actor.set_ids) if actor.set_ids is not None else None,
             },
             GroupPublicationResult,
@@ -198,13 +197,17 @@ async def change(engine, actor, kind, identifier, command, key, version):
             if kind == "selections":
                 await selections.readable(conn, actor, identifier)
             return prior
-        summary, eligible = await plan(conn, actor, kind, identifier, lock=True)
+        summary, eligible, retired = await plan(conn, actor, kind, identifier, lock=True)
         if command.revision != summary.revision:
             raise DomainError(
                 409, "stale_preview", "Resources changed. Refresh the counts and try again."
             )
         target = command.target
-        changed = [row for row in eligible if row["publication_state"] != target]
+        changed = (
+            retired
+            if command.restore_retired
+            else [row for row in eligible if row["publication_state"] != target]
+        )
         ids = [row["id"] for row in changed]
         if ids and target == "published":
             await validate_metadata(conn, ids)

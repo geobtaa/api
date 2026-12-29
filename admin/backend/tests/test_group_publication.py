@@ -47,6 +47,124 @@ async def command(client, url, target):
     return {"target": target, "revision": summary.json()["revision"]}
 
 
+async def test_restore_one_requires_retirement_permission_and_current_version(api, database_engine):
+    client, actors, _, rid = await fixture(api, database_engine)
+    path = BASE + "/" + encode_id(rid)
+    url = path + "/publication"
+    restore = {"target": "draft", "restore_retired": True, "lock_version": 1}
+    assert (await client.put(url, headers=headers(), json=restore)).status_code == 409
+    async with database_engine.begin() as conn:
+        await conn.execute(
+            update(resources)
+            .where(resources.c.id == rid)
+            .values(
+                publication_state="retired",
+                b1g_publication_state_s="retired",
+                gbl_suppressed_b=True,
+            )
+        )
+    staff = actors[0]
+    actors[0] = replace(staff, permissions=staff.permissions - {"resources:edit-published"})
+    assert not (await client.get(path)).json()["can_restore"]
+    assert (await client.put(url, headers=headers(), json=restore)).status_code == 403
+    actors[0] = staff
+    before = (await client.get(path)).json()
+    assert before["can_restore"] and not before["publication_targets"]
+    for changes, status in [
+        ({"target": "published"}, 422),
+        ({"target": "unpublished"}, 422),
+        ({"restore_retired": False}, 409),
+        ({"lock_version": 2}, 409),
+    ]:
+        result = await client.put(url, headers=headers(), json=restore | changes)
+        assert result.status_code == status
+    key = headers()
+    for _ in range(2):
+        result = await client.put(url, headers=key, json=restore)
+        assert result.status_code == 200, result.text
+        item = result.json()
+        assert item["publication_state"] == item["metadata"]["b1g_publication_state_s"] == "draft"
+        assert item["editable"] and not item["can_restore"]
+        assert item["lock_version"] == 2 and item["projection_status"] == "pending"
+        assert item["metadata"]["gbl_suppressed_b"] is True
+        assert item["distributions"] == before["distributions"]
+        assert item["set_id"] == before["set_id"]
+    async with database_engine.connect() as conn:
+        events = await conn.scalars(
+            select(activity.c.details).where(activity.c.action == "resource.updated")
+        )
+        assert [(e["from"], e["to"]) for e in events] == [("retired", "draft")]
+
+
+async def test_restore_only_retired_in_selection_and_reject_stale_scope(api, database_engine):
+    client, actors, _, rid = await fixture(api, database_engine, 5)
+    async with database_engine.begin() as conn:
+        for identifier, state in [
+            (rid, "published"),
+            ("map-1", "unpublished"),
+            ("map-2", "retired"),
+            ("map-3", "retired"),
+        ]:
+            await conn.execute(
+                update(resources)
+                .where(resources.c.id == identifier)
+                .values(publication_state=state, b1g_publication_state_s=state)
+            )
+    stale = await command(client, SOURCE, "draft") | {"restore_retired": True}
+    async with database_engine.begin() as conn:
+        await conn.execute(
+            update(resources).where(resources.c.id == "map-2").values(lock_version=2)
+        )
+    assert (await client.put(SOURCE, headers=headers(), json=stale)).status_code == 409
+    selection = await client.post(BASE + "/selections", headers=headers(), json={})
+    url = BASE + "/selections/" + selection.json()["selection_id"] + "/publication"
+    summary = (await client.get(url)).json()
+    assert summary["restorable"] == summary["excluded"] == 2
+    restore = {"revision": summary["revision"], "target": "draft", "restore_retired": True}
+    invalid = restore | {"target": "published"}
+    assert (await client.put(url, headers=headers(), json=invalid)).status_code == 422
+    staff = actors[0]
+    actors[0] = replace(staff, permissions=staff.permissions - {"resources:bulk-update"})
+    assert (await client.put(url, headers=headers(), json=restore)).status_code == 403
+    actors[0] = staff
+    key = headers()
+    for _ in range(2):
+        result = await client.put(url, headers=key, json=restore)
+        assert result.json() == {"target": "draft", "changed": 2}
+    assert (await client.put(url, headers=headers(), json=restore)).status_code == 409
+    async with database_engine.connect() as conn:
+        rows = await conn.execute(
+            select(
+                resources.c.id,
+                resources.c.publication_state,
+                resources.c.b1g_publication_state_s,
+                resources.c.lock_version,
+            )
+        )
+        assert {
+            r.id: (r.publication_state, r.b1g_publication_state_s, r.lock_version) for r in rows
+        } == {
+            rid: ("published", "published", 1),
+            "map-1": ("unpublished", "unpublished", 1),
+            "map-2": ("draft", "draft", 3),
+            "map-3": ("draft", "draft", 2),
+            "map-4": ("draft", "draft", 1),
+        }
+        events = await conn.scalars(
+            select(activity.c.details).where(activity.c.action == "resource.updated")
+        )
+        assert sorted((e["resource_id"], e["from"], e["to"]) for e in events) == [
+            ("map-2", "retired", "draft"),
+            ("map-3", "retired", "draft"),
+        ]
+        queued = await conn.scalars(
+            select(projection_requests.c.resource_id).where(
+                projection_requests.c.resource_version > 1
+            )
+        )
+        assert sorted(queued) == ["map-2", "map-3"]
+
+
 async def test_source_and_set_changes_are_atomic_scoped_and_replayable(api, database_engine):
     client, actors, url, rid = await fixture(api, database_engine, 3)
     async with database_engine.begin() as conn:

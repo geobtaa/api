@@ -158,6 +158,10 @@ def publication_problems(row):
 def prepare_publication(actor, row, command):
     if row["lock_version"] != command.lock_version:
         raise DomainError(409, "stale_version", "This Resource changed. Review the latest version.")
+    if command.restore_retired:
+        if row["publication_state"] != "retired":
+            raise DomainError(409, "not_retired", "Only a retired Resource can be restored.")
+        return {"publication_state": "draft", "b1g_publication_state_s": "draft"}
     targets, blocker = publication_options(actor, row)
     if command.target not in targets:
         raise DomainError(

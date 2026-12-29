@@ -33,6 +33,12 @@ field. They can also unpublish those records before correcting them.
 See [Resource publication](../docs/backend/geomg_publication.md) for eligibility,
 required fields and the staff API.
 
+To bring back a retired Resource, choose **Restore to Draft** on its detail
+page or under **Bulk Actions** in Resources. Sets and Sources offer the same
+action. Review the count before confirming. Only retired Resources change.
+Restored drafts become accessible again by direct link and stay out of
+ordinary Geoportal search.
+
 ## Bulk metadata edits
 
 Select Resources, choose **Bulk Actions → Edit metadata**, and add one or

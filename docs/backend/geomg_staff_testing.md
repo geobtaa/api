@@ -81,6 +81,10 @@ blocks requests outside the mounted test app. Use synthetic data only.
   expected catalog checks every ID, assignment, state, version, deletion flag,
   suppression flag, Code and seeded descriptive fields in PostgreSQL.
   Retired records and records already in the target state keep their versions.
+- An editor cancels and then confirms an individual restoration. Another
+  restore across all 51 matches changes only the remaining retired Resources.
+  Check the stored states and versions after each step.
+
 - A manager uploads only ID, title and Set ID to move a Resource and edit
   its title. The test compares every exported cell by ID afterward.
 - Two tabs edit a draft. The second title wins and the first tab’s description

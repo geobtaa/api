@@ -357,3 +357,60 @@ it.each([true, false])(
     });
   }
 );
+
+it('confirms only retired matches and preserves the selection after cancel', async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(json({ selection_id: 'saved', total: 31 }))
+    .mockResolvedValueOnce(
+      json({
+        counts: { draft: 5, published: 22, unpublished: 1 },
+        revision: 'snapshot',
+        excluded: 3,
+        restorable: 3,
+        exclusion_reasons: { 'Use Restore to Draft for retired Resources.': 3 },
+      })
+    )
+    .mockResolvedValueOnce(json({ target: 'draft', changed: 3 }));
+  vi.stubGlobal('fetch', fetch);
+  const onPublished = vi.fn();
+  render(
+    <MemoryRouter>
+      <SelectionToolbar total={31} onPublished={onPublished} />
+    </MemoryRouter>
+  );
+  fireEvent.click(screen.getByText('Select all 31 matches'));
+  const trigger = await screen.findByRole('button', { name: 'Bulk Actions' });
+  fireEvent.click(trigger);
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Restore to Draft' })
+  );
+  expect(screen.getByRole('dialog')).toHaveTextContent(
+    'All 31 matches across all pages'
+  );
+  expect(
+    screen.getByText('Will stay unchanged').nextElementSibling
+  ).toHaveTextContent('28');
+  expect(screen.getByRole('dialog')).toHaveTextContent('direct link');
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(trigger).toHaveFocus();
+  expect(fetch).toHaveBeenCalledTimes(2);
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole('button', { name: 'Restore to Draft' }));
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Restore 3 Resources to Draft' })
+  );
+  await waitFor(() =>
+    expect(onPublished).toHaveBeenCalledWith(
+      '3 Resources restored to draft. Geoportal refresh queued.'
+    )
+  );
+  expect(fetch.mock.calls[2][0]).toBe(
+    '/api/v1/admin/resources/selections/saved/publication'
+  );
+  expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({
+    target: 'draft',
+    restore_retired: true,
+    revision: 'snapshot',
+  });
+});

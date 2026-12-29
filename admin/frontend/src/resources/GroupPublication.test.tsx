@@ -50,3 +50,45 @@ it('shows exclusions, preserves retry keys and reloads counts after a change', a
   fireEvent.click(screen.getByRole('button', { name: 'Refresh counts' }));
   await screen.findByRole('alert');
 });
+
+it('offers only restoration when every Resource in a Set is retired', async () => {
+  const json = (body: unknown) => new Response(JSON.stringify(body));
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(
+      json({ counts: {}, excluded: 2, restorable: 2, revision: 'one' })
+    )
+    .mockResolvedValueOnce(json({ changed: 2, target: 'draft' }))
+    .mockResolvedValueOnce(
+      json({
+        counts: { draft: 2 },
+        excluded: 0,
+        restorable: 0,
+        revision: 'two',
+      })
+    );
+  vi.stubGlobal('fetch', fetch);
+  render(
+    <GroupPublication
+      scope="Resources in this Set"
+      url="/sets/maps/publication"
+    />
+  );
+  const select = await screen.findByRole('combobox');
+  for (const name of ['Draft', 'Published', 'Unpublished']) {
+    expect(screen.getByRole('option', { name })).toBeDisabled();
+  }
+  fireEvent.change(select, { target: { value: 'restore' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Restore to Draft (2)' }));
+  expect(fetch).toHaveBeenCalledTimes(1);
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Restore 2 Resources to Draft' })
+  );
+  expect(await screen.findByText(/2 draft/)).toBeVisible();
+  expect(screen.queryByRole('option', { name: 'Restore to Draft' })).toBeNull();
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({
+    target: 'draft',
+    restore_retired: true,
+    revision: 'one',
+  });
+});
