@@ -292,6 +292,16 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
             </a>
             <Link
               className={ui.secondary}
+              to="/schema?filter=Standard+CSV"
+              target="_blank"
+              rel="noopener"
+            >
+              CSV field guide
+              <span aria-hidden="true">↗</span>
+              <span className="sr-only"> (opens in a new tab)</span>
+            </Link>
+            <Link
+              className={ui.secondary}
               to={
                 '/resources/csv/distributions' +
                 (managingSet

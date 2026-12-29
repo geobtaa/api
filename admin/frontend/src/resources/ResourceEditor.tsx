@@ -8,7 +8,7 @@ import {
   ActionButton,
 } from '../ui/controls';
 import { useEffect, useRef, useState } from 'react';
-import { useBeforeUnload, useBlocker } from 'react-router';
+import { Link, useBeforeUnload, useBlocker } from 'react-router';
 import { ApiError, request } from '../sets/api';
 import { DiscardDialog } from '../ui/DiscardDialog';
 import { type Resource } from './ResourcePages';
@@ -539,6 +539,18 @@ function EditorForm({
           aria-labelledby={`resource-tab-${sections.indexOf(section)}`}
           tabIndex={0}
         >
+          <Link
+            className={ui.textAction + ' mx-2 mt-2'}
+            to={'/schema?' + new URLSearchParams({ section })}
+            target="_blank"
+            rel="noopener"
+          >
+            {section} field guide
+            <span aria-hidden="true" className="ml-1">
+              ↗
+            </span>
+            <span className="sr-only"> (opens in a new tab)</span>
+          </Link>
           {section === 'Relationships' && (
             <ResourceRelationships
               key={`${base.id}:${base.lock_version}`}

@@ -150,6 +150,21 @@ bulk operations and CSV exchange use this registry. When changing it, run
 journeys above. The focused checks are in `tests/test_resource_profile.py`,
 `tests/test_sets.py`, `ResourceEditor.test.tsx` and `Sets.test.tsx`.
 
+Open **Schema** in the admin header to browse all 12 Resource sections.
+The field guide link in each editor section opens a separate tab so an
+unsaved draft stays in place. Search by label, technical name or CSV heading.
+For example, search for `Provider` to find Institutional Holdings. Expand a
+field for examples, entry rules and CSV mappings. The **CSV field guide**
+link on Resource CSV import opens the standard columns with example cells
+for repeatable fields. Filter by **Required to publish** to see the
+publication checks separately from OGM export warnings.
+
+The read-only endpoint `GET /api/v1/admin/contracts/resources/schema` requires
+`resources:read`. Keep descriptions and examples with the profile rows.
+The endpoint uses the current CSV mappings and controlled vocabularies and
+does not query catalog records. Run `tests/test_api_contracts.py` and the
+schema journey in `tests/staff_browser.py` when the reference changes.
+
 - A new manual draft can generate its ID. CSV uses explicit IDs for matching.
   A blank title stays empty. Only Title and Resource Class gate publication.
   Missing OGM fields appear as export warnings. A legacy published record
