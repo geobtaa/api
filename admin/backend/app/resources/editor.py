@@ -126,6 +126,7 @@ LABELS = {
     "dct_isReplacedBy_sm": "Replaced by",
     "gbl_fileSize_s": "File size",
     "gbl_wxsIdentifier_s": "Service layer identifier",
+    "b1g_code_s": "Code",
     "b1g_image_ss": "Image URL",
     "b1g_geonames_sm": "GeoNames URIs",
     "b1g_language_sm": "Language labels",

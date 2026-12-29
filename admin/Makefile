@@ -1,7 +1,7 @@
 .PHONY: help install dev down build lint format format-check test coverage check \
 	backend-lint backend-format backend-format-check backend-test backend-coverage \
 	frontend-lint frontend-format frontend-format-check frontend-test frontend-coverage \
-	backend-migrate test-db-down e2e
+	backend-migrate test-db-down e2e staff-sessions
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "; printf "Usage: make <target>\n\n"} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-24s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -32,10 +32,13 @@ backend-format-check: ## Check backend formatting without edits
 backend-test: ## Run backend tests with disposable PostgreSQL
 	sh scripts/run_backend_tests.sh
 
-e2e: ## Exercise the built admin and API in Chromium with disposable PostgreSQL
+staff-sessions: ## Run 100 simulated catalog sessions (replay with GEOMG_SEEDS=17)
+	sh scripts/run_backend_tests.sh tests/staff_sessions.py -q -s --tb=short
+
+e2e: ## Exercise CSV and staff workflows in Chromium (GEOMG_SEEDS=614,615)
 	cd frontend && VITE_ADMIN_BASE=/admin/ npm run build
 	cd backend && uv run --frozen --extra dev --extra e2e playwright install $(PLAYWRIGHT_INSTALL_FLAGS) --only-shell chromium
-	UV_NO_SYNC=1 sh scripts/run_backend_tests.sh tests/resource_csv_browser.py
+	UV_NO_SYNC=1 sh scripts/run_backend_tests.sh tests/resource_csv_browser.py tests/staff_browser.py
 
 backend-coverage: ## Run backend tests with HTML and XML coverage reports
 	sh scripts/run_backend_tests.sh --cov=app --cov-report=term-missing --cov-report=html:coverage_html_report --cov-report=xml --cov-fail-under=90

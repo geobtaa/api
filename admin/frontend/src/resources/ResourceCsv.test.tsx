@@ -73,7 +73,10 @@ it('previews exact changes and applies only after confirmation, with a downloada
     screen.queryByRole('link', { name: 'Unassigned drafts' })
   ).not.toBeInTheDocument();
   expect(
-    screen.getByText(/an empty cell clears the field/i)
+    screen.getByText(/omit columns to keep existing values/i)
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(/an empty editable metadata cell clears/i)
   ).toBeInTheDocument();
   expect(
     screen.getByRole('option', { name: /All accessible Resources/ })
@@ -492,26 +495,28 @@ it('shows both mixed import outcomes and links to the affected Resources and sav
 it('shows a missing-column error and withdraws the apply action for the rejected file', async () => {
   const fetch = setup();
   await prepare();
+  const invalid = 'Title,lock_version\nMap,1';
+  fireEvent.change(screen.getByLabelText('CSV text'), {
+    target: { value: invalid },
+  });
   fetch.mockImplementationOnce(async () => ({
     ok: false,
     status: 422,
     json: async () => ({
       detail: {
         code: 'invalid_csv',
-        message: 'Incomplete Resource CSV template. Missing columns: Provider.',
+        message: 'Missing Resource ID column',
       },
     }),
   }));
   fireEvent.click(screen.getByRole('button', { name: 'Preview CSV' }));
   expect(await screen.findByRole('alert')).toHaveTextContent(
-    'Missing columns: Provider'
+    'Missing Resource ID column'
   );
   expect(
     screen.queryByRole('button', { name: /Apply .* ready/ })
   ).not.toBeInTheDocument();
-  expect(screen.getByLabelText('CSV text')).toHaveValue(
-    'id,lock_version\nmap/1,1'
-  );
+  expect(screen.getByLabelText('CSV text')).toHaveValue(invalid);
 });
 
 it('shows a deleted origin, destination, inherited Source and move count before applying', async () => {

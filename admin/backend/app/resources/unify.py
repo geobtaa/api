@@ -15,6 +15,7 @@ from migrations.catalog.managed_assets import ADD_STORAGE_PREFIX, ADD_VERIFICATI
 from migrations.catalog.managed_assets import UPGRADE as ASSET_DDL
 from migrations.catalog.queue_priority import UPGRADE as QUEUE_PRIORITY_DDL
 from migrations.catalog.relationship_index import UPGRADE as RELATIONSHIP_INDEX_DDL
+from migrations.catalog.resource_code import UPGRADE as RESOURCE_CODE_DDL
 from migrations.catalog.set_activities import UPGRADE as SET_ACTIVITIES_DDL
 from migrations.catalog.set_metadata import UPGRADE as SET_METADATA_DDL
 from migrations.catalog.source_fields import UPGRADE as SOURCE_FIELDS_DDL
@@ -45,7 +46,7 @@ ADDITIONS = [
     "lifecycle_id",
 ]
 DEPLOYED_COLUMNS = "3a04d6c17051f3d1b5533cb7236274bca1d5019ba55d1004c87caf2cf396fb13"
-REVISION = "set_metadata_01"
+REVISION = "resource_code_01"
 WORKFLOW_TOKEN_DDL = (ADD_EDIT_TOKEN,)
 ASSET_PREFIX_DDL = (ADD_STORAGE_PREFIX,)
 ASSET_VERIFY_DDL = (ADD_VERIFICATION_ERROR,)
@@ -209,6 +210,7 @@ async def migrate(conn, scope, ids, scope_hash, pilot_hash, *, expected_db, conf
                 "workflow_catalog_02": WORKFLOW_TOKEN_DDL,
                 "workflow_catalog_03": CATALOG_DELETIONS_DDL,
                 "catalog_deletions_01": SET_METADATA_DDL,
+                "set_metadata_01": RESOURCE_CODE_DDL,
             }
             if revision == "asset_verify_01":
                 pending = [
@@ -218,6 +220,7 @@ async def migrate(conn, scope, ids, scope_hash, pilot_hash, *, expected_db, conf
                     *WORKFLOW_TOKEN_DDL,
                     *CATALOG_DELETIONS_DDL,
                     *SET_METADATA_DDL,
+                    *RESOURCE_CODE_DDL,
                 ]
             elif revision == "catalog_asset_source_01":
                 pending = [
@@ -226,6 +229,7 @@ async def migrate(conn, scope, ids, scope_hash, pilot_hash, *, expected_db, conf
                     *WORKFLOW_TOKEN_DDL,
                     *CATALOG_DELETIONS_DDL,
                     *SET_METADATA_DDL,
+                    *RESOURCE_CODE_DDL,
                 ]
             elif revision in upgrades:
                 revisions = list(upgrades)
@@ -292,6 +296,7 @@ async def migrate(conn, scope, ids, scope_hash, pilot_hash, *, expected_db, conf
                                 *WORKFLOW_TOKEN_DDL,
                                 *CATALOG_DELETIONS_DDL,
                                 *SET_METADATA_DDL,
+                                *RESOURCE_CODE_DDL,
                             )
                         ).encode()
                     ),
@@ -357,6 +362,7 @@ async def migrate(conn, scope, ids, scope_hash, pilot_hash, *, expected_db, conf
             *WORKFLOW_TOKEN_DDL,
             *CATALOG_DELETIONS_DDL,
             *SET_METADATA_DDL,
+            *RESOURCE_CODE_DDL,
         ):
             await conn.execute(statement)
         if await inventory(conn, ids) != before:

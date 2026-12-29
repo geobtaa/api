@@ -112,9 +112,7 @@ def parse_rows(source, command, actor, *, saved_upload=False):
         }
         header = [csv_format.field_name(name) for name in original_header]
         allowed |= csv_format.EVIDENCE
-        if not saved_upload:
-            csv_format.validate_header(header, template, friendly=bool(friendly_fields))
-        elif "id" not in header:
+        if "id" not in header:
             raise ValueError("Missing Resource ID column")
         if len(header) != len(set(header)) or set(header) - allowed:
             raise ValueError("Use unique supported column names, including id")
@@ -136,10 +134,7 @@ def parse_rows(source, command, actor, *, saved_upload=False):
             if encoding not in {"", "apostrophe-v1", "geomg-v1"}:
                 row["errors"].append("Unsupported CSV encoding")
             if encoding in {"apostrophe-v1", "geomg-v1"}:
-                raw = {
-                    name: value[1:] if value.startswith("'") else value
-                    for name, value in raw.items()
-                }
+                raw = {name: csv_format.decode_cell(value) for name, value in raw.items()}
             if command.mode in {"update", "upsert"}:
                 row["blank_fields"] = [name for name in blank_candidates if raw[name] == ""]
             row["resource_id"] = raw.get("id", "")
@@ -248,8 +243,11 @@ def create_record(row):
     record = {"id": row["resource_id"], **row["values"]}
     if "source_id" in row:
         record["source_id"] = row["source_id"]
-    if row.get("legacy_source"):
-        record["geomg_v1_source"] = row["legacy_source"]
+    legacy = dict(row.get("legacy_source", {}))
+    if "b1g_code_s" in row["values"]:
+        legacy["Code"] = row["values"]["b1g_code_s"]
+    if legacy:
+        record["geomg_v1_source"] = legacy
     if "distributions" in row:
         references = {}
         uris = {value: key for key, value in TYPES.items()}

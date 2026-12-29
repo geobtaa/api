@@ -343,6 +343,15 @@
       "multiline": false
     },
     {
+      "name": "b1g_code_s",
+      "label": "Code",
+      "section": "Additional metadata",
+      "kind": "text",
+      "required": false,
+      "choices": [],
+      "multiline": false
+    },
+    {
       "name": "b1g_creatorID_sm",
       "label": "Creator identifiers",
       "section": "Additional metadata",

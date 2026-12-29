@@ -6,12 +6,11 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import func, select, text
-from test_managing_sets import EDITOR, headers
+from test_managing_sets import headers
 from test_resource_editor import seed
 from test_resources import BASE
 from test_resources import api as resource_api
 
-from app.resources import csv_format
 from app.resources.csv_io import CsvRequest, columns, parse
 from app.resources.models import resources
 from app.sets.models import commands
@@ -29,41 +28,11 @@ def document(header, *rows):
     return out.getvalue()
 
 
-async def resource_upload(client, source, mode):
-    """Build full CSV fixtures by overlaying test cells on the current export."""
-    reader = csv.reader(io.StringIO(source))
-    header = next(reader)
-    names = [csv_format.field_name(name) for name in header]
-    missing = [name for name in columns(EDITOR) if name not in names]
-    if not missing:
-        return source
-    existing = {}
-    if mode != "create":
-        exported = await client.get(BASE + "/csv/export")
-        assert exported.status_code == 200, exported.text
-        existing = {row["id"]: row for row in csv.DictReader(io.StringIO(exported.text))}
-    out = io.StringIO(newline="")
-    writer = csv.writer(out)
-    writer.writerow([*header, *missing])
-    for cells in reader:
-        supplied = dict(zip(names, cells, strict=True))
-        original = existing.get(supplied["id"], {})
-        appended = [
-            ""
-            if name in {"set_id", "source_id", "lock_version", "_csv_encoding"}
-            or supplied.get(name + "__clear") == "true"
-            else original.get(name, "")
-            for name in missing
-        ]
-        writer.writerow([*cells, *appended])
-    return out.getvalue()
-
-
 async def preview(client, scope, source, mode="update"):
     payload = {
         "set_id": scope["set_id"],
         "mode": mode,
-        "csv": await resource_upload(client, source, mode),
+        "csv": source,
     }
     response = await client.post(BASE + "/csv/preview", headers=headers(), json=payload)
     assert response.status_code == 200, response.text

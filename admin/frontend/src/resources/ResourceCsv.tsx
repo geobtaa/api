@@ -253,7 +253,7 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
         {links
           ? 'Upload one link per row. Add links keeps existing links in order. Replace links uses the complete ordered list in your file for each included Resource.'
           : resourceScope
-            ? 'Use the full Resource CSV template or a complete GBL Admin export. Matching IDs update existing Resources. For editable metadata, an empty cell clears the field on update. Use pipes between repeatable values under GEOMG headings.'
+            ? 'Include ID for each Resource and Title for new Resources. Matching IDs update existing Resources. Omit columns to keep existing values. An empty editable metadata cell clears that field on update. Use pipes between repeatable values under GEOMG headings.'
             : 'Use stable IDs to create records. To update records, edit a current export and keep its lock_version column.'}
         {!resourceScope &&
           ' Blank cells preserve stored values. Use a companion __clear column with true to clear a field.'}

@@ -99,7 +99,12 @@ async def test_alpha_accounts(database_engine, set_api_fixture, local_transport)
         actor = (await tester.get(ROOT + "/session")).json()["actor"]
         assert actor["set_ids"] is None
         assert "resources:edit-published" in actor["permissions"]
-        assert "identity:manage" not in actor["permissions"]
+        assert {"resources:import", "resources:associate", "resources:bulk-update"} <= set(
+            actor["permissions"]
+        )
+        assert not {"identity:manage", "resources:delete", "sets:delete", "sources:delete"} & set(
+            actor["permissions"]
+        )
         assert (await tester.post(LOCAL + "/accounts", headers=key, json=data)).status_code == 403
         assert (
             await tester.post(LOCAL + "/resets", headers=key, json={"email": admin.email})

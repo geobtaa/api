@@ -47,6 +47,7 @@ async def test_facets_results_export_share_scope_and_filter_semantics(api, datab
     assert [item["field"] for item in contract] == [
         "imports",
         "publication",
+        "code",
         "resource_class",
         "resource_type",
         "is_harvested",

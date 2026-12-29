@@ -12,7 +12,7 @@ from sqlalchemy import func, select, update
 from test_local_password import local_transport as local_transport
 from test_local_password import signin
 from test_managing_sets import create, headers
-from test_resource_csv import document, resource_upload
+from test_resource_csv import document
 from test_resource_editor import seed
 from test_resources import BASE
 from test_resources import api as resource_api
@@ -33,8 +33,6 @@ SET = "/api/v1/admin/sets/csv"
 
 
 async def preview(client, base, mode, source, **scope):
-    if base == RESOURCE and mode not in {"add_links", "replace_links"}:
-        source = await resource_upload(client, source, mode)
     payload = {**({"mode": mode} if mode else {}), "csv": source, **scope}
     response = await client.post(base + "/preview", headers=headers(), json=payload)
     assert response.status_code == 200, response.text
@@ -358,6 +356,7 @@ async def test_legacy_template_and_draft_defaults(api):
     assert saved["metadata"]["gbl_mdVersion_s"] == "Aardvark"
     assert "gbl_mdVersion_s" not in saved["source_record"]
     assert saved["source_record"]["geomg_v1_source"]["Code"] == "Old"
+    assert saved["metadata"]["b1g_code_s"] == "Old"
     assert saved["publication_state"] == "draft"
     crosswalk = (await client.get(RESOURCE + "/crosswalk")).text
     assert "b1g_publication_state_s" in crosswalk and "B1G Language,b1g_language_sm" in crosswalk
