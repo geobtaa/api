@@ -134,7 +134,6 @@ def crosswalk(columns):
     rules = {
         "id": "Required Resource ID for create and update",
         "dct_title_s": "Required for publication only. Blank clears a draft title.",
-        "lock_version": "Checks for edits since export. Leave blank to use the version at preview.",
         "publication_state": (
             "Also accepts b1g_publication_state_s. Use draft, published, unpublished or retired. "
             "Blank keeps the current state or defaults to draft on create."

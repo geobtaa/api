@@ -39,6 +39,7 @@ from app.resources.schemas import (
     ImportResult,
     PublicationChange,
     PublishedEditPreview,
+    PublishedResourceUpdate,
     ResourceCreate,
     ResourceDetailResponse,
     ResourcePage,
@@ -276,7 +277,7 @@ async def distribution_export(actor: Reader, database: Database, set_id: SetID |
     summary="Download CSV template",
 )
 async def csv_template(actor: Reader, format: Literal["technical", "geomg"] = "technical"):
-    """Download technical or GEOMGv1-style headers, including explicit clear columns."""
+    """Download technical or GEOMGv1-style Resource CSV headers."""
     from fastapi.responses import Response
 
     return Response(
@@ -368,8 +369,8 @@ async def csv_preview(command: CsvRequest, actor: Importer, database: Database):
     For existing IDs an explicit, different Set ID requests reassignment, including
     from deleted Sets. Both Sets must be in scope and resources:associate is required.
     Source ID, when present, must match the destination Set's Source.
-    An exported Lock Version is honored, otherwise preview pins the version.
-    Resource files require ID and a nonblank Title for new records. Omitted columns preserve
+    Preview captures the current revision. Legacy version columns are ignored.
+    Resource files require an ID. Omitted columns preserve
     existing values. Blank editable metadata cells clear their fields on update.
     Add/replace link modes accept the
     four-column Distribution file and pin current Resource versions at preview.
@@ -614,7 +615,7 @@ async def update_resource(
     request: Request,
     resource_id: ResourceID,
 ):
-    """Edit a draft or unpublished Resource with version checks and atomic Activity Log."""
+    """Apply supplied fields to the current draft or unpublished Resource and log the edit."""
     return await editor.edit(
         database, actor, resource_id, command, key, request.app.state.settings.app_version
     )
@@ -751,7 +752,7 @@ async def change_publication(
     operation_id="resources_preview_published_edit",
 )
 async def preview_published_edit(
-    command: ResourceUpdate,
+    command: PublishedResourceUpdate,
     actor: Reader,
     database: Database,
     request: Request,

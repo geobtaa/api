@@ -239,12 +239,12 @@ function EditorForm({
           ? 'Resource published.'
           : 'Resource unpublished.';
     if (saved === 'metadata') {
-      if (!published) return `Saved version ${base.lock_version}.`;
+      if (!published) return 'Changes saved.';
       return base.projection_status === 'live'
         ? 'Live on dev2'
         : 'Saved · updating dev2';
     }
-    return `Version ${base.lock_version} · No unsaved changes`;
+    return 'No unsaved changes';
   }
   function mutationHeaders(body: string) {
     if (receipt.current?.body !== body)
@@ -285,7 +285,7 @@ function EditorForm({
     setError(null);
     setSaved(null);
     const body = JSON.stringify({
-      lock_version: base.lock_version,
+      ...(published ? { lock_version: base.lock_version } : {}),
       values,
       clear_fields: clears,
       ...(access !== null ? { access_links: access } : {}),
@@ -322,6 +322,7 @@ function EditorForm({
             : body,
         }
       );
+      receipt.current = null;
       setBase(result);
       onSaved(result);
       setValues({});
@@ -423,7 +424,7 @@ function EditorForm({
       )}
       {latest && (
         <div className={ui.notice}>
-          <h2>Review saved version {latest.lock_version}</h2>
+          <h2>Review latest saved changes</h2>
           <p>
             Your unsaved fields remain in the form. Compare each changed field
             before applying them to this version.

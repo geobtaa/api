@@ -56,7 +56,7 @@ function setup(url = '/resources/csv?set_id=source-1') {
 async function prepare() {
   await screen.findByRole('option', { name: 'Fixture collection' });
   fireEvent.change(screen.getByLabelText('CSV text'), {
-    target: { value: 'id,lock_version\nmap/1,1' },
+    target: { value: 'id,dct_title_s\nmap/1,Map' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Preview CSV' }));
   await screen.findByRole('heading', { name: 'Preview changes' });
@@ -73,8 +73,9 @@ it('previews exact changes and applies only after confirmation, with a downloada
     screen.queryByRole('link', { name: 'Unassigned drafts' })
   ).not.toBeInTheDocument();
   expect(
-    screen.getByText(/omit columns to keep existing values/i)
-  ).toBeInTheDocument();
+    screen.getByText(/older files can overwrite newer edits/i)
+  ).toHaveTextContent(/omitted columns keep their current values/i);
+  expect(screen.queryByText(/lock[_ ]version/i)).not.toBeInTheDocument();
   expect(
     screen.getByText(/an empty editable metadata cell clears/i)
   ).toBeInTheDocument();
@@ -143,7 +144,7 @@ it('retains input and idempotency key after uncertain commit, and invalidates pr
   expect(fetch).toHaveBeenLastCalledWith(
     '/api/v1/admin/resources/csv/preview',
     expect.objectContaining({
-      body: JSON.stringify({ csv: 'id,lock_version\nmap/1,1' }),
+      body: JSON.stringify({ csv: 'id,dct_title_s\nmap/1,Map' }),
     })
   );
 });
@@ -510,7 +511,7 @@ it('shows both mixed import outcomes and links to the affected Resources and sav
 it('shows a missing-column error and withdraws the apply action for the rejected file', async () => {
   const fetch = setup();
   await prepare();
-  const invalid = 'Title,lock_version\nMap,1';
+  const invalid = 'Title\nMap';
   fireEvent.change(screen.getByLabelText('CSV text'), {
     target: { value: invalid },
   });

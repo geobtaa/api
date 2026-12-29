@@ -574,8 +574,12 @@ async def test_default_resource_import_creates_and_updates_by_id(api, database_e
             update(resources).where(resources.c.id == "new-map").values(lock_version=2)
         )
     await apply(client, RESOURCE, changed, status=409)
-    _, stale = await preview(client, RESOURCE, None, "ID,Title,Lock Version\nnew-map,Changed map,1")
-    assert stale["items"][0]["outcome"] == "conflict"
+    # Old spreadsheets remain usable even when their version predates the latest save.
+    for heading in ("Lock Version", "lock_version"):
+        _, legacy = await preview(
+            client, RESOURCE, None, f"ID,Title,{heading}\nnew-map,Changed map,1"
+        )
+        assert legacy["items"][0]["outcome"] == "update"
 
     actors[0] = replace(actors[0], set_ids=frozenset())
     await apply(client, RESOURCE, body, key, status=403)

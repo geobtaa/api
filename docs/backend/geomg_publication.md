@@ -45,17 +45,30 @@ For assigned Resources, staff still need access to the managing Set.
 Retiring or deleting a Set leaves publication controls available for its
 retained Resources. A retired Resource has no publication dropdown.
 
+## Save draft and unpublished Resources
+
+The editor saves only fields you change or clear. If another editor has saved
+the same field in the meantime, the last save wins. A repeatable field counts
+as one field, including its full list of values. Other fields keep the latest
+saved values. Changes to published metadata still require a reviewed preview.
+
 ## Update metadata by CSV
 
-Export the Resources, edit the spreadsheet and keep each ID and Lock Version.
+Export the Resources, edit the spreadsheet and keep each ID.
 On **Resources CSV import**, choose **All accessible Resources** for a file
 that spans Sets or includes unassigned Resources. Selecting a Set limits
 updates to that Set, including moves into it, and assigns new Resources to it.
 
-For a targeted update, include **ID**, **Lock Version** and just the columns
-you want to edit. Omitted columns keep existing values. A blank editable
+For a targeted update, include **ID** and just the columns you want to edit.
+Omitted columns keep existing values. A blank editable
 metadata cell clears its value, and a blank **Distributions** cell removes
-all links. A new Resource needs an ID and a Title. Review changes in preview.
+all links. A new draft needs an ID.
+
+Review the proposed changes before applying them. An older spreadsheet can
+overwrite edits made since export, even if a cell still contains its original
+value. The importer ignores legacy `lock_version` and **Lock Version** columns.
+If a Resource changes between preview and confirmation, preview the file
+again to review the new values.
 
 Keep **CSV Encoding** when editing an export. A title like `'90s street map`
 keeps its apostrophe. The exporter adds a protective apostrophe before
@@ -83,7 +96,7 @@ another state. For a retired Set, change only the publication state.
 To update Resources retained after Set deletion, choose **All accessible Resources**.
 
 Only ready rows are applied. Check the row report for blocked IDs before
-retrying. If a version is stale, export again and reapply the edits.
+retrying.
 Keep the original IDs when correcting rows to avoid creating new Resources.
 
 ## Assign, change or clear a Resource's Set
@@ -139,8 +152,7 @@ returns `changed`, `unchanged`, `excluded`, `exclusion_reasons` and up to 200
 2. Choose **All accessible Resources** (required for `(none)` and for moves
    out of the selected Set) or select the destination Set. Preview the file
    and check the old and new Sets, Source changes and move count.
-3. Apply the ready rows. Export again before making more edits, since each
-   moved Resource now has a new Lock Version.
+3. Apply the ready rows. Export again to verify the new assignments.
 
 The usual Resource import and editing permissions also apply. Finish or
 cancel active jobs before moving their Resources. Metadata, publication and
@@ -180,7 +192,7 @@ seven published Resources from a deleted Set, changes just the Set and Source
 IDs, then checks the entire CSV after reassignment.
 
 The [staff workflow tests](geomg_staff_testing.md) also combine publication,
-selection, export, stale spreadsheet recovery and Set changes across tabs.
+selection, export, targeted CSV updates and Set changes across tabs.
 Each test uses a fresh schema in the disposable local `geomg_test` database.
 The schema is dropped even when assertions fail. Run `make -C admin test-db-down`
 to stop the disposable database after testing.
@@ -245,10 +257,14 @@ zeros. Clearing the field preserves the original upload history.
 
 The `resource_code_01` migration recovers nonblank text codes from earlier
 imports for undeleted Resources with a missing Code and no recorded edit to
-that field. It advances each affected Resource's Lock Version and queues its
-new version for indexing. Export again before editing affected rows.
+that field. It queues affected Resources for indexing.
 
 ## Staff API
+
+Ordinary `PATCH /api/v1/admin/resources/{resource_id}` requests omit
+`lock_version`. API clients that explicitly send a revision still request
+a conditional write. Publication changes and published edit previews require
+the reviewed revision. The app also uses revisions for bulk undo and refreshes.
 
 Both the search results from `GET /api/v1/admin/resources` and the detail
 response from `GET /api/v1/admin/resources/{resource_id}` include each

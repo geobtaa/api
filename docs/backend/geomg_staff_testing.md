@@ -4,7 +4,7 @@ The [December regression checklist](catalog_regression_checklist.md) maps
 each original catalog report to tests or acceptance steps.
 
 Start with a task a curator needs to finish. For example, find 198 maps,
-change publication across pages, correct a spreadsheet that has gone stale,
+change publication across pages, review a spreadsheet update,
 move a map and verify the next export. A passing test means the curator can
 finish the task and the saved data agrees with what they saw.
 
@@ -81,9 +81,10 @@ blocks requests outside the mounted test app. Use synthetic data only.
   expected catalog checks every ID, assignment, state, version, deletion flag,
   suppression flag, Code and seeded descriptive fields in PostgreSQL.
   Retired records and records already in the target state keep their versions.
-- The manager reuses a stale export. The preview must explain the conflict
-  and disable Apply. A fresh export must let the manager change the title and
-  Set in one revision. The test compares every exported cell by ID afterward.
+- A manager uploads only ID, title and Set ID to move a Resource and edit
+  its title. The test compares every exported cell by ID afterward.
+- Two tabs edit a draft. The second title wins and the first tab’s description
+  survives. Neither ordinary save sends a version number.
 - A second tab removes a Resource from its Set after the first tab saves a
   selection. The bulk move must identify and skip that Resource, preserve the
   new assignment and update only eligible rows. Both tabs share one login.
@@ -127,9 +128,9 @@ copying staff files. Keep different roles separate even when the steps match.
 
 | Next journey | Conditions to vary | What must hold |
 | --- | --- | --- |
-| Edit a Resource and return to the search | Unsaved fields, Set change, back navigation, two staff sessions | Keep the draft and filters. On conflict, show the newer version and allow recovery without overwriting it. |
+| Edit a Resource and return to the search | Unsaved fields, Set change, back navigation, two staff sessions | Keep the draft and filters. Save changed fields on the current draft. The last save wins for the same field. |
 | Bulk edit, preview, apply and revert | Append or remove subjects, mixed eligibility, later edit by another user | Preserve list order and unrelated values. Preview counts match the save. Revert leaves newer edits intact. |
-| Import a mixed spreadsheet | Blank versus omitted fields, duplicate IDs, stale and valid rows together, retry after lost response | Report the affected IDs and recovery step. Apply each ready row once. Verify the next export and Activity. |
+| Import a mixed spreadsheet | Blank versus omitted fields, duplicate IDs, changes after preview, retry after lost response | Report the affected IDs and recovery step. Apply each ready row once. Verify the next export and Activity. |
 | Organize a collection | Create a Source and Sets, reassign records, add or correct review and harvest entries | Preserve IDs, derive the correct Source, update counts and dates, and keep history accessible. |
 | Confirm public visibility in a separate local integration test | Published, unlisted, suppressed, deleted, slow indexing | Check ordinary search, exact import ID, direct detail and sitemap against the [publication rules](geomg_publication.md). |
 
@@ -174,8 +175,8 @@ schema journey in `tests/staff_browser.py` when the reference changes.
   Set preserves the current Source. For standalone Resources, use the
   Source picker or a CSV with `id,source_id`. Use `(none)` to remove the
   Source. An explicit Source must match a supplied Set.
-- Standard CSV uses technical names. The final two columns support stale
-  edit checks and reversible formula escaping. Lists use JSON arrays except
+- Standard CSV uses technical names. The final column supports reversible
+  formula escaping. Lists use JSON arrays except
   for pipe-separated year ranges. Omitted columns preserve fields. Blank
   editable metadata cells clear existing values. A blank association cell
   keeps the current assignment. Select the destination Set when creating

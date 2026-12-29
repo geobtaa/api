@@ -106,6 +106,7 @@ def parse_rows(source, command, actor, *, saved_upload=False):
     definitions = fields(actor)
     template = columns(actor)
     allowed = set(template) | {
+        "lock_version",  # Accept and ignore this column from older Resource exports.
         "publication_state",
         "distributions",
         "gbl_mdVersion_s",
@@ -147,7 +148,6 @@ def parse_rows(source, command, actor, *, saved_upload=False):
             if command.mode in {"update", "upsert"}:
                 row["blank_fields"] = [name for name in blank_candidates if raw[name] == ""]
             row["resource_id"] = raw.get("id", "")
-            row["lock_version"] = raw.get("lock_version", "")
             # Historical intake files stored this column as evidence, never as a request to publish.
             if saved_upload and raw.get("publication_state"):
                 row["legacy_source"]["Publication State"] = raw["publication_state"]
@@ -276,14 +276,8 @@ def create_record(row):
 
 
 def update_command(row):
-    version = row["lock_version"]
-    if not version.isascii() or not version.isdigit() or int(version) < 1:
-        raise ValueError(
-            "Export the current Resources, keep the Lock Version column, "
-            "and copy your edits into that file."
-        )
     return ResourceUpdate(
-        lock_version=int(version),
+        lock_version=row["lock_version"],
         values=row["values"],
         clear_fields=row["clear_fields"],
         **({"distributions": row["distributions"]} if "distributions" in row else {}),
@@ -506,10 +500,10 @@ async def plan_rows(connection, actor, command, rows):
                     row["distributions"] = []
                 elif name not in row["clear_fields"] and (target[name] is not None):
                     row["clear_fields"].append(name)
+            # Pin the reviewed snapshot in the preview hash for every update mode.
+            row["lock_version"] = target["lock_version"]
             if command.mode == "upsert":
                 row["matched_version"] = target["lock_version"]
-                if not row["lock_version"]:
-                    row["lock_version"] = str(target["lock_version"])
             row["set_id"] = target["set_id"]
             row["set_version"] = target["set_version"]
             if destination is STANDALONE:
@@ -606,7 +600,6 @@ async def plan_rows(connection, actor, command, rows):
                     raise ValueError("Resource missing or unavailable in your selected scope")
                 if command.mode in {"add_links", "replace_links"}:
                     row["next_position"] = next_position.get(row["resource_id"], 0)
-                    row["lock_version"] = str(target["lock_version"])
                     row["distributions"] = distribution_csv.desired_links(
                         command.mode, row["distributions"], saved_links[row["resource_id"]]
                     )
@@ -684,11 +677,7 @@ async def plan_rows(connection, actor, command, rows):
                 else "invalid"
             )
             if exc.code != "no_changes":
-                row["errors"].append(
-                    "Lock Version is stale. Export the current Resource and reapply your edits."
-                    if exc.code == "stale_version"
-                    else exc.message
-                )
+                row["errors"].append(exc.message)
         except (ValueError, ValidationError) as exc:
             row["errors"].append(str(exc))
     await warn_unresolved(
@@ -877,13 +866,13 @@ def columns(actor, format="technical"):
     if format == "geomg":
         ordered = [name for name in csv_format.PRIMARY.values() if name in names or name == "id"]
         ordered += [name for name in names if name not in ordered]
-        ordered += ["set_id", "lock_version", "distributions", "_csv_encoding"]
+        ordered += ["set_id", "distributions", "_csv_encoding"]
         return [csv_format.LABELS[name] for name in ordered]
     return [
         name
         for name in PROFILE
         if name in EDITABLE or name in {"id", "set_id", "source_id", "b1g_publication_state_s"}
-    ] + ["lock_version", "_csv_encoding"]
+    ] + ["_csv_encoding"]
 
 
 async def export(
@@ -1027,7 +1016,7 @@ async def apply_rows(
                     "resource_id": identifier,
                     "fields": sorted(row["changes"]),
                     "clear_fields": row["clear_fields"],
-                    "lock_version": int(row["lock_version"]) + 1,
+                    "lock_version": row["lock_version"] + 1,
                 }
                 if move := row["changes"].get("set_id"):
                     associations.extend(

@@ -246,7 +246,7 @@ it('compares before adopting a colleague’s newer version over unsaved edits', 
   fireEvent.click(screen.getByRole('button', { name: 'Remove from Set' }));
   finishRefresh();
   expect(
-    await screen.findByRole('heading', { name: 'Review saved version 6' })
+    await screen.findByRole('heading', { name: 'Review latest saved changes' })
   ).toBeVisible();
   expect(onSaved).not.toHaveBeenCalled();
   expect(title).toHaveValue('My draft title');
