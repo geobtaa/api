@@ -100,6 +100,7 @@ async def test_adoption_preserves_native_rows_associations_and_dependent_fk(
             assert not await conn.fetchval("SELECT to_regclass('public.actors') IS NOT NULL")
             if older_catalog:
                 with monkeypatch.context() as old:
+                    old.setattr(unify, "ASSET_INBOX_DDL", ())
                     old.setattr(unify, "SET_NOTES_DDL", ())
                     old.setattr(unify, "DERIVATION_DDL", ())
                     old.setattr(unify, "PROFILE_DDL", ())

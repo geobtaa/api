@@ -590,3 +590,77 @@ async def test_reservation_retry_and_expiry_use_original_prefix(api, database_en
         f"pilot/first/originals/{key}/{checksum}",
         f"pilot/first/previews/{key}/{checksum}.png",
     ]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("destination", ["personal", "standalone", "deleted", "retired"])
+async def test_staff_upload_without_active_set(
+    api, database_engine, monkeypatch, asset_bucket, destination
+):
+    from app.identity.local_schemas import CATALOG_EDITOR_PERMISSIONS
+
+    client, actors, scope, _ = await seed(api)
+    actor = replace(actors[0], permissions=CATALOG_EDITOR_PERMISSIONS)
+    actors[0] = actor
+    monkeypatch.setenv("ASSET_WRITE_SETS", "*")
+    monkeypatch.setenv("ASSET_MAX_BYTES", "65536")
+    monkeypatch.setenv("ASSET_DELIVERY_BASE", "https://example.test/api/v1/asset-files")
+    async with database_engine.begin() as conn:
+        if destination == "retired":
+            await conn.execute(text("UPDATE sets SET status='retired'"))
+        else:
+            await conn.execute(text("UPDATE sets SET deleted_at=now()"))
+        if destination in ("personal", "standalone"):
+            await conn.execute(text("UPDATE resources SET set_id=NULL"))
+        await conn.execute(
+            text("""UPDATE resources SET gbl_suppressed_b=true,
+                                 publication_state='unpublished'""")
+        )
+    rid = {"resource_id": "editor/test"}
+    options = (await client.get(BASE + "/options")).json()
+    assert options["personal_inbox"]
+    assert (await client.get(BASE + "/options", params=rid)).json()["can_attach"]
+    data = b"Verified staff file.\n"
+    key = uuid4()
+    file = dict(filename="test.txt", byte_count=len(data), sha256=hashlib.sha256(data).hexdigest())
+    upload = file if destination == "personal" else file | rid
+    if destination in ("retired", "deleted"):
+        actors[0] = replace(actor, set_ids=frozenset({"other"}))
+        restricted = (await client.get(BASE + "/options", params=rid)).json()
+        assert not restricted["can_attach"]
+        assert not restricted["sets"] and not restricted["deleted_inbox_set_ids"]
+        for target in (rid, {"set_id": scope["set_id"]}):
+            res = await client.post(BASE + "/uploads", headers=headers(), json=file | target)
+            assert res.status_code == 404
+        actors[0] = actor
+    res = await client.post(BASE + "/uploads", json=upload, headers=headers(key))
+    assert res.status_code == 200, res.text
+    form = res.json()["form"]
+    assert (
+        requests.post(
+            form["url"], data=form["fields"], files={"file": ("test.txt", data)}, timeout=5
+        ).status_code
+        == 204
+    )
+    verify = f"{BASE}/uploads/{key}/verify"
+    assert (await client.post(verify, headers=headers())).status_code == 202
+    assert (await client.post(verify, headers=headers())).json()["asset_id"] == str(key)
+    path = f"{BASE}/{key}"
+    if destination in ("personal", "standalone"):
+        actors[0] = replace(actor, actor_id="second-editor")
+        assert (await client.get(BASE)).json()["total"] == 0
+        assert (await client.get(path + "/file")).status_code == 404
+        actors[0] = actor
+    edit = dict(title="New file", revision=1, reference_type="download")
+    res = await client.patch(path, json=edit | rid, headers=headers())
+    assert res.status_code == 200, res.text
+    assert (await client.get(BASE, params=rid)).json()["total"] == 1
+    res = await client.patch(path, json=edit | {"revision": 2}, headers=headers())
+    assert res.status_code == 200, res.text
+    assert (await client.get(BASE, params={"inbox": True})).json()["total"] == 1
+    monkeypatch.delenv("ASSET_WRITE_SETS")
+    disabled = (await client.get(BASE + "/options", params=rid)).json()
+    assert not disabled["can_attach"] and not disabled["personal_inbox"]
+    assert (
+        await client.post(BASE + "/uploads", json=file | rid, headers=headers())
+    ).status_code == 403

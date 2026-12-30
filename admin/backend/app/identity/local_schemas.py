@@ -21,6 +21,7 @@ Email = Annotated[
 CATALOG_EDITOR_PERMISSIONS = frozenset(
     {
         SESSION_READ_PERMISSION,
+        "assets:manage",
         "resources:read",
         "resources:create",
         "resources:update",

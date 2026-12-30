@@ -10,7 +10,9 @@ from app.activity import activity
 from app.domain import DomainError
 from app.identity.actors import actor_identity
 from app.resources.models import projection_requests, resources
+from app.resources.search import resource_visible
 from app.resources.validation import VOCABULARY
+from app.sets.models import sets
 
 TYPES = {item["name"]: item["id"] for item in VOCABULARY}
 TYPE_NAMES = {item["uri"]: item["name"] for item in VOCABULARY}
@@ -20,8 +22,11 @@ FILE_SELECT = """SELECT a.*,v.filename,v.media_type,v.byte_count,v.width,v.heigh
     CASE WHEN a.resource_id IS NULL THEN a.set_id ELSE r.set_id END AS current_set
     FROM managed_assets a JOIN asset_versions v ON v.asset_id=a.asset_id AND v.version_number=1
     LEFT JOIN resources r ON r.id=a.resource_id"""
+INBOX_OWNER = """(a.inbox_owner_id IS NULL OR a.inbox_owner_id IN
+    (SELECT id FROM actors WHERE kind='user' AND subject_key=:subject))"""
 SCOPE = """(CASE WHEN a.resource_id IS NULL THEN a.set_id ELSE r.set_id END =
     ANY(cast(:scope AS text[]))
+    OR a.inbox_owner_id IS NOT NULL
     OR :global AND (a.resource_id IS NULL OR r.set_id IS NOT NULL)
     OR a.resource_id IS NOT NULL AND r.set_id IS NULL AND (:intake OR r.created_by_actor_id IN
         (SELECT id FROM actors WHERE kind='user' AND subject_key=:subject)))"""
@@ -59,33 +64,40 @@ def allowed_sets():
 
 def authorize(actor, set_id):
     scope(actor)
-    if set_id is None or actor.set_ids is not None and set_id not in actor.set_ids:
+    if set_id is not None and actor.set_ids is not None and set_id not in actor.set_ids:
         raise DomainError(404, "not_found", "Set unavailable")
-    if not WRITE.issubset(actor.permissions) or set_id not in allowed_sets():
+    rollout = allowed_sets()
+    if not WRITE.issubset(actor.permissions) or ("*" not in rollout and set_id not in rollout):
         raise DomainError(403, "permission_denied", "Asset writes are unavailable for this Set")
 
 
 async def write_set(conn, actor, set_id, *, allow_deleted_inbox=False):
     authorize(actor, set_id)
+    if set_id is None:
+        return
     writable = await conn.scalar(
-        text("""SELECT CASE WHEN deleted_at IS NULL THEN status='active' ELSE :allow_deleted END
+        text("""SELECT deleted_at IS NULL OR :allow_deleted
                 FROM sets WHERE set_id=:sid FOR SHARE"""),
         {"sid": set_id, "allow_deleted": allow_deleted_inbox},
     )
     if not writable:
-        raise DomainError(409, "read_only", "Choose an active Set")
+        raise DomainError(
+            409, "read_only", "Choose an available inbox or attach the file to a Resource."
+        )
 
 
 async def resource(conn, actor, rid, lock=False):
-    query = select(resources).where(resources.c.id == rid, resources.c.deleted_at.is_(None))
+    query = (
+        select(resources)
+        .outerjoin(sets, resources.c.set_id == sets.c.set_id)
+        .where(resources.c.id == rid, resource_visible(actor))
+    )
     if lock:
-        query = query.with_for_update()
+        query = query.with_for_update(of=resources)
     row = (await conn.execute(query)).mappings().first()
     if not row:
         raise DomainError(404, "not_found", "Resource unavailable")
-    await write_set(conn, actor, row["set_id"])
-    if row["publication_state"] not in ("draft", "published") or row["gbl_suppressed_b"]:
-        raise DomainError(409, "read_only", "Resource is not editable")
+    authorize(actor, row["set_id"])
     if (
         row["publication_state"] == "published"
         and "resources:edit-published" not in actor.permissions
@@ -103,6 +115,8 @@ async def get(conn, actor, aid, lock=False):
                 text(
                     FILE_SELECT
                     + " WHERE a.asset_id=:id AND NOT a.removed AND r.deleted_at IS NULL AND "
+                    + INBOX_OWNER
+                    + " AND "
                     + SCOPE
                     + (" FOR UPDATE OF a" if lock else "")
                 ),
@@ -131,6 +145,7 @@ def exposed(row):
                 "original_resource_id",
                 "set_id",
                 "current_set",
+                "inbox_owner_id",
             )
         },
         "set_id": row["current_set"],
@@ -182,6 +197,7 @@ async def record_change(conn, actor, actor_id, r, aid, version, *, update_size):
         insert(activity).values(
             id=uuid4(),
             set_id=r["set_id"],
+            resource_id=rid if r["set_id"] is None else None,
             actor_id=actor_id,
             actor_display_name=actor.display_name,
             action="resource.updated",
@@ -207,8 +223,7 @@ async def edit(conn, actor, aid: UUID, cmd: Edit, version):
         conn,
         actor,
         old["current_set"],
-        allow_deleted_inbox=old["resource_id"] is None
-        and (cmd.remove or cmd.resource_id is not None),
+        allow_deleted_inbox=bool(old["resource_id"] or cmd.remove or cmd.resource_id),
     )
     if old["revision"] != cmd.revision:
         raise DomainError(409, "stale_version", "Reload the asset before editing")
@@ -227,6 +242,7 @@ async def edit(conn, actor, aid: UUID, cmd: Edit, version):
         id=aid,
         rid=target,
         sid=parents[target]["set_id"] if target else old["current_set"],
+        owner=actor_id if not target and old["current_set"] is None and not cmd.remove else None,
         title=cmd.title,
         label=cmd.label,
         ref=reference_type,
@@ -324,7 +340,8 @@ async def edit(conn, actor, aid: UUID, cmd: Edit, version):
                 },
             )
     await conn.execute(
-        text("""UPDATE managed_assets SET resource_id=:rid,set_id=:sid,title=:title,
+        text("""UPDATE managed_assets SET resource_id=:rid,set_id=:sid,inbox_owner_id=:owner,
+        title=:title,
         label=:label,reference_type=:ref,thumbnail=:thumb,position=:pos,removed=:removed,
         removed_at=CASE WHEN :removed THEN now() END, attachment_id=:attachment,
         distribution_id=:dist,revision=revision+1 WHERE asset_id=:id"""),

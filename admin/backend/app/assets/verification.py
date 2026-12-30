@@ -39,7 +39,7 @@ async def complete(database, actor, key, version, *, background=False) -> dict |
         )
         if upload is None or (background and upload["verification_error"]):
             return None
-        await service.write_set(conn, actor, upload["set_id"])
+        service.authorize(actor, upload["set_id"])
         if not upload["asset_id"]:
             try:
                 verified = await asyncio.to_thread(storage.promote, upload)
@@ -66,9 +66,9 @@ async def complete(database, actor, key, version, *, background=False) -> dict |
                 return None
             data = {**upload, **verified, "sums": json.dumps({"sha256": upload["sha256"]})}
             await conn.execute(
-                text("""INSERT INTO managed_assets(asset_id,set_id,title)
-                VALUES(:file_key,:set_id,:filename)"""),
-                data,
+                text("""INSERT INTO managed_assets(asset_id,set_id,title,inbox_owner_id)
+                VALUES(:file_key,:set_id,:filename,cast(:owner AS uuid))"""),
+                {**data, "owner": subject if upload["set_id"] is None else None},
             )
             await conn.execute(
                 text("""INSERT INTO asset_versions(version_id,asset_id,filename,media_type,

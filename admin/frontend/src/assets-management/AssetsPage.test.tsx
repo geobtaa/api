@@ -232,10 +232,8 @@ it('offers upload from a Resource link using only its ID', async () => {
             url.includes('/options?resource_id=maps%2Flake')
               ? {
                   can_attach: true,
-                  sets: [
-                    { set_id: 'pilot', title: 'Pilot' },
-                    { set_id: 'other', title: 'Other' },
-                  ],
+                  sets: [],
+                  deleted_inbox_set_ids: ['old-set'],
                   types: ['download'],
                 }
               : { items: [], total: 0, offset: 0, limit: 25 }
@@ -365,4 +363,35 @@ it('collects chosen and dropped files for review before upload', async () => {
   expect(fetch.mock.calls.some(([url]) => url.endsWith('/uploads'))).toBe(
     false
   );
+});
+
+it('allows uploads to My inbox even when there are no Set inboxes', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      async (url: string) =>
+        new Response(
+          JSON.stringify(
+            url.endsWith('/options')
+              ? {
+                  personal_inbox: true,
+                  sets: [],
+                  types: ['download'],
+                  max_upload_bytes: 1024,
+                }
+              : { items: [], total: 0, offset: 0, limit: 25 }
+          )
+        )
+    )
+  );
+  render(
+    <MemoryRouter>
+      <AssetsPage />
+    </MemoryRouter>
+  );
+  fireEvent.click(await screen.findByText('Add asset'));
+  fireEvent.change(screen.getByLabelText('Files'), {
+    target: { files: [new File(['test'], 'map.txt')] },
+  });
+  expect(screen.getByRole('button', { name: 'Upload 1 file' })).toBeEnabled();
 });
