@@ -28,7 +28,7 @@ export type SetRecord = {
   review_interval: string;
   harvest_interval: string;
   tags: string[];
-  admin_notes: string;
+  set_notes: string;
 };
 export const activityDateLabels = {
   last_activity: 'Last activity',

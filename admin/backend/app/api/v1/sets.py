@@ -11,6 +11,8 @@ from app.sets.curation import ActivityType
 from app.sets.schemas import (
     LegacySetCreate,
     LegacySetUpdate,
+    PreRenameSetCreate,
+    PreRenameSetUpdate,
     SetActivityPage,
     SetBrowse,
     SetCreate,
@@ -142,23 +144,29 @@ async def representative(
     )
 
 
-def replayable(current, legacy):
+def replayable(current, *legacy):
     """Publish the current write schema. Older bodies can only replay a receipt."""
 
     def parse(value):
         try:
             return current.model_validate(value)
         except ValidationError as original:
-            try:
-                return legacy.model_validate(value)
-            except ValidationError:
-                raise original from None
+            for schema in legacy:
+                try:
+                    return schema.model_validate(value)
+                except ValidationError:
+                    continue
+            raise original from None
 
     return PlainValidator(parse, json_schema_input_type=current)
 
 
-CreateBody = Annotated[SetCreate | LegacySetCreate, replayable(SetCreate, LegacySetCreate)]
-UpdateBody = Annotated[SetUpdate | LegacySetUpdate, replayable(SetUpdate, LegacySetUpdate)]
+CreateBody = Annotated[
+    SetCreate | LegacySetCreate, replayable(SetCreate, PreRenameSetCreate, LegacySetCreate)
+]
+UpdateBody = Annotated[
+    SetUpdate | LegacySetUpdate, replayable(SetUpdate, PreRenameSetUpdate, LegacySetUpdate)
+]
 
 
 @router.post(

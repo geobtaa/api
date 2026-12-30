@@ -48,6 +48,7 @@ async def apply(client, base, payload, key=None, status=200):
 
 async def test_catalog_create_export_edit_replay_and_scope(api):
     client, actors = api
+    notes = 'Review "county, city" maps\nInclude Montréal'
     staff = replace(
         actors[0], permissions=actors[0].permissions | {"sources:create", "sources:update"}
     )
@@ -57,16 +58,30 @@ async def test_catalog_create_export_edit_replay_and_scope(api):
             SOURCE,
             "source_id",
             document(
-                ["source_id", "title", "description", "content_type", "geographic_scope"],
-                ["Campus", "=Campus", "Historical", '["Maps","Postcards"]', '["Madison, WI"]'],
+                [
+                    "source_id",
+                    "title",
+                    "description",
+                    "content_type",
+                    "geographic_scope",
+                    "admin_notes",
+                ],
+                [
+                    "Campus",
+                    "=Campus",
+                    "Historical",
+                    '["Maps","Postcards"]',
+                    '["Madison, WI"]',
+                    "Source only",
+                ],
             ),
         ),
         (
             SET,
             "set_id",
             document(
-                ["set_id", "source_id", "title", "code", "tags"],
-                ["Maps", "Campus", "Maps", "M01", '["a|b","maps, county"]'],
+                ["set_id", "source_id", "title", "code", "tags", "set_notes"],
+                ["Maps", "Campus", "Maps", "M01", '["a|b","maps, county"]', notes],
             ),
         ),
     ]:
@@ -81,6 +96,8 @@ async def test_catalog_create_export_edit_replay_and_scope(api):
         assert template.text.splitlines()[0] == exported.text.splitlines()[0]
         exported_row = next(csv.DictReader(io.StringIO(exported.text)))
         if base == SOURCE:
+            assert exported_row["admin_notes"] == "Source only"
+            assert "set_notes" not in exported_row
             assert exported_row["title"] == "'=Campus"
             assert json.loads(exported_row["content_type"]) == ["Maps", "Postcards"]
             assert json.loads(exported_row["geographic_scope"]) == ["Madison, WI"]
@@ -94,6 +111,9 @@ async def test_catalog_create_export_edit_replay_and_scope(api):
             )
             assert clear["items"][0]["changes"]["content_type"]["after"] == []
         else:
+            assert exported_row["set_notes"] == notes
+            assert "set_notes__clear" in exported_row
+            assert "admin_notes" not in exported_row and "admin_notes__clear" not in exported_row
             assert exported_row["code"] == "M01"
             assert json.loads(exported_row["tags"]) == ["a|b", "maps, county"]
             assert "description" not in exported_row
@@ -130,6 +150,13 @@ async def test_catalog_create_export_edit_replay_and_scope(api):
         client, SET, "update", "set_id,source_id,lock_version,title\nMaps,Other,2,X"
     )
     assert "Source not found" in invalid["items"][0]["errors"][0]
+    body, report = await preview(
+        client, SET, "update", "set_id,lock_version,set_notes__clear\nMaps,2,true"
+    )
+    assert report["items"][0]["changes"]["set_notes"] == {"before": notes, "after": ""}
+    await apply(client, SET, body)
+    assert (await client.get("/api/v1/admin/sets/Maps")).json()["set_notes"] == ""
+    assert (await client.get("/api/v1/admin/sources/Campus")).json()["admin_notes"] == "Source only"
     _, invalid = await preview(client, SET, "create", "set_id,source_id,title\nOther,missing,X")
     assert invalid["ready"] == 0
     actors[0] = replace(staff, permissions=staff.permissions - {"sources:update"})

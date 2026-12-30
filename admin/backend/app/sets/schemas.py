@@ -33,7 +33,6 @@ class _SharedSetFields(BaseModel):
     harvest_interval: str = Field(
         default="", max_length=64, description="Descriptive interval; does not establish a schedule"
     )
-    admin_notes: str = Field(default="", max_length=10000, description="Staff-only notes")
 
     @field_validator("endpoint_url")
     @classmethod
@@ -44,6 +43,7 @@ class _SharedSetFields(BaseModel):
 class LegacySetFields(_SharedSetFields):
     """Fields available to historical ownership manifests and command receipts."""
 
+    admin_notes: str = Field(default="", max_length=10000)
     legacy_code: str = Field(default="", max_length=128)
     description: str = Field(default="", max_length=5000)
     workflow: str = Field(default="", max_length=128)
@@ -62,6 +62,7 @@ class LegacySetUpdate(LegacySetFields):
 
 
 class SetFields(_SharedSetFields):
+    set_notes: str = Field(default="", max_length=10000, description="Staff-only notes")
     code: str = Field(default="", max_length=128, pattern=r"^[^\x00]*$")
     tags: list[Annotated[str, Field(max_length=128, pattern=r"^[^\x00]*$")]] = Field(
         default_factory=list,
@@ -102,6 +103,15 @@ class SetUpdate(SetFields):
         if "title" in changed and self.title is None:
             raise ValueError("Title cannot be cleared")
         return self
+
+
+# Replay bodies from after Set metadata changed but before the notes rename.
+class PreRenameSetCreate(SetCreate):
+    set_notes: str = Field(alias="admin_notes", max_length=10000)
+
+
+class PreRenameSetUpdate(SetUpdate):
+    set_notes: str = Field(alias="admin_notes", max_length=10000)
 
 
 class SetResponse(SetFields):

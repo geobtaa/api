@@ -100,6 +100,7 @@ async def test_adoption_preserves_native_rows_associations_and_dependent_fk(
             assert not await conn.fetchval("SELECT to_regclass('public.actors') IS NOT NULL")
             if older_catalog:
                 with monkeypatch.context() as old:
+                    old.setattr(unify, "SET_NOTES_DDL", ())
                     old.setattr(unify, "DERIVATION_DDL", ())
                     old.setattr(unify, "PROFILE_DDL", ())
                     old.setattr(unify, "RESOURCE_CODE_DDL", ())
@@ -189,8 +190,10 @@ async def test_adoption_preserves_native_rows_associations_and_dependent_fk(
                 )
             ) == ("active", [], [], None)
             assert tuple(
-                await conn.fetchrow("SELECT code, tags FROM sets WHERE set_id = 'managed'")
-            ) == ("", [])
+                await conn.fetchrow(
+                    "SELECT code, tags, set_notes FROM sets WHERE set_id = 'managed'"
+                )
+            ) == ("", [], "")
             assert await conn.fetchval("SELECT to_regclass('public.sets_tags') IS NOT NULL")
             assert await conn.fetchval(
                 "SELECT bool_and(edit_token IS NOT NULL) FROM workflow_catalog"
