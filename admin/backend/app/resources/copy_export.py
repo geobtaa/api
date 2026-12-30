@@ -6,7 +6,7 @@ from contextlib import suppress
 from sqlalchemy import ARRAY, Boolean, Text, case, cast, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 
-from app.resources import csv_format, search
+from app.resources import csv_format, csv_schema, search
 from app.resources.models import resources
 from app.sets.models import sets
 
@@ -24,9 +24,9 @@ def pipe_cell(column):
         .scalar_subquery()
     )
     return case(
-        (func.cardinality(column) == 0, literal(r"\0")),
         (
             or_(
+                # Quote a literal value that older geomg-v2 files used for empty lists.
                 joined == r"\0",
                 # Distinguish literal bracketed text from legacy JSON array cells.
                 joined.op("~")(r"^[[:space:]]*\["),
@@ -35,7 +35,6 @@ def pipe_cell(column):
             ),
             escaped,
         ),
-        # Quoted items and the empty-list marker already have safe prefixes.
         else_=safe_text(joined),
     )
 
@@ -61,7 +60,6 @@ def query(actor, names, q, set_id, filters, ids, *, format: csv_format.Format = 
                 value = case(
                     (
                         or_(
-                            func.cardinality(column) == 0,
                             flattened.contains("|", autoescape=True),
                             joined.startswith("[", autoescape=True),
                             joined.op("~")(r"(^|\|)\s*(\||$)"),
@@ -74,7 +72,10 @@ def query(actor, names, q, set_id, filters, ids, *, format: csv_format.Format = 
             elif isinstance(column.type, (ARRAY, Boolean)):
                 value = cast(func.to_jsonb(column), Text)
             else:
-                value = safe_text(cast(column, Text))
+                value = safe_text(cast(column, Text), csv_format.PROFILE_LABELS.get(name))
+            if isinstance(column.type, ARRAY):
+                # COPY renders SQL NULL as an empty cell in both export formats.
+                value = case((func.cardinality(column) > 0, value))
         columns.append(value.label(label))
     return (
         select(*columns)
@@ -84,14 +85,11 @@ def query(actor, names, q, set_id, filters, ids, *, format: csv_format.Format = 
     )
 
 
-def safe_text(value):
-    return case(
-        (
-            func.left(value, 1).in_(csv_format.ESCAPED_PREFIXES),
-            literal("'") + value,
-        ),
-        else_=value,
-    )
+def safe_text(value, label=None):
+    escape = func.left(value, 1).in_(csv_format.ESCAPED_PREFIXES)
+    if pattern := csv_schema.COORDINATE_PATTERNS.get(label):
+        escape &= ~value.op("~")(f"^{pattern}$")
+    return case((escape, literal("'") + value), else_=value)
 
 
 async def stream(connection, statement):

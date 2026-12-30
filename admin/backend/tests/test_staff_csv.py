@@ -142,6 +142,10 @@ async def test_catalog_create_export_edit_replay_and_scope(api):
         assert await apply(client, base, body, key) == applied
         await apply(client, base, body, status=409)
         if base == SET:
+            exported = await client.get(base + "/export")
+            assert next(csv.DictReader(io.StringIO(exported.text)))["tags"] == ""
+            _, same = await preview(client, base, "update", exported.text)
+            assert same["items"][0]["outcome"] == "unchanged"
             actors[0] = replace(staff, set_ids=frozenset())
             assert len((await client.get(base + "/export")).text.splitlines()) == 1
             await apply(client, base, body, key, status=403)
@@ -199,6 +203,10 @@ async def test_catalog_validation_and_atomic_failure(api, monkeypatch, database_
             assert await db.scalar(select(func.count()).select_from(table)) == 0
     monkeypatch.setattr(source_service, "write_activity", original)
     assert (await apply(client, SOURCE, body, key))["ready"] == 2
+    exported = await client.get(SOURCE + "/export")
+    rows = list(csv.DictReader(io.StringIO(exported.text)))
+    assert len(rows) == 2
+    assert all(row["content_type"] == row["geographic_scope"] == "" for row in rows)
 
 
 async def test_multi_set_updates_versions_visibility_and_replay(api, database_engine):

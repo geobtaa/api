@@ -13,6 +13,7 @@ from test_resources import BASE
 from test_resources import api as resource_api
 
 from app.resources.csv_schema import validate_export
+from app.resources.models import resources
 from app.url_ids import encode_id
 
 api = resource_api
@@ -105,10 +106,66 @@ async def test_lossless_friendly_lists(api, values, legacy_input):
     assert validate_export(io.StringIO(exported.text)) == 1
     (row,) = csv.DictReader(io.StringIO(exported.text))
     assert row["Description"] != json.dumps(values)
+    if not values:
+        assert row["Description"] == ""
+    if values == [r"\0"]:
+        assert row["Description"] == r'"\0"'
     if values == ["A|B", "C"]:
         assert row["Description"] == '"A|B"|"C"'
     _, plan = await preview(client, scope, exported.text)
     assert plan["items"][0]["outcome"] == "unchanged", plan
+
+
+async def test_empty_lists_and_signed_coordinates_in_new_and_older_exports(api):
+    client, _, scope, _ = await seed(api)
+    bbox = "-74.010,40.680,-73.950,40.750"
+    centroid = "-33.865, 151.209"
+    older = document(
+        [
+            "ID",
+            "Description",
+            "Index Year",
+            "Date Range",
+            "Bounding Box",
+            "Centroid",
+            "CSV Encoding",
+        ],
+        ["editor/test", r"\0", r"\0", r"\0", "'" + bbox, "'" + centroid, "geomg-v2"],
+    )
+    (change,) = await import_sheet(client, older)
+    assert change["changes"]["dct_description_sm"]["after"] == []
+    exported = await client.get(BASE + "/csv/export")
+    (row,) = csv.DictReader(io.StringIO(exported.text))
+    assert r"\0" not in exported.text
+    assert row["Description"] == row["Index Year"] == row["Date Range"] == row["Subject"] == ""
+    assert row["Bounding Box"] == bbox and row["Centroid"] == centroid
+    assert validate_export(io.StringIO(exported.text)) == 1
+    technical = await client.get(BASE + "/csv/export", params={"format": "technical"})
+    (raw,) = csv.DictReader(io.StringIO(technical.text))
+    assert raw["dct_description_sm"] == raw["gbl_indexYear_im"] == raw["gbl_dateRange_drsim"] == ""
+    assert raw["dcat_bbox"] == bbox and raw["dcat_centroid"] == centroid
+    for source in (older, exported.text, technical.text):
+        _, plan = await preview(client, scope, source)
+        assert plan["items"][0]["outcome"] == "unchanged", plan
+
+
+async def test_export_still_escapes_formula_like_coordinates_and_non_coordinate_text(
+    api, database_engine
+):
+    client, _, _, _ = await seed(api)
+    # Older records may contain free text in the coordinate fields.
+    async with database_engine.begin() as connection:
+        await connection.execute(
+            resources.update().values(
+                dct_title_s="-74,40,-73,41", dcat_bbox="-74,40,-73,41+1", dcat_centroid="-1+2,3"
+            )
+        )
+    exported = await client.get(BASE + "/csv/export")
+    (row,) = csv.DictReader(io.StringIO(exported.text))
+    assert row["Title"] == "'-74,40,-73,41"
+    assert row["Bounding Box"] == "'-74,40,-73,41+1"
+    assert row["Centroid"] == "'-1+2,3"
+    assert validate_export(io.StringIO(exported.text)) == 1
 
 
 async def test_standard_export_matches_template_and_preserves_repeated_fields(api):

@@ -291,8 +291,6 @@ async def test_profile_csv_examples_survive_reimport_and_a_second_edit(api, data
     for name, value in fields.items():
         if name in {"Date Accessioned", "Date Retired"}:
             assert original[name] == value + " 00:00:00", name
-        elif name == "Bounding Box":
-            assert original[name] == "'" + value
         else:
             assert original[name] == value, name
     _, same = await preview(client, RESOURCE, "update", document(original, original.values()))

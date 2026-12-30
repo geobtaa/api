@@ -15,6 +15,14 @@ SCHEMA = json.loads(
     )
 )
 
+# Shared with PostgreSQL COPY. Only complete numeric tuples can omit the sign escape.
+COORDINATE = r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+COORDINATE_PATTERNS = {
+    field["name"]: r" *, *".join([COORDINATE] * field["coordinateCount"]) + " *"
+    for field in SCHEMA["fields"]
+    if "coordinateCount" in field
+}
+
 
 def validate_cell(field, cell):
     if not cell:
@@ -22,10 +30,13 @@ def validate_cell(field, cell):
             raise ValueError("missing required value")
         return
     prefixes = ("=", "+", "-", "@", "\t", "\r", "\n", "'")
-    if cell.startswith(prefixes):
+    pattern = COORDINATE_PATTERNS.get(field["name"])
+    if cell.startswith(prefixes) and not (pattern and re.fullmatch(pattern, cell)):
         if not cell.startswith("'") or not cell[1:].startswith(prefixes):
             raise ValueError("missing spreadsheet escape")
         cell = cell[1:]
+        if pattern and re.fullmatch(pattern, cell):
+            raise ValueError("unexpected spreadsheet escape on numeric coordinates")
     if field.get("required") and not cell.strip():
         raise ValueError("missing required value")
     if "enum" in field and cell not in field["enum"]:
@@ -33,8 +44,8 @@ def validate_cell(field, cell):
 
     values = [cell]
     if separator := field.get("separator"):
-        if cell == SCHEMA["emptyList"]:
-            return
+        if cell == r"\0":
+            raise ValueError("expected a blank cell for an empty list")
         if cell.lstrip().startswith("["):
             raise ValueError("expected pipe-separated values, found an unquoted bracket")
         if cell.startswith(SCHEMA["quoteChar"]):

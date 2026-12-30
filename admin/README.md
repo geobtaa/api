@@ -63,8 +63,8 @@ The editor gets status and contributor choices from the staff API.
 
 Enter one content type or geographic scope per line. GEOMG stores each as a
 PostgreSQL text array and uses JSON arrays in catalog CSV cells, so values can
-contain commas. Inventory CSV imports preserve existing IDs. Staff can search by
-title, ID, current code, or legacy code.
+contain commas. Empty lists export as blank cells. Inventory CSV imports
+preserve existing IDs. Staff can search by title, ID, current code, or legacy code.
 
 ## Set catalog
 
@@ -88,7 +88,8 @@ code. Use `tag` for an exact tag and `source_id` for an exact Source. Each of
 last, and Set ID breaks ties. The default lists active and inactive Sets.
 `status=all` includes retired Sets for staff with `sets:retired-read`.
 
-Set catalog CSV stores tags as a JSON array in one cell. For example,
+Set catalog CSV leaves the cell blank for a Set without tags. Otherwise it
+stores tags as a JSON array in one cell. For example,
 `["maps, county","a|b"]` contains two tags. Leading and trailing whitespace,
 empty tags, and duplicates are removed, preserving first-seen order. A Set can
 have up to 50 tags of 128 characters each. Use a blank `tags` cell with
