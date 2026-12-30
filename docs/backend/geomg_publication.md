@@ -94,6 +94,13 @@ the previous calculated values. Change those cells to supply your own
 values instead. Clearing a source field removes its calculated value.
 Manual overrides and older values of unknown origin stay in place.
 
+The importer accepts the `TRUE` and `FALSE` cells that Excel and Google Sheets
+save. It reads slash dates in **Date Accessioned**, **Date Retired** and
+**Date Issued** as month/day/year, so check the preview if your spreadsheet
+uses day/month order. A two-digit year means 20xx for the accession and retired
+dates. For **Date Issued** it is kept as typed with a warning, unless it matches
+the saved date.
+
 Review the proposed changes before applying them. An older spreadsheet can
 overwrite edits made since export, even if a cell still contains its original
 value. The importer ignores legacy `lock_version` and **Lock Version** columns.

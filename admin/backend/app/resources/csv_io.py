@@ -177,7 +177,7 @@ def parse_rows(source, command, actor, *, saved_upload=False):
                     "choose All accessible Resources to update across Sets."
                 )
             for name in [*definitions, "distributions"]:
-                value, clear = raw.get(name, ""), raw.get(name + "__clear", "")
+                value, clear = raw.get(name, ""), raw.get(name + "__clear", "").lower()
                 if clear not in {"", "true", "false"}:
                     row["errors"].append(f"{name}__clear: use true or false")
                 if name == "source_id" and clear == "true":
@@ -217,6 +217,7 @@ def parse_rows(source, command, actor, *, saved_upload=False):
                         if not isinstance(value, list):
                             raise ValueError("use a JSON array")
                     elif kind == "boolean":
+                        value = value.lower()  # Excel and Google Sheets save TRUE and FALSE.
                         if value not in {"true", "false"}:
                             raise ValueError("use true or false")
                         value = value == "true"
@@ -478,6 +479,11 @@ async def plan_rows(connection, actor, command, rows):
         creating = command.mode == "create" or (
             command.mode == "upsert" and row["resource_id"] not in occupied
         )
+        for name in csv_format.DATE_COLUMNS:
+            if name in row["values"]:
+                row["values"][name] = csv_format.spreadsheet_date(
+                    name, row["values"][name], target[name] if target is not None else None
+                )
         change_source = False
         if (
             creating

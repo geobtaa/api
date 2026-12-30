@@ -3,6 +3,9 @@
 Code and Publication State are editable. Other legacy administration stays in evidence.
 """
 
+import re
+from datetime import datetime
+
 from app.resources.profile import LABELS as PROFILE_LABELS
 
 PRIMARY = {
@@ -127,6 +130,46 @@ def decode_cell(value):
     if len(value) >= 2 and value[0] == "'" and value[1] in ESCAPED_PREFIXES:
         return value[1:]
     return value
+
+
+DATE_COLUMNS = ("b1g_dateAccessioned_dt", "b1g_dateRetired_dt", "dct_issued_s")
+SPREADSHEET_DATE = re.compile(
+    r"(\d{1,2})/(\d{1,2})/(\d{4}|\d{2})(?: (\d{1,2}):(\d{2})(?::(\d{2}))?)?"
+)
+
+
+def spreadsheet_date(name, value, stored=None):
+    """Restore ISO dates that Excel or Google Sheets saved as month/day/year.
+
+    Return other text unchanged so normal validation can accept, warn or reject it.
+    """
+    match = SPREADSHEET_DATE.fullmatch(value.strip())
+    if not match or value == stored:
+        return value
+    month, day, year, hour, minute, second = match.groups()
+    try:
+        parsed = datetime(
+            int(year) + (2000 if len(year) == 2 else 0),
+            int(month),
+            int(day),
+            int(hour or 0),
+            int(minute or 0),
+            int(second or 0),
+        )
+    except ValueError:
+        return value
+    if name == "dct_issued_s":
+        if hour:
+            return value
+        if len(year) == 2:
+            # The century is ambiguous for historical items unless the saved date settles it.
+            same = re.fullmatch(rf"\d\d{year}-{parsed:%m-%d}", stored or "")
+            return stored if same else value
+        return parsed.date().isoformat()
+    # Excel drops seconds. Keep the saved timestamp when nothing else changed.
+    if stored and not second and stored.replace(second=0, microsecond=0) == parsed:
+        return stored.isoformat()
+    return parsed.isoformat()
 
 
 def crosswalk(columns):
