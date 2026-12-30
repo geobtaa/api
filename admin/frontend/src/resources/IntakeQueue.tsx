@@ -57,7 +57,7 @@ export function IntakeQueue() {
         ← {batchId ? 'All uploads' : 'Resources'}
       </Link>
       <h1 tabIndex={-1} ref={heading}>
-        {batchId ? 'Imported Resources' : 'Unassigned drafts'}
+        {batchId ? 'Imported Resources' : 'Unassigned Resources'}
       </h1>
       {batchId ? <Upload key={batchId} id={batchId} /> : <Uploads />}
     </main>
@@ -99,7 +99,7 @@ function Uploads() {
                   <tr>
                     <th>Upload</th>
                     <th>Uploaded by</th>
-                    <th>Pending drafts</th>
+                    <th>Unassigned Resources</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -309,8 +309,8 @@ function Upload({ id }: { id: string }) {
       <div className={ui.toolbar}>
         <p role="status">
           {page
-            ? `${page.pending} unassigned draft${page.pending === 1 ? '' : 's'} in this upload`
-            : 'Loading drafts…'}
+            ? `${page.pending} unassigned Resource${page.pending === 1 ? '' : 's'} in this upload`
+            : 'Loading Resources…'}
         </p>
         <ActionButton
           disabled={busy}
@@ -345,14 +345,14 @@ function Upload({ id }: { id: string }) {
                 (r) => r.outcome === 'created' || r.outcome === 'assigned'
               ).length
             }{' '}
-            drafts assigned.
+            Resources assigned.
           </p>
           <Outcomes report={result} />
         </section>
       )}
       {page && page.pending > 0 && (
         <fieldset disabled={busy} className={ui.panel}>
-          <legend>Drafts in this upload</legend>
+          <legend>Resources in this upload</legend>
           <ActionButton
             aria-expanded={assigning}
             onClick={() => {
@@ -378,7 +378,7 @@ function Upload({ id }: { id: string }) {
                 }}
               />
               Select all {page.pending} pending{' '}
-              {page.pending === 1 ? 'draft' : 'drafts'} in this upload
+              {page.pending === 1 ? 'Resource' : 'Resources'} in this upload
             </label>
           )}
           <div className={ui.tableRegion}>
@@ -456,7 +456,7 @@ function Upload({ id }: { id: string }) {
                   setOffset(offset - limit);
                 }}
               >
-                Previous drafts
+                Previous Resources
               </ActionButton>
               <ActionButton
                 disabled={offset + limit >= page.pending || !!editing}
@@ -465,7 +465,7 @@ function Upload({ id }: { id: string }) {
                   setOffset(offset + limit);
                 }}
               >
-                Next drafts
+                Next Resources
               </ActionButton>
             </nav>
           )}
@@ -531,7 +531,7 @@ function Upload({ id }: { id: string }) {
                       onClick={() => void run('confirm')}
                     >
                       Assign {preview.ready}{' '}
-                      {preview.ready === 1 ? 'draft' : 'drafts'} to Set
+                      {preview.ready === 1 ? 'Resource' : 'Resources'} to Set
                     </ActionButton>
                   </section>
                 )}

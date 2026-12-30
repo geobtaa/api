@@ -70,6 +70,12 @@ retained Resources. A retired Resource has no publication dropdown.
 
 ## Save draft and unpublished Resources
 
+For a single text or date field, erase the value in its input or choose
+**Clear**. Both remove the value on save, including a draft Title. Erasing
+a Bounding Box also removes its calculated Centroid and preserves a manual
+Centroid. In an editor API request, an empty string in `values` for these
+fields has the same effect as including the field in `clear_fields`.
+
 The editor saves only fields you change or clear. If another editor has saved
 the same field in the meantime, the last save wins. A repeatable field counts
 as one field, including its full list of values. Other fields keep the latest
@@ -123,9 +129,8 @@ Matching IDs update existing Resources in place. Set **Publication State**
 or `unpublished`. A blank or omitted state keeps the current state
 for existing IDs and creates drafts for new IDs.
 
-State changes require `resources:edit-published`. Existing standalone
-Resources can change state. When importing a new Resource without a Set,
-create it as a draft first.
+State changes require `resources:edit-published`. New Resources can start
+in any of the three states with or without a Set.
 Publishing checks the metadata after applying the row's edits. Keep required
 fields populated when editing a published Resource. You can unpublish and
 remove a required value in the same row. CSV cannot retire a Resource.

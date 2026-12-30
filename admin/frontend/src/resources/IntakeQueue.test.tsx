@@ -72,11 +72,11 @@ function setup(path = '/resources/csv/intake') {
   return fetch;
 }
 afterEach(() => vi.unstubAllGlobals());
-it('reopens an upload and assigns one draft, then all remaining drafts', async () => {
+it('reopens an upload and assigns one Resource, then all remaining Resources', async () => {
   const fetch = setup();
   await screen.findByText('Karen');
   fireEvent.click(screen.getByRole('link', { name: /2026/ }));
-  await screen.findByText('2 unassigned drafts in this upload');
+  await screen.findByText('2 unassigned Resources in this upload');
   expect(
     screen.queryByLabelText('Optional destination Set')
   ).not.toBeInTheDocument();
@@ -91,9 +91,9 @@ it('reopens an upload and assigns one draft, then all remaining drafts', async (
   fireEvent.click(screen.getByLabelText('Select map-1'));
   fireEvent.click(screen.getByRole('button', { name: 'Preview assignment' }));
   fireEvent.click(
-    await screen.findByRole('button', { name: 'Assign 1 draft to Set' })
+    await screen.findByRole('button', { name: 'Assign 1 Resource to Set' })
   );
-  await screen.findByText('1 unassigned draft in this upload');
+  await screen.findByText('1 unassigned Resource in this upload');
   expect(fetch).toHaveBeenCalledWith(
     base + '/batch/assignments',
     expect.objectContaining({
@@ -112,13 +112,13 @@ it('reopens an upload and assigns one draft, then all remaining drafts', async (
   fireEvent.click(screen.getByRole('button', { name: 'Save draft edits' }));
   await screen.findByText('Revised map');
   fireEvent.click(
-    screen.getByLabelText('Select all 1 pending draft in this upload')
+    screen.getByLabelText('Select all 1 pending Resource in this upload')
   );
   fireEvent.click(screen.getByRole('button', { name: 'Preview assignment' }));
   fireEvent.click(
-    await screen.findByRole('button', { name: 'Assign 1 draft to Set' })
+    await screen.findByRole('button', { name: 'Assign 1 Resource to Set' })
   );
-  await screen.findByText('0 unassigned drafts in this upload');
+  await screen.findByText('0 unassigned Resources in this upload');
   expect(fetch).toHaveBeenCalledWith(
     base + '/batch/assignments/preview',
     expect.objectContaining({
@@ -128,7 +128,7 @@ it('reopens an upload and assigns one draft, then all remaining drafts', async (
 });
 it('clears a preview when selection changes', async () => {
   setup('/resources/csv/intake/batch');
-  await screen.findByText('2 unassigned drafts in this upload');
+  await screen.findByText('2 unassigned Resources in this upload');
   expect(
     screen.queryByLabelText('Optional destination Set')
   ).not.toBeInTheDocument();

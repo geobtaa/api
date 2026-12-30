@@ -272,8 +272,8 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
           digits, hyphens and underscores. Keep existing IDs on update. Use{' '}
           <strong>Publication State</strong> to set draft, published or
           unpublished. Leave it blank to keep the current state or create a
-          draft. Restore retired Resources to draft before publishing. Choose a
-          Set when creating a non-draft Resource.
+          draft. A Set is optional in all three states. Restore retired
+          Resources to draft before publishing.
         </p>
       )}
       <div className="mb-4 flex flex-wrap gap-3">
@@ -366,7 +366,7 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
             >
               <option value="">
                 {entity === 'resources'
-                  ? 'All accessible Resources (new drafts have no Set)'
+                  ? 'All accessible Resources (new Resources have no Set)'
                   : 'All accessible Sets'}
               </option>
               {managingSet &&

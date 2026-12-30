@@ -394,6 +394,24 @@ async def test_profile_form_recovers_from_invalid_coordinates_across_sections(pa
         for name, example in (await visit(section)).items():
             await expect(page.locator("#resource-field-" + name)).to_have_value(example)
 
+    # Erase values directly in the inputs, without using the separate Clear buttons.
+    erased = {
+        "Description": ["dct_title_s"],
+        "Spatial": ["dcat_bbox"],
+        "Lifecycle": ["b1g_dateAccessioned_dt", "b1g_dateRetired_dt"],
+    }
+    for section, names in erased.items():
+        await visit(section)
+        for name in names:
+            await page.locator("#resource-field-" + name).fill("")
+    await save.click()
+    await expect(page.get_by_text("Changes saved.", exact=True)).to_be_visible()
+    await page.reload()
+    for section, names in erased.items():
+        await visit(section)
+        for name in names:
+            await expect(page.locator("#resource-field-" + name)).to_have_value("")
+
 
 @pytest.mark.parametrize(
     "browser_permissions", [pytest.param(sorted(CATALOG_EDITOR_PERMISSIONS), id="editor")]
