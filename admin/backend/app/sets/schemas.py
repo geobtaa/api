@@ -157,19 +157,24 @@ class SetStateAction(BaseModel):
     label: str
 
 
-class SetStateChange(BaseModel):
+class OptionalNote(BaseModel):
+    """Routine changes need no reason or confirmation. Older clients may still send both."""
+
+    reason: str | None = Field(
+        default=None, max_length=1000, description="Optional note kept in Activity"
+    )
+    confirmed: bool | None = Field(default=None, description="Ignored; kept for older clients")
+
+    @field_validator("reason")
+    @classmethod
+    def optional_reason(cls, value):
+        return (value or "").strip() or None
+
+
+class SetStateChange(OptionalNote):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     target: SetStatus
     lock_version: int = Field(ge=1, strict=True)
-    reason: str = Field(min_length=1, max_length=1000)
-    confirmed: bool = Field(strict=True)
-
-    @field_validator("confirmed")
-    @classmethod
-    def confirmation_required(cls, value):
-        if not value:
-            raise ValueError("Confirm the reviewed state change")
-        return value
 
 
 class SetStatePreview(BaseModel):

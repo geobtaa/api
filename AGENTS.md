@@ -142,9 +142,8 @@ Enforce only these:
 - Required metadata when a Resource is published. Bulk publication publishes the
   complete Resources and lists what each of the others is missing.
 - Confirmation for deletion, bulk publication changes and restoring retired
-  Resources. Changes to a Set's state or representative also require a reason.
-  Preview bulk metadata edits, CSV imports and edits to published Resources
-  before applying them.
+  Resources. Preview Set state changes, bulk metadata edits, CSV imports and
+  edits to published Resources before applying them.
 - Activity and audit history for every change.
 
 Do not add:
@@ -159,7 +158,7 @@ Do not add:
   or its Set is retired or deleted. Show the state and let staff do the work
   they chose, individually, in bulk or through CSV.
 - Confirmation dialogs beyond those above, or written justification for routine
-  Resource work such as reassignment.
+  work such as reassignment or changing a Set's state or representative.
 - All-or-nothing batch rules. Apply eligible rows and report each excluded
   row with its reason and how to fix it.
 - Strict file formats. Accept CSVs that omit unused columns and keep existing

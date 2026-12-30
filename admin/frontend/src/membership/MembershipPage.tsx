@@ -1,6 +1,6 @@
 import { resourcePath, resourceApiPath, decodeId } from '../urlIds';
 import { ui } from '../ui/styles';
-import { TextInput, TextArea, ActionButton } from '../ui/controls';
+import { TextInput, ActionButton } from '../ui/controls';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useBeforeUnload, useBlocker, useParams } from 'react-router';
 import { request, type SetRecord } from '../sets/api';
@@ -28,15 +28,13 @@ function Editor({
   const unassigned = source && !representative && source.set_id === null;
   const [choice, setChoice] = useState<Choice | null>(null);
   const [clear, setClear] = useState(false);
-  const [reason, setReason] = useState('');
-  const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   const key = useRef<string | null>(null);
   const summary = useRef<HTMLParagraphElement>(null);
-  const dirty = !saved && (!!choice || clear || !!reason || busy);
+  const dirty = !saved && (!!choice || clear || busy);
   const blocker = useBlocker(dirty);
   useEffect(() => {
     if (blocker.state === 'blocked' && saved) blocker.proceed();
@@ -72,12 +70,10 @@ function Editor({
   }, [id, representative, retry]);
   function changed() {
     key.current = null;
-    setConfirmed(false);
     setError('');
   }
   async function save() {
     if (!source || (!choice && !clear)) return;
-    if (representative && (!confirmed || !reason.trim())) return;
     key.current ??= crypto.randomUUID();
     setBusy(true);
     setError('');
@@ -98,7 +94,6 @@ function Editor({
               ? {
                   resource_id: clear ? null : choice!.id,
                   lock_version: source.lock_version,
-                  reason,
                 }
               : {
                   source_set_id: source.set_id,
@@ -223,42 +218,14 @@ function Editor({
                   Source.
                 </p>
               )}
-              {representative && (
-                <>
-                  <label htmlFor="association-reason">Reason</label>
-                  <TextArea
-                    id="association-reason"
-                    value={reason}
-                    maxLength={1000}
-                    required
-                    onChange={(event) => {
-                      setReason(event.target.value);
-                      changed();
-                    }}
-                  />
-                </>
-              )}
               <p>
                 {representative
                   ? 'Changes only the representative link.'
                   : 'The Resource ID, descriptive metadata and publication state are preserved. Activity records the change.'}
               </p>
-              {representative && (
-                <label className={ui.checkbox}>
-                  <TextInput
-                    type="checkbox"
-                    checked={confirmed}
-                    disabled={!reason.trim() || (!choice && !clear)}
-                    onChange={(event) => setConfirmed(event.target.checked)}
-                  />
-                  I confirm this association change.
-                </label>
-              )}
               <ActionButton
                 className={`${ui.primary} justify-self-start`}
-                disabled={
-                  busy || (!choice && !clear) || (representative && !confirmed)
-                }
+                disabled={busy || (!choice && !clear)}
               >
                 {busy
                   ? 'Saving…'
@@ -273,7 +240,6 @@ function Editor({
                 className={ui.secondary}
                 onClick={() => {
                   key.current = null;
-                  setConfirmed(false);
                   setRetry((v) => v + 1);
                 }}
               >

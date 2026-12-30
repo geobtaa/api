@@ -4,7 +4,7 @@ import hashlib
 import json
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import String, any_, bindparam, func, insert, select, update
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -18,29 +18,18 @@ from app.resources.intake_models import drafts
 from app.resources.models import projection_requests, resources
 from app.resources.search import resource_visible
 from app.sets.models import commands, sets
-from app.sets.schemas import SetID
+from app.sets.schemas import OptionalNote, SetID
 from app.sets.service import get_set, replay_set, set_scope, visible
 
 
-class Reasoned(BaseModel):
+class Representative(OptionalNote):
     model_config = ConfigDict(extra="forbid")
-    reason: str = Field(min_length=1, max_length=1000)
-
-    @field_validator("reason")
-    @classmethod
-    def reason_required(cls, value):
-        if not value.strip():
-            raise ValueError("Reason must be nonblank")
-        return value.strip()
-
-
-class Representative(Reasoned):
     resource_id: str | None = Field(min_length=1, max_length=512)
     lock_version: int = Field(gt=0)
 
 
-class Association(BaseModel):
-    """Routine Set assignment. Older clients may still send reason/confirmed."""
+class Association(OptionalNote):
+    """Routine Set assignment."""
 
     model_config = ConfigDict(extra="forbid")
     source_set_id: SetID | None = Field(
@@ -51,15 +40,6 @@ class Association(BaseModel):
     )
     target_source_id: SetID | None = None
     resource_version: int = Field(gt=0)
-    reason: str | None = Field(
-        default=None, max_length=1000, description="Optional note kept in Activity"
-    )
-    confirmed: bool | None = Field(default=None, description="Ignored; kept for older clients")
-
-    @field_validator("reason")
-    @classmethod
-    def optional_reason(cls, value):
-        return (value or "").strip() or None
 
 
 class AssociationResponse(BaseModel):

@@ -72,7 +72,9 @@ New Sets start active. Staff can edit the current code, scope, endpoint, catalog
 workflow, review and harvest intervals, tags, and staff notes. The original code
 is searchable and appears read-only in the editor. Sets without a catalog workflow
 display their historical workflow label. Use the state actions to deactivate,
-retire, restore, or activate a Set. Restoration returns the Set to inactive.
+retire, restore, or activate a Set. GEOMG shows the effect first and asks for no
+written reason. Restoration returns the Set to inactive. Choosing or clearing a
+representative Resource saves directly. Activity records every change.
 
 The Set detail and browse pages show the latest Activity Log date for any entry,
 the latest review date, and the latest harvest date. An empty date means the Set

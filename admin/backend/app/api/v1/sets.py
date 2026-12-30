@@ -109,7 +109,9 @@ async def change_state(
     key: RequestKey,
     actor: Reader,
 ):
-    """Confirm a versioned change with a reason. Retirement and restoration need separate grants.
+    """Apply a versioned change with an optional note.
+
+    Retirement and restoration need separate grants.
 
     Retirement rejects unfinished Tasks. Restore to inactive, then explicitly activate.
     Activation and recurring Task creation commit atomically with state evidence and a receipt.

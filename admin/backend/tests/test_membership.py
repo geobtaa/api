@@ -184,7 +184,7 @@ async def test_representative_and_reassignment_preserve_resource_and_evidence(ap
     actor[0] = replace(MANAGER, permissions=MANAGER.permissions | {"resources:associate"})
     target = await create(client, code="target-county")
     path = f"/api/v1/admin/sets/{source['set_id']}/representative"
-    spec = {"resource_id": "resource-0", "lock_version": 1, "reason": "Source representative"}
+    spec = {"resource_id": "resource-0", "lock_version": 1}
     key = uuid4()
     result = await client.put(path, headers=headers(key), json=spec)
     assert result.status_code == 200, result.text
@@ -231,9 +231,16 @@ async def test_representative_and_reassignment_preserve_resource_and_evidence(ap
     result = await client.put(
         path,
         headers=headers(),
-        json={"resource_id": None, "lock_version": 2, "reason": "Clear obsolete link"},
+        json={"resource_id": None, "lock_version": 2, "reason": " Clear obsolete link "},
     )
     assert result.status_code == 200 and result.json()["represented_by_id"] is None
+    async with database_engine.connect() as connection:
+        reasons = await connection.scalars(
+            select(activity.c.reason)
+            .where(activity.c.action == "set.representative_changed")
+            .order_by(activity.c.occurred_at)
+        )
+        assert reasons.all() == [None, "Clear obsolete link"]
     assert (await client.put(path2, headers=headers(), json=association)).status_code == 409
     actor[0] = replace(actor[0], set_ids=frozenset({target["set_id"]}))
     assert (await client.put(path2, headers=headers(key2), json=association)).status_code == 404
