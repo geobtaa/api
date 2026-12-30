@@ -25,7 +25,7 @@ MANAGER = ["identity:manage", "resources:import", "resources:associate", "resour
 
 async def search(page, size):
     await page.get_by_role("link", name="Resources", exact=True).click()
-    await page.get_by_label("Search title or Resource ID").fill("atlas-")
+    await page.get_by_label("Search keywords or Resource ID").fill("atlas-")
     await page.get_by_role("button", name="Search", exact=True).click()
     nav = page.get_by_role("navigation", name="Resource pagination top")
     await expect(nav).to_contain_text(f"1–25 of {size}")
@@ -474,3 +474,106 @@ async def test_access_links_csv_round_trip_keeps_distributions(page, admin_url):
     await expect(page.get_by_label("Institution code 1")).to_have_value("umn")
     await expect(page.get_by_label("Access URL 1")).to_have_value(url)
     await expect(page.get_by_label("URL 1", exact=True)).to_have_value("https://example.org/map")
+
+
+@pytest.mark.parametrize(
+    "browser_permissions", [pytest.param(sorted(CATALOG_EDITOR_PERMISSIONS), id="editor")]
+)
+async def test_advanced_search_bulk_edit_and_exports(page, set_fixture, database_engine):
+    expected = await catalog(set_fixture[0], database_engine, Random(623), 50)
+    ids = sorted(
+        rid
+        for rid, row in expected.items()
+        if rid.startswith("atlas-") and row["publication_state"] != "retired"
+    )
+    assert len(ids) > 25
+    await page.get_by_role("link", name="Resources", exact=True).click()
+    await page.get_by_label("Search keywords or Resource ID").fill("Café")
+    await page.get_by_role("button", name="Advanced Search").click()
+    builder = page.get_by_role("region", name="Advanced Search Builder")
+    field = builder.get_by_role("combobox", name="Field", exact=True)
+    await field.select_option("id")
+    await builder.get_by_label("Value").fill("atlas-")
+    await builder.get_by_role("button", name="Add Condition").click()
+    await field.last.select_option("publication")
+    await builder.get_by_label("Operator").last.select_option("NOT")
+    await builder.get_by_role("combobox", name="Value").click()
+    await page.get_by_role("listbox").get_by_role("option", name="retired").click()
+    await builder.get_by_role("button", name="Apply").click()
+    nav = page.get_by_role("navigation", name="Resource pagination top")
+    await expect(nav).to_contain_text(f"1–25 of {len(ids)}")
+    await nav.get_by_role("button", name="Next").click()
+    await expect(nav).to_contain_text(f"26–{len(ids)} of {len(ids)}")
+    await export(page, "Export filtered CSV", ids, expected)
+    await page.get_by_role("button", name=f"Select all {len(ids)} matches").click()
+    await expect(page.get_by_text(f"All {len(ids)} selected", exact=True)).to_be_visible()
+    await nav.get_by_role("button", name="Previous").click()
+    await expect(nav).to_contain_text(f"1–25 of {len(ids)}")
+    await expect(page.get_by_role("checkbox", name=f"Select {ids[0]}")).to_be_checked()
+    menu = page.get_by_role("button", name="Bulk Actions")
+    await menu.click()
+    await export(page, "Export selected CSV", ids, expected)
+    await menu.click()
+    await page.get_by_role("button", name="Edit metadata").click()
+    await page.get_by_label("Add a field").select_option("b1g_code_s")
+    await page.get_by_label("New code").fill("Reviewed")
+    await page.get_by_role("button", name="Preview changes").click()
+    await page.get_by_role("button", name=f"Confirm changes to {len(ids)} Resources").click()
+    await expect(page.get_by_role("button", name="Preview revert")).to_be_visible()
+    for rid in ids:
+        expected[rid]["b1g_code_s"] = "Reviewed"
+        expected[rid]["lock_version"] += 1
+    await verify(database_engine, expected)
+
+
+@pytest.mark.parametrize(
+    "browser_permissions", [pytest.param(sorted(CATALOG_EDITOR_PERMISSIONS), id="editor")]
+)
+async def test_resource_search_shortcuts(page, set_fixture, database_engine):
+    from datetime import datetime
+
+    from sqlalchemy import update
+
+    from app.resources.models import resources
+
+    expected = await catalog(set_fixture[0], database_engine, Random(623), 30)
+    async with database_engine.begin() as conn:
+        await conn.execute(
+            update(resources).values(
+                import_id="batch-1", b1g_dateAccessioned_dt=datetime(2026, 9, 1, 23, 59)
+            )
+        )
+        await conn.execute(
+            update(resources).where(resources.c.id == "outside-search").values(import_id="batch-10")
+        )
+    await page.get_by_role("link", name="Resources", exact=True).click()
+    await page.set_viewport_size({"width": 390, "height": 844})
+    await page.get_by_role("button", name="Import ID", exact=True).click()
+    suggestions = page.get_by_role("listbox")
+    await expect(page.get_by_placeholder("Find an import ID or choose a batch")).to_be_focused()
+    await expect(suggestions).to_contain_text("batch-10")
+    await page.set_viewport_size({"width": 1280, "height": 860})
+    await suggestions.get_by_role("option", name="batch-1 30", exact=True).click()
+    await page.get_by_role("button", name="Apply", exact=True).click()
+    await expect(page.get_by_role("button", name="Select all 30 matches")).to_be_visible()
+    await page.get_by_role("button", name="Code", exact=True).click()
+    await page.get_by_label("Sort suggestions").select_option("alpha_asc")
+    await page.get_by_role("button", name="Next values").click()
+    await expect(suggestions).to_contain_text("code-9")
+    await page.get_by_placeholder("Find or choose a code").fill("code-1")
+    await expect(suggestions).to_contain_text("code-10")
+    await suggestions.get_by_role("option", name="code-1 1", exact=True).click()
+    await page.get_by_role("button", name="Apply", exact=True).click()
+    await expect(page.get_by_text("1 Resource", exact=True)).to_be_visible()
+    await export(page, "Export filtered CSV", ["atlas-001"], expected)
+    await page.get_by_role("button", name="Clear all").click()
+    await page.get_by_role("button", name="Date Range", exact=True).click()
+    await expect(page.get_by_label("From", exact=True)).to_be_focused()
+    await page.get_by_label("From", exact=True).fill("2026-09-01")
+    await page.get_by_label("Through", exact=True).fill("2026-09-01")
+    await page.get_by_role("button", name="Publication Status", exact=True).click()
+    published = [rid for rid, row in expected.items() if row["publication_state"] == "published"]
+    await suggestions.get_by_role("option", name=f"published {len(published)}", exact=True).click()
+    await page.get_by_role("button", name="Apply", exact=True).click()
+    await expect(page.get_by_text(f"{len(published)} Resources", exact=True)).to_be_visible()
+    await export(page, "Export filtered CSV", published, expected)

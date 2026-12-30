@@ -23,7 +23,7 @@ CHANGED = ["published", "unpublished", "draft", "draft"]
 
 async def check_catalog(page, label, states):
     await page.get_by_role("link", name="Resources", exact=True).click()
-    await page.get_by_label("Search title or Resource ID").fill(PREFIX)
+    await page.get_by_label("Search keywords or Resource ID").fill(PREFIX)
     await page.get_by_role("button", name="Search", exact=True).click()
     results = page.get_by_role("region", name="Resource results")
     await expect(results.get_by_text("4 Resources", exact=True)).to_be_visible()

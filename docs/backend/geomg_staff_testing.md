@@ -70,6 +70,14 @@ blocks requests outside the mounted test app. Use synthetic data only.
 
 ### Browser coverage
 
+- Open **Import ID** and **Code**, sort and page through suggestions, and
+  check that picking exact values excludes similarly named batches and codes.
+  Combine **Date Range** and **Publication Status** and check the CSV for
+  published Resources accessioned at the end of the selected day.
+- Combine a keyword, Resource ID and excluded publication state. From page two,
+  export all matches, select them, return to page one and export the selection.
+  Both CSVs must contain the same IDs. Confirm a bulk Code edit and verify
+  the matching and excluded rows in PostgreSQL.
 - In `admin/backend/tests/staff_browser.py`, every seed exercises one checked
   record, the first page and all search matches. The order, publication targets,
   starting versions, Set membership, publication mix and individual record

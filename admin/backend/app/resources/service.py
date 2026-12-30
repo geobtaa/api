@@ -312,12 +312,14 @@ async def serialize(connection, actor, rows):
 
 
 async def list_resources(engine, actor, q, offset, limit, set_id=None, filters=None):
+    from app.resources.search import check_fields
     from app.resources.search import predicate as search_predicate
 
     predicate = search_predicate(actor, q, set_id, filters)
     async with engine.connect() as connection:
         connection = await connection.execution_options(isolation_level="REPEATABLE READ")
         async with connection.begin():
+            await check_fields(connection, filters)
             query = resource_query().where(predicate)
             total = await connection.scalar(select(func.count()).select_from(query.subquery()))
             rows = (

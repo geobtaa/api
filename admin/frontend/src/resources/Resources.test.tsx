@@ -82,7 +82,7 @@ it('searches and pages through saved Resources', async () => {
     ).getByRole('button', { name: 'Previous' })
   );
   await screen.findByRole('link', { name: 'Historic map' });
-  fireEvent.change(screen.getByLabelText('Search title or Resource ID'), {
+  fireEvent.change(screen.getByLabelText('Search keywords or Resource ID'), {
     target: { value: 'Historic' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Search' }));
@@ -216,7 +216,7 @@ it('retains Set scope through search, paging, detail links, and explicit clearin
       expect.anything()
     )
   );
-  fireEvent.change(screen.getByLabelText('Search title or Resource ID'), {
+  fireEvent.change(screen.getByLabelText('Search keywords or Resource ID'), {
     target: { value: 'Historic' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Search' }));

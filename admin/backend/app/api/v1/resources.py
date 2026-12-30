@@ -493,9 +493,15 @@ async def intake_assign(
     operation_id="resources_facet_contract",
     summary="List Resource facets",
 )
-async def facet_contract(actor: Reader):
-    """GEOMGv1 sidebar facets; legacy filter keys remain supported for saved URLs."""
-    return [{"field": field, "label": search.FACETS[field][0]} for field in search.SIDEBAR_FACETS]
+async def facet_contract(actor: Reader, database: Database):
+    """Resource Advanced Search facets. Legacy filter keys remain valid in saved URLs."""
+    async with database.connect() as connection:
+        overlays = await search.has_overlays(connection)
+    return [
+        {"field": field, "label": search.FACETS[field][0]}
+        for field in search.BUILDER_FACETS
+        if field != "map_overlay" or overlays
+    ]
 
 
 @router.get(

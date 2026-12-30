@@ -11,7 +11,7 @@ import { ValidateSelection } from '../jobs/Jobs';
 import { PublicationBadge } from './ResourcePublication';
 import type { PublicationState } from './publication';
 import { ResourceThumbnail } from './ResourceThumbnail';
-import { ResourceFacets } from './ResourceFacets';
+import { ResourceSearch } from './ResourceSearch';
 import { ResourcePreview } from './ResourcePreview';
 import { ResourceEditor, type ResourceDetailData } from './ResourceEditor';
 import { Link, useParams, useSearchParams } from 'react-router';
@@ -51,12 +51,12 @@ export function ResourceList() {
   const q = params.get('q') ?? '';
   const setId = params.get('set_id') ?? '';
   const filters = params.get('filters') ?? '';
+  const queryKey = JSON.stringify([q, filters, setId]);
   const [revision, setRevision] = useState(0);
   const [permissions, setPermissions] = useState<
     Pick<Page, 'can_create' | 'can_bulk_edit'>
   >({});
   const [message, setMessage] = useState('');
-  const [showFilters, setShowFilters] = useState(false);
   const scope: Record<string, string> = {
     ...(setId ? { set_id: setId } : {}),
     ...(filters ? { filters } : {}),
@@ -88,14 +88,6 @@ export function ResourceList() {
               Bulk edit history
             </Link>
           )}
-          <ActionButton
-            className={`${ui.secondary} order-1 sm:order-none md:hidden`}
-            aria-expanded={showFilters}
-            aria-controls="resource-sidebar"
-            onClick={() => setShowFilters(!showFilters)}
-          >
-            {showFilters ? 'Hide filters' : 'Show filters'}
-          </ActionButton>
           <div className="flex flex-wrap items-center gap-2 max-sm:order-2">
             {' '}
             <Link
@@ -142,85 +134,47 @@ export function ResourceList() {
           }
         />
       )}
-      <div className="grid grid-cols-1 items-start gap-5 md:grid-cols-[18rem_minmax(0,1fr)] lg:gap-7">
-        <aside
-          id="resource-sidebar"
-          className={`min-w-0 rounded-lg border border-border bg-surface shadow-xs md:block ${showFilters ? 'block' : 'hidden'}`}
-          aria-label="Filter Resources"
-        >
-          <ResourceFacets
-            revision={revision}
-            {...{ q, setId, filters }}
-            change={(value) =>
-              setParams({
-                q,
-                ...(setId ? { set_id: setId } : {}),
-                ...(value ? { filters: value } : {}),
-              })
-            }
-          />
-        </aside>
-        <section className="min-w-0" aria-label="Resource results">
-          <form
-            className="mb-3"
-            role="search"
-            onSubmit={(event) => {
-              event.preventDefault();
-              setParams({
-                ...scope,
-                q: String(
-                  new FormData(event.currentTarget).get('q') ?? ''
-                ).trim(),
-              });
-            }}
-          >
-            <label className="sr-only" htmlFor="resource-search">
-              Search title or Resource ID
-            </label>
-            <div className="flex w-full items-center gap-2">
-              <TextInput
-                className="h-10 min-w-0 flex-1"
-                placeholder="Search title or Resource ID"
-                id="resource-search"
-                name="q"
-                type="search"
-                defaultValue={q}
-                key={q}
-                maxLength={200}
-              />
-              <ActionButton className={ui.secondary}>Search</ActionButton>
-            </div>
-          </form>
-          {message && (
-            <div className="mb-3 flex items-center justify-between gap-2 rounded-md bg-success-soft px-3 py-1 text-sm text-success">
-              <span role="status">{message}</span>
-              <ActionButton
-                className={ui.textAction}
-                aria-label="Dismiss message"
-                onClick={() => setMessage('')}
-              >
-                ×
-              </ActionButton>
-            </div>
-          )}
-          <ResourceResults
-            key={`${setId}:${q}:${offset}:${filters}`}
-            revision={revision}
-            onLoaded={setPermissions}
-            onPublished={(text) => {
-              setMessage(text);
-              setRevision((v) => v + 1);
-            }}
-            q={q}
-            filters={filters}
-            setId={setId}
-            offset={offset}
-            changePage={(next) =>
-              setParams({ ...scope, q, offset: String(next) })
-            }
-          />
-        </section>
-      </div>
+      <ResourceSearch
+        key={queryKey}
+        {...{ q, filters, setId, revision }}
+        change={(keyword, nextFilters) =>
+          setParams({
+            ...(setId ? { set_id: setId } : {}),
+            ...(keyword ? { q: keyword } : {}),
+            ...(nextFilters ? { filters: nextFilters } : {}),
+          })
+        }
+      />
+      <section className="min-w-0" aria-label="Resource results">
+        {message && (
+          <div className="mb-3 flex items-center justify-between gap-2 rounded-md bg-success-soft px-3 py-1 text-sm text-success">
+            <span role="status">{message}</span>
+            <ActionButton
+              className={ui.textAction}
+              aria-label="Dismiss message"
+              onClick={() => setMessage('')}
+            >
+              ×
+            </ActionButton>
+          </div>
+        )}
+        <ResourceResults
+          key={queryKey}
+          revision={revision}
+          onLoaded={setPermissions}
+          onPublished={(text) => {
+            setMessage(text);
+            setRevision((v) => v + 1);
+          }}
+          q={q}
+          filters={filters}
+          setId={setId}
+          offset={offset}
+          changePage={(next) =>
+            setParams({ ...scope, q, offset: String(next) })
+          }
+        />
+      </section>
     </main>
   );
 }
@@ -250,16 +204,7 @@ function SetScope({ id, clear }: { id: string; clear: () => void }) {
     </div>
   );
 }
-function ResourceResults({
-  q,
-  filters,
-  setId,
-  offset,
-  changePage,
-  onLoaded,
-  onPublished,
-  revision,
-}: {
+type ResultsProps = {
   revision: number;
   q: string;
   filters: string;
@@ -268,15 +213,42 @@ function ResourceResults({
   changePage: (value: number) => void;
   onLoaded: (permissions: Pick<Page, 'can_create' | 'can_bulk_edit'>) => void;
   onPublished: (text: string) => void;
+};
+
+// Saved selections belong to a query. Individual checkboxes belong to one page.
+function ResourceResults(props: ResultsProps) {
+  const [allMatches, setAllMatches] = useState<SavedSelection | null>(null);
+  return (
+    <ResultsPage
+      key={props.offset}
+      {...props}
+      {...{ allMatches, setAllMatches }}
+    />
+  );
+}
+
+function ResultsPage({
+  allMatches,
+  setAllMatches,
+  q,
+  filters,
+  setId,
+  offset,
+  changePage,
+  onLoaded,
+  onPublished,
+  revision,
+}: ResultsProps & {
+  allMatches: SavedSelection | null;
+  setAllMatches: (selection: SavedSelection | null) => void;
 }) {
   const [selected, setSelected] = useState<string[]>([]);
-  const [allMatches, setAllMatches] = useState<SavedSelection | null>(null);
   function selectRows(ids: string[]) {
     setAllMatches(null);
     setSelected(ids);
   }
   const [page, setPage] = useState<Page | null>(null);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     let active = true;
@@ -294,8 +266,13 @@ function ResourceResults({
           ids.filter((id) => result.items.some((row) => row.id === id))
         );
       })
-      .catch(() => {
-        if (active) setError(true);
+      .catch((failure) => {
+        if (active)
+          setError(
+            failure instanceof ApiError && failure.code === 'invalid_filters'
+              ? failure.message
+              : 'Resources could not be loaded. Check your access and connection.'
+          );
       });
     return () => {
       active = false;
@@ -304,11 +281,11 @@ function ResourceResults({
   if (error)
     return (
       <div role="alert" className={ui.notice}>
-        <p>Resources could not be loaded. Check your access and connection.</p>
+        <p>{error}</p>
         <ActionButton
           className={ui.secondary}
           onClick={() => {
-            setError(false);
+            setError('');
             setRetry(retry + 1);
           }}
         >
@@ -453,6 +430,9 @@ function ResourceResults({
                     : '';
               const description = values(metadata.dct_description_sm);
               const context = [
+                metadata.b1g_code_s
+                  ? `Code: ${values(metadata.b1g_code_s)}`
+                  : '',
                 values(metadata.schema_provider_s),
                 values(metadata.gbl_resourceClass_sm),
                 values(metadata.dct_issued_s) ||
