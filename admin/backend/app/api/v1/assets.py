@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from app.api.dependencies import Database, RequestKey, mutation_header
-from app.assets import listing, manifests, schemas, service, storage, verification
+from app.assets import listing, manifests, ranges, schemas, service, storage, verification
 from app.auth import Actor, require_permissions
 from app.csv_exchange import safe_cell
 from app.domain import DomainError
@@ -279,12 +279,14 @@ async def file(aid: UUID, actor: Staff, database: Database, preview: bool = Fals
     status_code=307,
     response_class=RedirectResponse,
     summary="Download an open published asset",
+    responses={206: {"description": "Requested byte range"}, 416: {"description": "Invalid range"}},
 )
-async def published_file(version_id: UUID, database: Database):
+async def published_file(version_id: UUID, database: Database, request: Request):
     async with database.connect() as conn:
         row = (
             await conn.execute(
-                text("""SELECT v.object_key,v.filename FROM asset_versions v JOIN managed_assets a
+                text("""SELECT v.object_key,v.filename,v.byte_count
+            FROM asset_versions v JOIN managed_assets a
             USING(asset_id) JOIN resources r ON r.id=a.resource_id WHERE v.version_id=:id
             AND NOT a.removed AND r.deleted_at IS NULL AND r.publication_state='published'
                 AND NOT coalesce(r.gbl_suppressed_b,false)
@@ -294,6 +296,10 @@ async def published_file(version_id: UUID, database: Database):
         ).first()
     if not row or not row.object_key:
         raise DomainError(404, "not_found", "File unavailable")
+    if "range" in request.headers:
+        return await ranges.partial_file(
+            row.object_key, row.filename, row.byte_count, request.headers["range"]
+        )
     return RedirectResponse(
         await asyncio.to_thread(storage.signed_url, row.object_key, False, row.filename),
         headers={"Cache-Control": "no-store"},
