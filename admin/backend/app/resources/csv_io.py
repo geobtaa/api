@@ -20,7 +20,14 @@ from app.domain import DomainError
 from app.identity.actors import actor_identity
 from app.resources import csv_format, distribution_csv, editor, service, source_membership
 from app.resources.models import distributions, evidence, imports, resources
-from app.resources.profile import DERIVED_FLAGS, EDITABLE, PROFILE, derivation_flags, stored_value
+from app.resources.profile import (
+    DERIVED_FLAGS,
+    EDITABLE,
+    LABELS,
+    PROFILE,
+    derivation_flags,
+    stored_value,
+)
 from app.resources.projection import queue_projections
 from app.resources.relationships import warn_unresolved
 from app.resources.schemas import (
@@ -97,6 +104,13 @@ class CsvPreview(BaseModel):
     preview_hash: str
     ready: int
     items: list[CsvRow]
+    field_labels: dict[str, str] = Field(
+        default_factory=lambda: {
+            **LABELS,
+            "publication_state": "Publication State",
+            "distributions": "Distributions",
+        }
+    )
 
 
 def fields(actor):
@@ -110,7 +124,7 @@ def parse_rows(source, command, actor, *, saved_upload=False):
     """Yield parsed CSV rows without retaining the whole file; duplicate checks are separate."""
     csv.field_size_limit(sys.maxsize)
     definitions = fields(actor)
-    template = columns(actor)
+    template = columns(actor, "technical")
     allowed = set(template) | {
         "lock_version",  # Accept and ignore this column from older Resource exports.
         "publication_state",
@@ -123,15 +137,13 @@ def parse_rows(source, command, actor, *, saved_upload=False):
         lines = iter(source)
         reader = csv.reader(chain([next(lines).lstrip("\ufeff")], lines), strict=True)
         original_header = next(reader)
-        friendly_fields = {
-            csv_format.field_name(name) for name in original_header if name in csv_format.ALIASES
-        }
         header = [csv_format.field_name(name) for name in original_header]
+        headings = dict(zip(header, original_header, strict=True))
         allowed |= csv_format.EVIDENCE
         if "id" not in header:
             raise ValueError("Missing Resource ID column")
         if len(header) != len(set(header)) or set(header) - allowed:
-            raise ValueError("Use unique supported column names, including id")
+            raise ValueError("Use unique supported column names, including ID")
         editable_columns = set(definitions) - {"source_id"} | {"distributions"}
         blank_candidates = [name for name in header if name in editable_columns]
         found = False
@@ -147,9 +159,9 @@ def parse_rows(source, command, actor, *, saved_upload=False):
                 name: value for name, value in raw.items() if name in csv_format.EVIDENCE and value
             }
             encoding = raw.get("_csv_encoding", "")
-            if encoding not in {"", "apostrophe-v1", "geomg-v1"}:
+            if encoding and encoding not in csv_format.ENCODINGS.values():
                 row["errors"].append("Unsupported CSV encoding")
-            if encoding in {"apostrophe-v1", "geomg-v1"}:
+            elif encoding:
                 raw = {name: csv_format.decode_cell(value) for name, value in raw.items()}
             if command.mode in {"update", "upsert"}:
                 row["blank_fields"] = [name for name in blank_candidates if raw[name] == ""]
@@ -179,7 +191,7 @@ def parse_rows(source, command, actor, *, saved_upload=False):
             for name in [*definitions, "distributions"]:
                 value, clear = raw.get(name, ""), raw.get(name + "__clear", "").lower()
                 if clear not in {"", "true", "false"}:
-                    row["errors"].append(f"{name}__clear: use true or false")
+                    row["errors"].append(f"{headings[name + '__clear']}: use true or false")
                 if name == "source_id" and clear == "true":
                     if value:
                         row["errors"].append("Cannot both clear and set Source")
@@ -187,7 +199,9 @@ def parse_rows(source, command, actor, *, saved_upload=False):
                     continue
                 if clear == "true":
                     if value != "":
-                        row["errors"].append(f"{name}: cannot supply a value and clear it")
+                        row["errors"].append(
+                            f"{headings[name]}: cannot supply a value and clear it"
+                        )
                     if name == "distributions":
                         row["distributions"] = []
                     else:
@@ -199,23 +213,7 @@ def parse_rows(source, command, actor, *, saved_upload=False):
                         raise ValueError("whitespace-only cells are ambiguous")
                     kind = definitions.get(name, {}).get("kind")
                     if kind in {"list", "integer_list"} or name == "distributions":
-                        if (
-                            (
-                                name in friendly_fields
-                                or (name == "gbl_dateRange_drsim" and not value.startswith("["))
-                            )
-                            and name != "distributions"
-                            and not (encoding == "geomg-v1" and value.startswith("["))
-                        ):
-                            value = value.split("|")
-                            if any(not part.strip() for part in value):
-                                raise ValueError("empty pipe-separated values are ambiguous")
-                            if kind == "integer_list":
-                                value = [int(part) for part in value]
-                        else:
-                            value = json.loads(value)
-                        if not isinstance(value, list):
-                            raise ValueError("use a JSON array")
+                        value = csv_format.list_cell(value, name, headings[name], encoding, kind)
                     elif kind == "boolean":
                         value = value.lower()  # Excel and Google Sheets save TRUE and FALSE.
                         if value not in {"true", "false"}:
@@ -239,7 +237,7 @@ def parse_rows(source, command, actor, *, saved_upload=False):
                     else:
                         row["values"][name] = value
                 except (ValueError, TypeError) as exc:
-                    row["errors"].append(f"{name}: {exc}")
+                    row["errors"].append(f"{headings[name]}: {exc}")
             yield row
         if not found:
             raise ValueError("Supply at least one data row")
@@ -575,11 +573,6 @@ async def plan_rows(connection, actor, command, rows):
                     outcome = "create"
                 state = row.get("publication_state", "draft")
                 if outcome == "create" and state != "draft":
-                    if not scope:
-                        raise ValueError(
-                            "Select a managing Set to create this Resource or leave "
-                            "Publication State blank to create an unassigned draft."
-                        )
                     validate_publication(actor, state, {}, values)
                 if outcome == "skipped":
                     warnings.append("ID already exists; no existing Resource will be changed")
@@ -873,18 +866,18 @@ async def commit(engine, actor, command, key, software_version):
         return result
 
 
-def columns(actor, format="technical"):
-    names = [*fields(actor), "publication_state"]
+def columns(actor, format: csv_format.Format = "labels"):
     if format == "geomg":
+        names = [*fields(actor), "publication_state"]
         ordered = [name for name in csv_format.PRIMARY.values() if name in names or name == "id"]
         ordered += [name for name in names if name not in ordered]
         ordered += ["set_id", "distributions", "_csv_encoding"]
         return [csv_format.LABELS[name] for name in ordered]
     return [
-        name
+        name if format == "technical" else LABELS[name]
         for name in PROFILE
         if name in EDITABLE or name in {"id", "set_id", "source_id", "b1g_publication_state_s"}
-    ] + ["_csv_encoding"]
+    ] + ["_csv_encoding" if format == "technical" else "CSV Encoding"]
 
 
 async def export(
@@ -894,7 +887,7 @@ async def export(
     set_id=None,
     ids=None,
     filters=None,
-    format="technical",
+    format: csv_format.Format = "labels",
     *,
     selection_id=None,
 ):
@@ -903,7 +896,7 @@ async def export(
     from app.resources.selection_models import selection_items
 
     await search.check_fields(connection, filters)
-    statement = query(actor, columns(actor, format), q, set_id, filters, ids)
+    statement = query(actor, columns(actor, format), q, set_id, filters, ids, format=format)
     if selection_id is not None:
         if q or set_id or ids is not None or filters:
             raise DomainError(

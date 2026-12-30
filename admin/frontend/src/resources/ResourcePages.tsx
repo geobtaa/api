@@ -99,7 +99,7 @@ export function ResourceList() {
             <a
               className={ui.secondary}
               href={appUrl(
-                `${resourceBase}/csv/export?${new URLSearchParams({ ...scope, q, format: 'technical' })}`
+                `${resourceBase}/csv/export?${new URLSearchParams({ ...scope, q, format: 'labels' })}`
               )}
             >
               Export filtered CSV

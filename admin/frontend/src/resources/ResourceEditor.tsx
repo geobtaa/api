@@ -209,7 +209,7 @@ function EditorForm({
     setClears((old) => old.filter((field) => field !== name));
     setValues((old) => {
       const next = { ...old };
-      if (JSON.stringify(value) === JSON.stringify(base.metadata[name]))
+      if (JSON.stringify(value) === JSON.stringify(base.metadata[name] ?? ''))
         delete next[name];
       else next[name] = value;
       return next;

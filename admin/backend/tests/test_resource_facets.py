@@ -74,7 +74,7 @@ async def test_facets_results_export_share_scope_and_filter_semantics(api, datab
     page = (await client.get(BASE, params={"filters": filters})).json()
     assert {item["id"] for item in page["items"]} == {"a", "c"}
     exported = await client.get(BASE + "/csv/export", params={"filters": filters})
-    assert {row["id"] for row in csv.DictReader(io.StringIO(exported.text))} == {"a", "c"}
+    assert {row["ID"] for row in csv.DictReader(io.StringIO(exported.text))} == {"a", "c"}
     # Counts exclude the facet's own selections, retaining all other predicates.
     options = (
         await client.get(BASE + "/facets/resource_class", params={"filters": filters})
@@ -218,7 +218,7 @@ async def test_include_exclude_nulls_all_and_scope(api):
         BASE + "/csv/export",
         params={"ids": ["both", "map"], "filters": json.dumps({"provider": {"exclude": ["P1"]}})},
     )
-    assert {row["id"] for row in csv.DictReader(io.StringIO(selected.text))} == {"map"}
+    assert {row["ID"] for row in csv.DictReader(io.StringIO(selected.text))} == {"map"}
     actors[0] = replace(actors[0], set_ids=frozenset())
     for path in ["", "/facets/provider"]:
         assert (await client.get(BASE + path, params={"filters": filters})).json()["items"] == []
@@ -305,7 +305,7 @@ async def test_operational_facets_dates_imports_and_exports(api, database_engine
     result = await client.get(BASE, params={"filters": filters})
     assert [item["id"] for item in result.json()["items"]] == ["newer"]
     exported = await client.get(BASE + "/csv/export", params={"filters": filters})
-    assert [row["id"] for row in csv.DictReader(io.StringIO(exported.text))] == ["newer"]
+    assert [row["ID"] for row in csv.DictReader(io.StringIO(exported.text))] == ["newer"]
     dates = await client.get(BASE + "/facets/date_accessioned")
     assert any(item["value"] == "2026-09-01" for item in dates.json()["items"])
     batches = await client.get(BASE + "/facets/imports", params={"sort": "recent"})

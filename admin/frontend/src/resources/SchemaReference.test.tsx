@@ -20,7 +20,8 @@ const data = {
       name: 'schema_provider_s',
       label: 'Institutional Holdings',
       description: 'Hosting institution',
-      csv_heading: 'Provider',
+      csv_heading: 'Institutional Holdings',
+      legacy_csv_heading: 'Provider',
       example: 'University of Minnesota',
     },
     {
@@ -32,7 +33,7 @@ const data = {
       required_to_publish: true,
       choices: ['Datasets', 'Maps'],
       example: 'Maps',
-      csv_example: '["Maps"]',
+      csv_example: 'Maps',
       csv_heading: 'Resource Class',
       multiple: true,
     },
@@ -70,7 +71,13 @@ it('searches CSV headings and technical names and combines filters without reloa
   });
   expect(screen.getByRole('status')).toHaveTextContent('1 of 3');
   fireEvent.change(search, { target: { value: 'PROVIDER' } });
-  fireEvent.click(screen.getByText('Institutional Holdings'));
+  fireEvent.click(
+    screen.getByText('Institutional Holdings', { selector: 'summary *' })
+  );
+  expect(screen.getByText(/Standard heading/)).toHaveTextContent(
+    'Institutional Holdings'
+  );
+  expect(screen.getByText(/Also accepts/)).toHaveTextContent('Provider');
   expect(screen.getByText('University of Minnesota')).toBeVisible();
   fireEvent.change(screen.getByRole('combobox', { name: 'Show' }), {
     target: { value: 'Required to publish' },
@@ -83,7 +90,9 @@ it('searches CSV headings and technical names and combines filters without reloa
     screen.getByText('gbl_resourceClass_sm', { selector: 'summary code' })
   );
   expect(screen.getByText('Datasets · Maps')).toBeVisible();
-  expect(screen.getByText('["Maps"]')).toBeVisible();
+  expect(screen.getByText(/Example cell/)).toHaveTextContent(
+    'Example cell Maps'
+  );
   fireEvent.change(search, { target: { value: 'downloadUrl' } });
   fireEvent.click(screen.getByText('dct_references_s'));
   expect(screen.getByText('http://schema.org/downloadUrl')).toBeVisible();

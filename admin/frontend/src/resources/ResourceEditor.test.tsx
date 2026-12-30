@@ -228,6 +228,16 @@ it('uses a compact section layout and saves only changed fields', async () => {
   });
   expect(saved).toHaveBeenCalled();
 });
+it('keeps an initially empty date unchanged after typing and erasing it', async () => {
+  const { patches } = setup();
+  await ready();
+  tab('Lifecycle');
+  const date = screen.getByLabelText('Date Retired');
+  fireEvent.change(date, { target: { value: '2026-01-01' } });
+  fireEvent.change(date, { target: { value: '' } });
+  expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+  expect(patches).toHaveLength(0);
+});
 it('edits repeatable values and explicit clears across sections', async () => {
   const { patches } = setup();
   await ready();

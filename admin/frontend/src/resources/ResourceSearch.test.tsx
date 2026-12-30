@@ -149,6 +149,7 @@ it('applies keyword and field rows together, restores edits, and keeps page, det
   click('Clear all');
   expect(link().get('filters')).toBeNull();
   expect(link().get('q')).toBe('');
+  expect(link().get('format')).toBe('labels');
   await screen.findByText('Map');
 });
 

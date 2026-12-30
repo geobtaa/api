@@ -784,8 +784,8 @@ async def test_csv_validates_publication_against_final_metadata_and_rechecks_acc
     }
     await apply(client, RESOURCE, body)
     saved = next(csv.DictReader(io.StringIO((await client.get(RESOURCE + "/export")).text)))
-    assert saved["b1g_publication_state_s"] == "published"
-    assert saved["schema_provider_s"] == saved["dct_license_sm"] == ""
+    assert saved["Publication State"] == "published"
+    assert saved["Institutional Holdings"] == saved["License"] == ""
     # Removing a required field is allowed when unpublishing in the same row.
     source = "ID,Resource Class,Publication State\neditor/test,,unpublished"
     body, plan = await preview(client, RESOURCE, None, source)
@@ -888,6 +888,47 @@ async def test_csv_publication_preserves_suppression_and_managing_set(
     await apply(client, RESOURCE, body, key, status=403 if deleted else 404)
 
 
+@pytest.mark.parametrize("mode", ["create", "upsert"])
+async def test_csv_creates_standalone_resources_in_requested_state(api, database_engine, mode):
+    client, actors = api
+    actors[0] = replace(
+        actors[0],
+        permissions=actors[0].permissions | {"resources:update", "resources:edit-published"},
+    )
+    source = (
+        "id,dct_title_s,b1g_publication_state_s\n"
+        "public,Map,published\nhidden,Atlas,unpublished\nwork,,\nincomplete,,published"
+    )
+    body, plan = await preview(client, RESOURCE, mode, source)
+    assert plan["ready"] == 3, plan
+    assert "Title" in str(plan["items"][3]["errors"])
+    key = uuid4()
+    result = await apply(client, RESOURCE, body, key)
+    assert await apply(client, RESOURCE, body, key) == result
+    async with database_engine.connect() as db:
+        rows = await db.execute(
+            select(
+                resources.c.id,
+                resources.c.set_id,
+                resources.c.publication_state,
+                resources.c.b1g_publication_state_s,
+            )
+        )
+        assert set(rows) == {
+            ("public", None, "published", "published"),
+            ("hidden", None, "unpublished", "unpublished"),
+            ("work", None, "draft", "draft"),
+        }
+        assert set(await db.scalars(select(projection_requests.c.resource_id))) == {
+            "public",
+            "hidden",
+            "work",
+        }
+    exported = await client.get(RESOURCE + "/export")
+    _, again = await preview(client, RESOURCE, "upsert", exported.text)
+    assert [item["outcome"] for item in again["items"]] == ["unchanged"] * 3
+
+
 async def test_csv_rejects_blocked_state_changes_without_applying_metadata(api, database_engine):
     client, actors, _, _ = await seed(api)
     actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
@@ -900,12 +941,13 @@ async def test_csv_rejects_blocked_state_changes_without_applying_metadata(api, 
     body, plan = await preview(client, RESOURCE, None, source)
     suppressed, unassigned, ready = plan["items"]
     assert "Before publishing" in str(suppressed["errors"])
-    assert "Set" in str(unassigned["errors"])
-    assert ready["outcome"] == "create" and plan["ready"] == 1
+    assert unassigned["outcome"] == "create"
+    assert ready["outcome"] == "create" and plan["ready"] == 2
     await apply(client, RESOURCE, body)
     async with database_engine.connect() as db:
         assert dict((await db.execute(select(resources.c.id, resources.c.dct_title_s))).all()) == {
             "editor/test": "Original title",
+            "unassigned": "No Set",
             "ready": "Ready",
         }
 
@@ -961,6 +1003,10 @@ async def test_default_resource_import_respects_create_and_update_grants(api):
     actors[0] = replace(
         staff, permissions=frozenset({"resources:read", "resources:import"}), set_ids=frozenset()
     )
+    _, denied = await preview(
+        client, RESOURCE, None, "ID,Title,Publication State\nsolo,Map,published"
+    )
+    assert "permission" in str(denied["items"][0]["errors"])
     source = "ID,Title\nsolo,First draft"
     body, _ = await preview(client, RESOURCE, None, source)
     await apply(client, RESOURCE, body)
@@ -1015,11 +1061,11 @@ async def test_blank_cells_clear_existing_fields_and_omit_new_values(api):
     saved = await apply(client, RESOURCE, body)
     assert [r["outcome"] for r in saved["items"]] == ["updated", "created"]
     exported = list(csv.DictReader(io.StringIO((await client.get(RESOURCE + "/export")).text)))
-    record = next(r for r in exported if r["id"] == "editor/test")
-    assert record["set_id"] == scope["set_id"]
-    assert record["schema_provider_s"] == record["dct_description_sm"] == ""
-    assert "distributions" not in record
-    assert record["gbl_indexYear_im"] == "[1900]"
+    record = next(r for r in exported if r["ID"] == "editor/test")
+    assert record["Set ID"] == scope["set_id"]
+    assert record["Institutional Holdings"] == record["Description"] == ""
+    assert "Distributions" not in record
+    assert record["Index Year"] == "1900"
     assert all("__clear" not in column for column in record)
     _, repeated = await preview(client, RESOURCE, None, source)
     assert [r["outcome"] for r in repeated["items"]] == ["unchanged", "unchanged"]

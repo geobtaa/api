@@ -198,7 +198,7 @@ async def test_one_source_many_sets_keep_separate_scope_and_shared_source_filter
         page = (await client.get(BASE, params=params)).json()
         assert {row["id"] for row in page["items"]} == expected
         exported = await client.get(BASE + "/csv/export", params=params)
-        assert {row["id"] for row in csv.DictReader(io.StringIO(exported.text))} == expected
+        assert {row["ID"] for row in csv.DictReader(io.StringIO(exported.text))} == expected
         selected = await client.post(
             BASE + "/selections", headers=headers(), json={"filters": filters}
         )
