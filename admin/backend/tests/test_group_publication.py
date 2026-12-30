@@ -130,7 +130,12 @@ async def test_restore_only_retired_in_selection_and_reject_stale_scope(api, dat
     key = headers()
     for _ in range(2):
         result = await client.put(url, headers=key, json=restore)
-        assert result.json() == {"target": "draft", "changed": 2}
+        assert result.json() == {
+            "target": "draft",
+            "changed": 2,
+            "incomplete": 0,
+            "incomplete_resources": [],
+        }
     assert (await client.put(url, headers=headers(), json=restore)).status_code == 409
     async with database_engine.connect() as conn:
         rows = await conn.execute(
@@ -216,18 +221,49 @@ async def test_source_and_set_changes_are_atomic_scoped_and_replayable(api, data
     assert (await client.put(SOURCE, headers=headers(), json=change)).status_code == 403
 
 
-async def test_incomplete_blocks_entire_group_and_draft_removal_survives_edit(api, database_engine):
-    client, _, url, rid = await fixture(api, database_engine)
+async def test_incomplete_resources_are_reported_while_others_publish(api, database_engine):
+    client, _, _, rid = await fixture(api, database_engine)
     async with database_engine.begin() as conn:
         await conn.execute(
             update(resources).where(resources.c.id == "map-1").values(gbl_resourceClass_sm=[])
         )
     change = await command(client, SOURCE, "published")
+    key = headers()
+    for _ in range(2):
+        result = await client.put(SOURCE, headers=key, json=change)
+        assert result.status_code == 200, result.text
+        assert result.json() == {
+            "changed": 1,
+            "target": "published",
+            "incomplete": 1,
+            "incomplete_resources": [{"resource_id": "map-1", "missing": ["Resource Class"]}],
+        }
+    assert (await client.get(SOURCE)).json()["counts"] == {"published": 1, "draft": 1}
+    # The incomplete Resource keeps its version and gets no Activity or refresh request.
+    async with database_engine.connect() as conn:
+        assert (
+            await conn.scalar(select(resources.c.lock_version).where(resources.c.id == "map-1"))
+            == 1
+        )
+        assert list(
+            await conn.scalars(
+                select(projection_requests.c.resource_id).where(
+                    projection_requests.c.resource_version > 1
+                )
+            )
+        ) == [rid]
+        assert (
+            await conn.scalar(
+                select(func.count())
+                .select_from(activity)
+                .where(activity.c.action == "resource.updated")
+            )
+            == 1
+        )
+    # A group with nothing ready still explains what is missing.
+    change = await command(client, SOURCE, "published")
     result = await client.put(SOURCE, headers=headers(), json=change)
-    assert result.status_code == 422 and "map-1" in result.text and "Resource Class" in result.text
-    assert (await client.get(SOURCE)).json()["counts"] == {"draft": 2}
-    change = await command(client, url, "published")
-    assert (await client.put(url, headers=headers(), json=change)).status_code == 200
+    assert (result.json()["changed"], result.json()["incomplete"]) == (0, 1)
     path = BASE + "/" + encode_id(rid) + "/publication"
     result = await client.put(path, headers=headers(), json={"lock_version": 2, "target": "draft"})
     assert result.json()["projection_status"] == "pending"

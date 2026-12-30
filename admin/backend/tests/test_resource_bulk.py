@@ -12,6 +12,7 @@ from test_managing_sets import headers
 from app.activity import activity
 from app.resources.bulk_models import executions, items
 from app.resources.models import projection_requests, resources
+from app.sets.models import sets
 
 pytestmark = pytest.mark.integration
 BASE = "/api/v1/admin/resource-bulk-actions"
@@ -337,24 +338,43 @@ async def test_published_bulk_permission_and_required_fields(api, database_engin
     selection = (await client.post(SELECT, json={}, headers=headers())).json()["selection_id"]
     payload = {"selection_id": selection, "remove_values": {"gbl_resourceClass_sm": ["Maps"]}}
     path = await preview(client, payload)
-    assert (await client.get(path)).json()["totals"] == {"read_only": 4}
+    # Only the unpublished Resource is open to staff without the published-edit grant.
+    assert (await client.get(path)).json()["totals"] == {"read_only": 3, "ready": 1}
     actor[0] = PUBLISHER
     path = await preview(client, payload)
-    assert (await client.get(path)).json()["totals"] == {"read_only": 3, "ready": 1}
+    assert (await client.get(path)).json()["totals"] == {"read_only": 2, "ready": 2}
     actor[0] = STAFF
     assert (await apply(client, path)).status_code == 200
-    assert (await client.get(path)).json()["totals"] == {"read_only": 4}
+    assert (await client.get(path)).json()["totals"] == {"read_only": 3, "changed": 1}
     actor[0] = PUBLISHER
     path = await preview(
         client, {"selection_id": selection, "clear_fields": ["gbl_resourceClass_sm"]}
     )
-    assert (await client.get(path)).json()["totals"] == {"read_only": 4}
+    # The unpublished row changed after this selection was saved.
+    assert (await client.get(path)).json()["totals"] == {"read_only": 3, "conflict": 1}
     path = await preview(
         client, {"selection_id": selection, "values": {"dct_accessRights_s": "Public"}}
     )
     assert (await apply(client, path)).status_code == 200
-    assert (await client.get(path)).json()["totals"] == {"read_only": 1, "changed": 3}
+    assert (await client.get(path)).json()["totals"] == {"conflict": 1, "changed": 3}
     # Access Rights is optional and may be reverted.
+    undo = (await client.post(path + "/reversions", headers=headers())).json()
+    assert (await client.get(BASE + "/" + undo["id"])).json()["totals"] == {"ready": 3}
+
+
+@pytest.mark.parametrize("change", [{"status": "retired"}, {"deleted_at": func.now()}])
+@pytest.mark.parametrize("state", ["draft", "unpublished", "published"])
+async def test_set_status_does_not_block_bulk_edits(api, database_engine, change, state):
+    payload = await start(api, database_engine)
+    client, actor = api
+    actor[0] = PUBLISHER
+    async with database_engine.begin() as conn:
+        await conn.execute(update(resources).values(publication_state=state))
+        await conn.execute(update(sets).values(**change))
+    path = await preview(client, payload)
+    assert (await client.get(path)).json()["totals"] == {"ready": 3}
+    assert (await apply(client, path)).status_code == 200
+    assert (await client.get(path)).json()["totals"] == {"changed": 3}
     undo = (await client.post(path + "/reversions", headers=headers())).json()
     assert (await client.get(BASE + "/" + undo["id"])).json()["totals"] == {"ready": 3}
 

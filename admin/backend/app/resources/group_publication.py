@@ -23,6 +23,7 @@ from app.sets.models import commands, sets
 from app.sets.service import command_receipt
 from app.sources.service import get_source
 
+INCOMPLETE_LIMIT = 200
 Kind = Literal["sources", "sets", "selections"]
 
 
@@ -38,9 +39,22 @@ class GroupPublicationChange(PublicationRequest):
     revision: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
+class IncompleteResource(BaseModel):
+    resource_id: str
+    missing: list[str]
+
+
 class GroupPublicationResult(BaseModel):
     changed: int
     target: PublicationState
+    # Defaults let receipts saved before these fields existed replay.
+    incomplete: int = Field(
+        default=0, description="Resources left unchanged because required metadata is missing"
+    )
+    incomplete_resources: list[IncompleteResource] = Field(
+        default=[],
+        description=f"Incomplete Resources and their missing fields, up to {INCOMPLETE_LIMIT} rows",
+    )
 
 
 def allowed(actor):
@@ -149,29 +163,19 @@ async def preview(engine, actor, kind, identifier):
         return summary
 
 
-async def validate_metadata(conn, ids):
+async def incomplete_resources(conn, ids):
+    """Map each Resource that cannot be published to the required fields it lacks."""
     # Read descriptive fields only on publish, in bounded batches.
     rows = await conn.stream(
         select(resources.c.id, *(resources.c[name] for name in sorted(PUBLICATION_REQUIRED)))
         .where(selected(resources.c.id, ids))
         .order_by(resources.c.id)
     )
-    invalid = 0
-    examples = []
-    async for row in rows.mappings():
-        problems = publication_problems(row)
-        if problems:
-            invalid += 1
-            if len(examples) < 3:
-                examples.append(f"{row['id']} ({', '.join(problems)})")
-    if invalid:
-        noun = "Resource needs" if invalid == 1 else "Resources need"
-        raise DomainError(
-            422,
-            "publication_incomplete",
-            f"No changes saved. {invalid} {noun} metadata corrections. Check "
-            + ", ".join(examples),
-        )
+    return {
+        row["id"]: problems
+        async for row in rows.mappings()
+        if (problems := publication_problems(row))
+    }
 
 
 async def change(engine, actor, kind, identifier, command, key, version):
@@ -208,9 +212,11 @@ async def change(engine, actor, kind, identifier, command, key, version):
             if command.restore_retired
             else [row for row in eligible if row["publication_state"] != target]
         )
+        incomplete = {}
+        if changed and target == "published":
+            incomplete = await incomplete_resources(conn, [row["id"] for row in changed])
+            changed = [row for row in changed if row["id"] not in incomplete]
         ids = [row["id"] for row in changed]
-        if ids and target == "published":
-            await validate_metadata(conn, ids)
         if ids:
             updated = (
                 update(resources)
@@ -259,6 +265,14 @@ async def change(engine, actor, kind, identifier, command, key, version):
                         for row in changed[offset : offset + 500]
                     ],
                 )
-        result = GroupPublicationResult(changed=len(changed), target=target)
+        result = GroupPublicationResult(
+            changed=len(changed),
+            target=target,
+            incomplete=len(incomplete),
+            incomplete_resources=[
+                IncompleteResource(resource_id=rid, missing=missing)
+                for rid, missing in list(incomplete.items())[:INCOMPLETE_LIMIT]
+            ],
+        )
         await conn.execute(update(commands).where(*criteria).values(response=result.model_dump()))
         return result

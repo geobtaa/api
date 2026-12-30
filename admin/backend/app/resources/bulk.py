@@ -85,8 +85,6 @@ def current_rows(source, actor, columns=(), *, lock=False):
             resources.c.set_id.label("current_set"),
             resources.c.lock_version,
             resources.c.publication_state,
-            sets.c.deleted_at.label("set_deleted_at"),
-            sets.c.status.label("set_status"),
             active_job.label("active_job"),
             resource_visible(actor).label("can_read"),
             *(resources.c[name] for name in columns),
@@ -106,12 +104,10 @@ def ineligible(row, actor):
         raise DomainError(404, "not_found", "Selection unavailable under current access")
     if row["expected"] != row["lock_version"] or row["set_id"] != row["current_set"]:
         return "conflict"
-    if row["set_status"] == "retired" or row["set_deleted_at"] is not None:
-        return "read_only"
     if row["publication_state"] == "published":
         if "resources:edit-published" not in actor.permissions:
             return "read_only"
-    elif row["publication_state"] != "draft":
+    elif row["publication_state"] not in ("draft", "unpublished"):
         return "read_only"
     if row["active_job"]:
         return "active_job"
@@ -187,7 +183,7 @@ def preview_item(row, command, actor):
                     {**row, "id": row["resource_id"]},
                     request,
                     [],
-                    allowed_states=("draft", "published"),
+                    allowed_states=("draft", "published", "unpublished"),
                     warnings=warnings,
                 )
                 # Retain provenance in the reversible snapshot, never expose it as metadata.

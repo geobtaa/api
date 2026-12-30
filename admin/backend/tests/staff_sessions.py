@@ -213,7 +213,7 @@ class Session:
         before, after = {}, {}
         for rid in self.ids:
             row = self.rows[rid]
-            if row["publication_state"] in {"draft", "published"}:
+            if row["publication_state"] != "retired":
                 before[rid] = {field: row[field]}
                 after[rid] = {field: [*row[field], value]}
         action = await self.call("POST", BULK, command, status=201)

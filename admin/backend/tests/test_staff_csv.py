@@ -879,8 +879,10 @@ async def test_csv_publication_preserves_suppression_and_managing_set(
             "ID,Title,Publication State\neditor/test,Edited,published\nnew,New,draft",
             set_id=scope["set_id"],
         )
-        assert restricted["ready"] == 0
-        assert all("retired" in str(row["errors"]) for row in restricted["items"])
+        # Existing Resources stay editable. New ones need a Set that is not retired.
+        edited, new = restricted["items"]
+        assert edited["outcome"] == "update" and not edited["errors"]
+        assert new["outcome"] == "invalid" and "retired" in str(new["errors"])
     actors[0] = replace(actors[0], set_ids=frozenset())
     # Explicit Set scope returns 404 before an inaccessible receipt can be read.
     await apply(client, RESOURCE, body, key, status=403 if deleted else 404)
@@ -945,9 +947,12 @@ async def test_resource_spreadsheet_reports_restrictions_without_exposing_hidden
             update(sets).where(sets.c.set_id == scope["set_id"]).values(status="retired")
         )
     actors[0] = replace(staff, permissions=staff.permissions | {"resources:edit-published"})
-    _, retired = await preview(client, RESOURCE, None, source)
-    assert "retired" in str(retired["items"][0]["errors"])
-    assert retired["ready"] == 0
+    body, retired = await preview(client, RESOURCE, None, source)
+    assert retired["ready"] == 1, retired
+    # Applying and replaying the receipt need no extra grant for the retired Set.
+    key = uuid4()
+    saved = await apply(client, RESOURCE, body, key)
+    assert await apply(client, RESOURCE, body, key) == saved
 
 
 async def test_default_resource_import_respects_create_and_update_grants(api):
@@ -1168,13 +1173,13 @@ async def test_csv_clears_and_assigns_sets_without_routine_gates(api, database_e
     await apply(client, RESOURCE, body)
     async with database_engine.connect() as db:
         assert await db.scalar(select(resources.c.set_id)) == target["set_id"]
-    # Metadata edits inside a retired Set stay read-only.
+    # Metadata is editable while moving out of a retired Set or staying in it.
     _, edit = await preview(
         client, RESOURCE, None, f"ID,Title,Set ID\neditor/test,Edited,{scope['set_id']}"
     )
     assert edit["ready"] == 1, edit["items"][0]
-    _, stuck = await preview(client, RESOURCE, None, "ID,Title,Set ID\neditor/test,Edited,")
-    assert stuck["ready"] == 0
+    _, stay = await preview(client, RESOURCE, None, "ID,Title,Set ID\neditor/test,Edited,")
+    assert stay["ready"] == 1, stay["items"][0]
 
 
 async def test_csv_assigns_intake_and_publishes_in_one_revision(api, database_engine):

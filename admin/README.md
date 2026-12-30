@@ -28,7 +28,8 @@ to target the full search across pages. Check the selected count beside
 **Bulk Actions** before choosing a command. **Bulk edit history** in the
 header opens previous metadata edits and previews.
 
-Publishing checks required descriptive metadata. Staff may correct published
+Publishing checks required descriptive metadata. Bulk publication publishes the
+complete Resources and lists what the others are missing. Staff may correct published
 legacy records with missing fields if they preserve every populated required
 field. They can also unpublish those records before correcting them.
 

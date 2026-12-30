@@ -219,7 +219,6 @@ def resource_query():
     return select(
         resources,
         sets.c.title.label("set_title"),
-        sets.c.status.label("set_status"),
         func.coalesce(sets.c.source_id, resources.c.standalone_source_id).label("source_id"),
         sets.c.deleted_at.is_not(None).label("set_deleted"),
     ).outerjoin(sets, resources.c.set_id == sets.c.set_id)
@@ -264,7 +263,6 @@ async def serialize(connection, actor, rows):
         "legacy_source_id",
         "set_id",
         "set_title",
-        "set_status",
         "set_deleted",
         "lock_version",
         "created_at",
@@ -395,7 +393,6 @@ async def detail(engine, actor, identifier, connection=None):
             .mappings()
             .all()
         )
-        set_status = row["set_status"]
         projection = None
         if row["publication_state"] in get_args(PublicationState):
             result = (
@@ -427,8 +424,7 @@ async def detail(engine, actor, identifier, connection=None):
                     row["publication_state"] == "published"
                     and "resources:edit-published" in actor.permissions
                 )
-            )
-            and set_status != "retired",
+            ),
             "distributions": [dict(link) for link in links],
             "source_record": source["source_record"] if source is not None else None,
             "import_warnings": source["warnings"] if source is not None else [],

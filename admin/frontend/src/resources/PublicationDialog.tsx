@@ -71,7 +71,9 @@ export function PublicationDialog({
               <dt>
                 {target === 'restore'
                   ? 'Retired Resources to restore'
-                  : 'Will change'}
+                  : target === 'published'
+                    ? 'Will publish if complete'
+                    : 'Will change'}
               </dt>
               <dd>{affected.toLocaleString()}</dd>
             </div>
@@ -114,7 +116,7 @@ export function PublicationDialog({
           {target === 'restore'
             ? 'Only retired Resources will return to Draft. Anyone with a direct link can view them again. They stay out of ordinary Geoportal search.'
             : target === 'published'
-              ? 'Published Resources appear in Geoportal search unless suppressed. Access rights stay the same.'
+              ? 'Published Resources appear in Geoportal search unless suppressed. Access rights stay the same. Resources missing required metadata stay unchanged and are listed afterward.'
               : 'These Resources will be hidden from Geoportal search. Anyone with a direct link can still view them.'}
         </p>
       </div>

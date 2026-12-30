@@ -157,3 +157,44 @@ it('offers only restoration when every Resource in a Set is retired', async () =
     revision: 'one',
   });
 });
+
+it('publishes complete Resources and lists what the others are missing', async () => {
+  const json = (body: unknown) => new Response(JSON.stringify(body));
+  const summary = (counts: object, revision: string) =>
+    json({
+      counts,
+      excluded: 0,
+      restorable: 0,
+      exclusion_reasons: {},
+      revision,
+    });
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(summary({ draft: 5 }, 'one'))
+      .mockResolvedValueOnce(
+        json({
+          changed: 2,
+          target: 'published',
+          incomplete: 3,
+          incomplete_resources: [
+            { resource_id: 'map-1', missing: ['Resource Class'] },
+            { resource_id: 'map-2', missing: ['Title', 'Resource Class'] },
+          ],
+        })
+      )
+      .mockResolvedValueOnce(summary({ draft: 3, published: 2 }, 'two'))
+  );
+  render(<GroupPublication scope="Resources" url="/sets/maps/publication" />);
+  fireEvent.change(await screen.findByRole('combobox'), {
+    target: { value: 'published' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Publish (5)' }));
+  expect(screen.getByRole('dialog')).toHaveTextContent('listed afterward');
+  fireEvent.click(screen.getByRole('button', { name: 'Publish 5 Resources' }));
+  expect(await screen.findByText(/2 Resources published/)).toHaveTextContent(
+    '3 Resources not published. Add the missing metadata, then publish again: map-1 (Resource Class); map-2 (Title, Resource Class); and 1 more.'
+  );
+  expect(await screen.findByText(/3 draft/)).toBeVisible();
+});

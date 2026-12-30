@@ -3,6 +3,7 @@ import { request } from '../api';
 import { resourceApiPath } from '../urlIds';
 import type { ResourceDetailData } from './ResourceEditor';
 import type { Resource } from './ResourcePages';
+import { plural } from './resourceSet';
 
 export const publicationActions = {
   draft: 'Move to draft',
@@ -55,7 +56,30 @@ export type PublicationSummary = {
   exclusion_reasons: Record<string, number>;
   revision: string;
 };
-type Result = { target: PublicationState; changed: number };
+type Result = {
+  target: PublicationState;
+  changed: number;
+  incomplete?: number;
+  incomplete_resources?: { resource_id: string; missing: string[] }[];
+};
+
+/** Report the change, then name every Resource that still needs metadata. */
+export function describePublication(result: Result, action: PublicationAction) {
+  const parts = [`${plural(result.changed)} ${publicationVerb(action)}.`];
+  if (result.changed) parts.push('Geoportal refresh queued.');
+  if (result.incomplete) {
+    const rows = result.incomplete_resources ?? [];
+    const listed = rows
+      .map((row) => `${row.resource_id} (${row.missing.join(', ')})`)
+      .join('; ');
+    const hidden = result.incomplete - rows.length;
+    const more = hidden > 0 ? `; and ${hidden.toLocaleString()} more` : '';
+    parts.push(
+      `${plural(result.incomplete)} not published. Add the missing metadata, then publish again: ${listed}${more}.`
+    );
+  }
+  return parts.join(' ');
+}
 
 export function excludedLabel(summary: PublicationSummary) {
   return summary.restorable === summary.excluded && summary.excluded > 0
@@ -91,11 +115,7 @@ export function useGroupPublicationChange() {
       },
       body,
     });
-    const message =
-      result.changed.toLocaleString() +
-      (result.changed === 1 ? ' Resource' : ' Resources') +
-      ` ${publicationVerb(target)}. Geoportal refresh queued.`;
     receipt.current = null;
-    return message;
+    return describePublication(result, target);
   };
 }

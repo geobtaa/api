@@ -401,9 +401,9 @@ function Review({ id }: { id: string }) {
             ))}
             {data.totals.read_only > 0 && (
               <p className={ui.notice}>
-                Read-only Resources are skipped. Check permissions, publication
-                state and managing Set. Published Resources must retain required
-                metadata.
+                Read-only Resources are skipped. Check your permissions and each
+                publication state. Restore retired Resources to Draft before
+                editing. Published Resources must retain required metadata.
               </p>
             )}
             <ActionControls

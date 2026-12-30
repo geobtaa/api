@@ -236,10 +236,7 @@ async def edit(
         row = (
             (
                 await connection.execute(
-                    select(
-                        resources,
-                        sets.c.status.label("set_status"),
-                    )
+                    select(resources)
                     .outerjoin(sets, resources.c.set_id == sets.c.set_id)
                     .where(
                         resources.c.id == identifier,
@@ -259,11 +256,11 @@ async def edit(
                 raise DomainError(
                     403, "permission_denied", "Published Resource editing permission required"
                 )
-            if row["publication_state"] != "published" or row["set_status"] == "retired":
+            if row["publication_state"] != "published":
                 raise DomainError(
                     409,
                     "read_only",
-                    "Choose a published Resource outside retired Sets",
+                    "Choose a published Resource",
                 )
             actor_id = await actor_identity(connection, actor)
             preview_operation = f"published-preview:{identifier}"
@@ -340,8 +337,6 @@ async def edit(
                 warnings=warnings,
             )
             if command.access_links is not None:
-                if row["set_status"] == "retired":
-                    raise DomainError(409, "read_only", "Restore the retired Set before editing")
                 saved_access = (
                     (
                         await connection.execute(
@@ -546,8 +541,6 @@ def prepare_changes(
             )
         if [dict(item) for item in old] == links:
             links = None
-    if row["set_status"] == "retired" and (values or links is not None):
-        raise DomainError(409, "read_only", "Restore the retired Set before editing metadata.")
     if not values and links is None and not allow_no_changes:
         raise DomainError(422, "no_changes", "No changed values to save")
     return values, links
