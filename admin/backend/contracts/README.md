@@ -22,3 +22,15 @@ Provider, License and B1G Language in its required list. GEOMG excludes these
 from publication checks in `app/resources/validation.py`. It is not a complete
 JSON Schema/publication validator. Incomplete legacy metadata may be saved as a
 draft with evidence; it is not certified for public delivery.
+
+## Standard Resource CSV
+
+[`resource_csv.json`](resource_csv.json) is the GEOMG export schema. Its
+ordered fields form an independent check on the output of the Resource
+profile and PostgreSQL exporter. A field with a `separator` contains a list
+of the stated type. A required field must have a value in every data row.
+All headers are present even in an empty export.
+
+Run the [local validator](../../../docs/backend/geomg_publication.md#validate-a-resource-csv-export)
+on a downloaded CSV. The tests also check the format against generated
+templates and exports. This schema does not set publication requirements.

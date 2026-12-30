@@ -28,6 +28,8 @@ def pipe_cell(column):
         (
             or_(
                 joined == r"\0",
+                # Distinguish literal bracketed text from legacy JSON array cells.
+                joined.op("~")(r"^[[:space:]]*\["),
                 joined.op("~")(r'(^|\|)("|[[:space:]]*(\||$))|[\r\n]'),
                 func.array_to_string(column, "").contains("|", autoescape=True),
             ),

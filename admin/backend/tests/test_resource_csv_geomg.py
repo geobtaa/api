@@ -12,6 +12,7 @@ from test_resource_editor import seed
 from test_resources import BASE
 from test_resources import api as resource_api
 
+from app.resources.csv_schema import validate_export
 from app.url_ids import encode_id
 
 api = resource_api
@@ -78,6 +79,7 @@ async def test_primary_import_evidence_and_copy_roundtrip(api):
         [],
         ["A|B", "C"],
         ["[literal]"],
+        ['["one literal value"]'],
         ['"quoted"', "line\nbreak", "A|B", "C"],
         [r"\0"],
         [""],
@@ -98,6 +100,7 @@ async def test_lossless_friendly_lists(api, values, format):
     ).status_code == 200
     exported = await client.get(BASE + "/csv/export", params={"format": format})
     if format == "labels":
+        assert validate_export(io.StringIO(exported.text)) == 1
         (row,) = csv.DictReader(io.StringIO(exported.text))
         assert row["Description"] != json.dumps(values)
         if values == ["A|B", "C"]:
@@ -115,6 +118,7 @@ async def test_standard_export_matches_template_and_preserves_repeated_fields(ap
     await import_sheet(client, source)
     exported = await client.get(BASE + "/csv/export")
     (row,) = csv.DictReader(io.StringIO(exported.text))
+    assert validate_export(io.StringIO(exported.text)) == 1
     assert row["Resource Class"] == "Maps|Datasets"
     assert row["Index Year"] == "1898|1899"
     assert row["Spatial Resolution as Text"] == "30 meters per pixel"

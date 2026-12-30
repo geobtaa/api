@@ -14,6 +14,7 @@ from test_resources import api as resource_api
 
 from app.resources.csv_format import spreadsheet_date
 from app.resources.csv_io import CsvRequest, columns, parse
+from app.resources.csv_schema import validate_export
 from app.resources.models import resources
 from app.sets.models import commands
 from app.url_ids import encode_id
@@ -56,6 +57,8 @@ async def test_csv_round_trip_selective_updates_and_retry(api, database_engine):
     assert rows[0]["Title"] == "Original title"
     assert "dct_title_s" not in rows[0] and "Distributions" not in rows[0]
     template = await client.get(BASE + "/csv/template")
+    assert validate_export(io.StringIO(template.text)) == 0
+    assert validate_export(io.StringIO(exported.text)) == 1
     assert next(csv.reader(io.StringIO(template.text))) == list(rows[0])
     body, plan = await preview(client, scope, exported.text)
     assert plan["items"][0]["outcome"] == "unchanged"
@@ -455,6 +458,7 @@ async def test_ten_thousand_row_create_update_export(api, database_engine):
     print("EXPORT_BENCHMARK " + json.dumps(timings))
     exported = await client.get(BASE + "/csv/export", params={"q": "large-"})
     rows = list(csv.DictReader(io.StringIO(exported.text)))
+    assert validate_export(io.StringIO(exported.text)) == 10_000
     assert len(rows) == 10_000 and "lock_version" not in rows[0]
     assert all(row["Institutional Holdings"] == "Updated provider" for row in rows)
     friendly = await client.get(BASE + "/csv/export", params={"q": "large-", "format": "geomg"})

@@ -17,6 +17,7 @@ from test_staff_csv import api as resource_api
 
 from app.identity.local_schemas import CATALOG_EDITOR_PERMISSIONS
 from app.resources import csv_io, editor
+from app.resources.csv_schema import validate_export
 from app.resources.models import resources
 from app.resources.preview import record
 from app.resources.profile import EDITABLE, PROFILE
@@ -278,6 +279,7 @@ async def test_profile_csv_examples_survive_reimport_and_a_second_edit(api, data
     async def export_row():
         response = await client.get(RESOURCE + "/export", params={"ids": fields["ID"]})
         assert response.status_code == 200
+        assert validate_export(io.StringIO(response.text)) == 1
         (row,) = csv.DictReader(io.StringIO(response.text))
         assert list(row) == [*fields, "CSV Encoding"]
         return row

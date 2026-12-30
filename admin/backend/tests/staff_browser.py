@@ -12,6 +12,7 @@ from staff_catalog import catalog, verify
 from test_managing_sets import api as set_api
 
 from app.identity.local_schemas import CATALOG_EDITOR_PERMISSIONS
+from app.resources.csv_schema import validate_export
 from app.resources.profile import EDITABLE, PROFILE, SECTIONS
 
 pytest_plugins = ("browser_support",)
@@ -35,6 +36,8 @@ async def export(page, name, ids, expected):
         await page.get_by_role("link", name=name).click()
     path = await (await download.value).path()
     with path.open(encoding="utf-8-sig", newline="") as file:
+        assert validate_export(file) == len(ids)
+        file.seek(0)
         rows = list(csv.DictReader(file))
     for row in rows:
         record = expected[row["ID"]]

@@ -174,6 +174,9 @@ When a request is rejected, explain why and what the staff member can do.
 - Write one value as plain text and separate multiple values with a pipe
   (`Maps|Datasets` or `1898|1899`). Keep JSON array brackets out of standard
   Resource CSVs. Preserve compatibility with older exports on import.
+- Validate generated standard CSVs against the
+  [export schema](admin/backend/contracts/resource_csv.json). Keep partial
+  imports flexible. See [local validation](docs/backend/geomg_publication.md#validate-a-resource-csv-export).
 
 ---
 
