@@ -23,6 +23,12 @@ When the publisher's `info.json` expands that slash, the viewer keeps the
 requested encoding for image tiles and Downloads links. See
 [viewer issue #3](https://github.com/geobtaa/ogm-viewer/issues/3) for a live example.
 
+The public Resource page and standalone viewer use the same preview references.
+They accept a URL, a labeled link, or a list of links. The viewer receives
+the first usable URL for each single-link protocol. WMS and WMTS also need
+a layer identifier. Downloads retain their labels and order. The adapter
+leaves the stored record unchanged.
+
 Records with multiple PMTiles archives show one preview tab per archive, in metadata order. See [viewer issue #7](https://github.com/geobtaa/ogm-viewer/issues/7).
 
 Upstream v1.8.0 adds explicit view bounds, keeps map popups in view, and resolves

@@ -173,9 +173,40 @@ async def test_inbox_manifest_retry_and_same_name_download(
     response = await client.get(public, follow_redirects=False)
     assert response.status_code == 307
     assert requests.get(response.headers["location"], timeout=5).content == north
+    for interval, start, end in [
+        ("0-16383", 0, len(north)),
+        ("1-4", 1, 5),
+        ("5-", 5, len(north)),
+        ("-5", len(north) - 5, len(north)),
+    ]:
+        redirect = await client.get(
+            public, headers={"Range": f"bytes={interval}"}, follow_redirects=False
+        )
+        assert redirect.status_code == 307
+        assert redirect.headers["location"] == f"./{keys[0]}/bytes/{start}-{end - 1}"
+        # Safari can omit the header after a redirect. The target still serves only this slice.
+        target = public + f"/bytes/{start}-{end - 1}"
+        partial = await client.get(target)
+        assert partial.status_code == 206
+        assert partial.content == north[start:end]
+        assert partial.headers["content-length"] == str(end - start)
+        assert partial.headers["accept-ranges"] == "bytes"
+        assert partial.headers["content-range"] == f"bytes {start}-{end - 1}/{len(north)}"
+        assert partial.headers["content-type"] == "application/octet-stream"
+        assert partial.headers["content-disposition"].startswith("attachment")
+    followed = await client.get(public, headers={"Range": "bytes=2-5"}, follow_redirects=True)
+    assert followed.status_code == 206
+    assert followed.content == north[2:6]
+    assert (await client.get(public + "/bytes/100-200")).status_code == 416
+    for invalid in ["bytes=55-", "bytes=-0", "bytes=4-2", "bytes=0-1,4-5", "bytes=-"]:
+        unsatisfied = await client.get(public, headers={"Range": invalid})
+        assert unsatisfied.status_code == 416
+        assert unsatisfied.headers["content-range"] == f"bytes */{len(north)}"
     async with database_engine.begin() as conn:
         await conn.execute(update(resources).values(dct_accessRights_s="Restricted"))
     assert (await client.get(public)).status_code == 404
+    assert (await client.get(public, headers={"Range": "bytes=0-1"})).status_code == 404
+    assert (await client.get(target)).status_code == 404
     async with database_engine.begin() as conn:
         await conn.execute(update(resources).values(dct_accessRights_s="Public"))
     actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
@@ -184,6 +215,8 @@ async def test_inbox_manifest_retry_and_same_name_download(
         await client.patch(BASE + "/" + str(keys[0]), json=cmd, headers=headers())
     ).status_code == 200
     assert (await client.get(public)).status_code == 404
+    assert (await client.get(public, headers={"Range": "bytes=0-1"})).status_code == 404
+    assert (await client.get(target)).status_code == 404
     await cleanup.purge_removed(database_engine, 1)
     assert requests.get(north_url, timeout=5).content == north
     await cleanup.purge_removed(database_engine, 0)
