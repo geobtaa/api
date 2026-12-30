@@ -274,27 +274,28 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
       <h1>{labels[entity]} CSV import</h1>
       <p className={ui.intro}>
         {links
-          ? 'Upload one link per row. Add links keeps existing links in order. Replace links uses the complete ordered list in your file for each included Resource.'
+          ? 'Upload one link per row. The label column is optional. Add links keeps existing links in order. Replace links uses the complete ordered list in your file for each included Resource.'
           : resourceScope
             ? 'Use field labels such as ID and Title. Include an ID for each Resource. Title and Resource Class are required to publish. Matching IDs update existing Resources. Older files can overwrite newer edits. Omitted columns keep their current values. An empty editable metadata cell clears that field on update. Separate multiple values with a pipe, as in Maps|Datasets or 1898|1899. Use YYYY-YYYY for each Date Range.'
-            : 'Use stable IDs to create records. To update records, edit a current export and keep its lock_version column.'}
+            : 'Use stable IDs to create records. To update records, include the ID and the fields to change. An optional lock_version checks for edits since export.'}
         {!resourceScope &&
           ' Blank cells preserve stored values. Use a companion __clear column with true to clear a field.'}
       </p>
       {entity === 'resources' && (
         <p className={ui.intro}>
           Choose <strong>All accessible Resources</strong> to update across
-          Sets. Selecting a Set limits updates and moves to that Set and places
-          new Resources there. To move an existing Resource, enter the
-          destination <strong>Set ID</strong> in the CSV, or <code>(none)</code>{' '}
-          to make it standalone. A blank Set ID keeps the current assignment.
-          Clearing a Set keeps its Source. Enter a standalone Source ID to
-          assign it or (none) to clear it. New Resource IDs may contain letters,
-          digits, hyphens and underscores. Keep existing IDs on update. Use{' '}
-          <strong>Publication State</strong> to set draft, published or
-          unpublished. Leave it blank to keep the current state or create a
-          draft. A Set is optional in all three states. Restore retired
-          Resources to draft before publishing.
+          Sets. For new Resources, enter a Set ID on each row or leave it blank
+          for a standalone Resource. Selecting a Set limits updates and moves to
+          that Set and places new Resources there. To move an existing Resource,
+          enter the destination <strong>Set ID</strong> in the CSV, or{' '}
+          <code>(none)</code> to make it standalone. A blank Set ID keeps the
+          current assignment. Clearing a Set keeps its Source. Enter a
+          standalone Source ID to assign it or (none) to clear it. New Resource
+          IDs may contain letters, digits, hyphens and underscores. Keep
+          existing IDs on update. Use <strong>Publication State</strong> to set
+          draft, published or unpublished. Leave it blank to keep the current
+          state or create a draft. A Set is optional in all three states.
+          Restore retired Resources to draft before publishing.
         </p>
       )}
       <div className="mb-4 flex flex-wrap gap-3">
@@ -391,13 +392,12 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
                     Set ID {managingSet}
                   </option>
                 )}
-              {sets
-                .filter((item) => item.status !== 'retired')
-                .map((item) => (
-                  <option key={item.set_id} value={item.set_id}>
-                    {item.title}
-                  </option>
-                ))}
+              {sets.map((item) => (
+                <option key={item.set_id} value={item.set_id}>
+                  {item.title}
+                  {item.status === 'retired' && ' (retired)'}
+                </option>
+              ))}
             </SelectControl>
           </label>
         )}

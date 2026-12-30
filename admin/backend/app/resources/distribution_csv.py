@@ -1,4 +1,4 @@
-"""Read the four-column GEOMG Distribution exchange, grouped in file order."""
+"""Read the GEOMG Distribution exchange, grouped in file order."""
 
 import csv
 import io
@@ -24,18 +24,19 @@ def parse(source):
     groups = {}
     try:
         names = reader.fieldnames or []
-        if sorted(names) not in [sorted(COLUMNS), sorted((*COLUMNS, "_csv_encoding"))]:
+        if len(names) != len(set(names)) or not set(COLUMNS[:3]) <= set(names) <= {
+            *COLUMNS,
+            "_csv_encoding",
+        }:
             raise ValueError("Use the Distribution template: " + ", ".join(COLUMNS))
         for number, cells in enumerate(reader, 1):
             if cells.get("_csv_encoding") == "apostrophe-v1":
                 cells = {
                     k: v.removeprefix("'") if isinstance(v, str) else v for k, v in cells.items()
                 }
-            identifier = cells["friendlier_id"]
-            if not identifier or not identifier.strip():
-                raise ValueError(f"Row {number}: supply a Resource ID before previewing this file")
+            identifier = cells["friendlier_id"] or ""
             row = groups.setdefault(
-                identifier,
+                identifier if identifier.strip() else number,
                 dict(
                     row=number,
                     resource_id=identifier,
@@ -48,7 +49,9 @@ def parse(source):
             )
             row["input_rows"].append(number)
             type_id = TYPE_IDS.get(cells["reference_type"])
-            if None in cells or None in cells.values():
+            if not identifier.strip():
+                row["errors"].append(f"Row {number}: supply a Resource ID in friendlier_id")
+            elif None in cells or None in cells.values():
                 row["errors"].append(f"Row {number}: cell count does not match the template")
             elif cells.get("_csv_encoding", "") not in {"", "apostrophe-v1"}:
                 row["errors"].append(f"Row {number}: unsupported CSV encoding")
@@ -59,7 +62,7 @@ def parse(source):
                     link = DistributionEdit(
                         distribution_type_id=type_id,
                         url=cells["distribution_url"],
-                        label=cells["label"] or None,
+                        label=cells.get("label") or None,
                     )
                     row["distributions"].append(link.model_dump())
                 except ValueError as exc:

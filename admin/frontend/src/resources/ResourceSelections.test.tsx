@@ -30,7 +30,7 @@ function SelectionToolbar({
 }: {
   selected?: string[];
   total?: number;
-  onPublished?: (message: string) => void;
+  onPublished?: (message: React.ReactNode) => void;
   onDelete?: () => void;
 }) {
   const [saved, save] = useState<SavedSelection | null>(null);

@@ -3,6 +3,12 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { WorkflowCatalogPage } from './WorkflowCatalogPage';
 import { workflowCatalogUrl } from './catalog';
 
+const admin = {
+  ok: true,
+  json: async () => ({
+    actor: { kind: 'user', permissions: ['identity:manage'], set_ids: null },
+  }),
+};
 const used = {
   workflow_id: 'used',
   label: 'Seeded workflow',
@@ -17,6 +23,7 @@ afterEach(() => vi.unstubAllGlobals());
 it('manages entries by immutable ID and explains when a Set prevents deletion', async () => {
   const entries = [used];
   const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+    if (_url.endsWith('/session')) return admin;
     let result;
     const fields = JSON.parse(String(init?.body || '{}'));
     if (init?.method === 'POST') {
@@ -99,6 +106,7 @@ it('reuses the submission key after a lost response and rotates it for a changed
   vi.stubGlobal(
     'fetch',
     vi.fn(async (_url: string, init?: RequestInit) => {
+      if (_url.endsWith('/session')) return admin;
       if (init?.method === 'POST') {
         keys.push(new Headers(init.headers).get('Idempotency-Key')!);
         throw new Error('Lost response');
@@ -136,7 +144,9 @@ it('identifies the selected workflow when two entries share a label', async () =
   }));
   vi.stubGlobal(
     'fetch',
-    vi.fn(async () => ({ ok: true, json: async () => entries }))
+    vi.fn(async (url: string) =>
+      url.endsWith('/session') ? admin : { ok: true, json: async () => entries }
+    )
   );
   render(<WorkflowCatalogPage />);
   const row = await screen.findByRole('row', { name: /maps-west/ });
@@ -144,4 +154,21 @@ it('identifies the selected workflow when two entries share a label', async () =
   expect(screen.getByRole('heading', { name: 'Delete Maps?' })).toBeVisible();
   expect(screen.getByText('maps-west', { selector: 'code' })).toBeVisible();
   expect(screen.queryByText('maps-east')).toBeNull();
+});
+
+it('reads the catalog without requesting management access for catalog staff', async () => {
+  const fetch = vi.fn(async (url: string) => ({
+    ok: true,
+    json: async () =>
+      url.endsWith('/session')
+        ? { actor: { kind: 'user', permissions: ['sets:read'], set_ids: null } }
+        : [used],
+  }));
+  vi.stubGlobal('fetch', fetch);
+  render(<WorkflowCatalogPage />);
+  expect(await screen.findByText('Seeded workflow')).toBeVisible();
+  expect(screen.queryByRole('button')).toBeNull();
+  expect(fetch.mock.calls.some(([url]) => url.includes('/management'))).toBe(
+    false
+  );
 });

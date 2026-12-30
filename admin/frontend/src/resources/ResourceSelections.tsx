@@ -42,7 +42,7 @@ export function SaveSelection({
   total: number;
   bulk?: boolean;
   selected?: string[];
-  onPublished: (text: string) => void;
+  onPublished: (text: React.ReactNode) => void;
 }) {
   const retry = useRef<{ body: string; key: string } | null>(null);
   const [error, setError] = useState('');

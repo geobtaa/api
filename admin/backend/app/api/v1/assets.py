@@ -60,14 +60,8 @@ async def inventory(
 )
 async def options(actor: Staff, database: Database, resource_id: str | None = None):
     service.scope(actor)
-    rollout = service.allowed_sets()
     writable = service.WRITE.issubset(actor.permissions)
-    personal = writable and "*" in rollout
-    allowed = rollout if writable else set()
-    if personal:
-        allowed = actor.set_ids
-    elif actor.set_ids is not None:
-        allowed = allowed.intersection(actor.set_ids)
+    allowed = actor.set_ids if writable else set()
     async with database.connect() as conn:
         result = await conn.execute(
             text("""SELECT set_id,title,deleted_at FROM sets
@@ -86,16 +80,14 @@ async def options(actor: Staff, database: Database, resource_id: str | None = No
                     raise
         return {
             "can_attach": can_attach,
-            "personal_inbox": personal,
-            "writes_enabled": bool(rollout),
+            "personal_inbox": writable,
+            "writes_enabled": storage.limit() > 0,
             "max_upload_bytes": storage.limit(),
-            "download_results": "jobs:artifacts:read" in actor.permissions,
+            "download_results": writable,
             "sets": sets,
             "deleted_inbox_set_ids": [row.set_id for row in rows if row.deleted_at is not None],
             "types": list(service.TYPES),
-            "manifest": bool(sets)
-            and os.getenv("ASSET_MANIFEST_ENABLED", "").lower() == "true"
-            and manifests.REQUIRED.issubset(actor.permissions),
+            "manifest": writable and os.getenv("ASSET_MANIFEST_ENABLED", "").lower() == "true",
         }
 
 
@@ -112,11 +104,9 @@ async def begin_upload(cmd: Upload, actor: Staff, database: Database, key: Reque
             set_id = parent["set_id"]
             if cmd.set_id is not None and cmd.set_id != set_id:
                 raise DomainError(422, "invalid_set", "The inbox must match the Resource")
-        elif cmd.set_id is not None or "*" in service.allowed_sets():
+        else:
             set_id = cmd.set_id
             await service.write_set(conn, actor, set_id)
-        else:
-            raise DomainError(422, "missing_destination", "Choose a Resource or a private inbox")
         if cmd.byte_count > storage.limit():
             raise DomainError(422, "invalid_size", "File exceeds the configured limit")
         subject = await actor_identity(conn, actor)

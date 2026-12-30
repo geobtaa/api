@@ -61,9 +61,8 @@ async def test_state_transitions_retired_discovery_and_edit_guards(api, database
     assert (await client.get(BASE, params={"status": "all"})).json()["total"] == 0
     actor[0] = privileged
     assert (await client.get(BASE, params={"status": "retired"})).json()["total"] == 1
-    assert (
-        await client.patch(path, headers=headers(), json={"lock_version": 4, "title": "X"})
-    ).status_code == 409
+    edited = await client.patch(path, headers=headers(), json={"lock_version": 4, "title": "X"})
+    assert edited.status_code == 200 and edited.json()["status"] == "retired"
     assert (
         await client.post(
             "/api/v1/admin/tasks",
@@ -91,13 +90,13 @@ async def test_state_transitions_retired_discovery_and_edit_guards(api, database
         await client.put(path + "/state", headers=headers(), json=change("active", 4))
     ).status_code == 409
     assert (
-        await client.put(path + "/state", headers=headers(), json=change("inactive", 4))
+        await client.put(path + "/state", headers=headers(), json=change("inactive", 5))
     ).status_code == 200
     assert (await client.get(BASE)).json()["items"][0]["status"] == "inactive"
     events = (await client.get(path + "/activity")).json()["items"]
     assert events[0]["action"] == "set.restored" and events[0]["reason"] is None
     async with database_engine.connect() as connection:
-        assert await connection.scalar(select(func.count()).select_from(activity)) == 5
+        assert await connection.scalar(select(func.count()).select_from(activity)) == 6
     actor[0] = replace(actor[0], permissions=actor[0].permissions - {"sets:retired-read"})
     assert (await client.get(BASE, params={"status": "retired"})).status_code == 403
     assert "retired" not in (await client.get("/api/v1/admin/contracts/sets")).json()["states"]
@@ -180,13 +179,13 @@ async def test_retirement_rechecks_tasks_created_after_preview(api):
     )
     assert task.status_code == 201, task.text
     preview = (await client.get(path + "/state-preview?target=retired")).json()
-    assert preview["open_tasks"] == 1 and not preview["can_proceed"]
+    assert preview["open_tasks"] == 1 and preview["can_proceed"]
     result = await client.put(path + "/state", headers=headers(), json=change("retired"))
-    assert result.status_code == 409 and result.json()["detail"]["code"] == "open_tasks"
-    assert (await client.get(path)).json()["lock_version"] == 1
+    assert result.status_code == 200 and result.json()["status"] == "retired"
+    assert (await client.get(path)).json()["lock_version"] == 2
 
 
-async def test_concurrent_state_and_task_creation_cannot_retire_unfinished_work(api):
+async def test_concurrent_state_change_serializes_task_creation(api):
     client, _, item, path = await setup(api)
     retire, task = await asyncio.gather(
         client.put(path + "/state", headers=headers(), json=change("retired")),
@@ -201,7 +200,7 @@ async def test_concurrent_state_and_task_creation_cannot_retire_unfinished_work(
             },
         ),
     )
-    assert (retire.status_code, task.status_code) in {(200, 409), (409, 201)}
+    assert (retire.status_code, task.status_code) in {(200, 409), (200, 201)}
 
 
 async def test_concurrent_state_replay_and_changed_body(api, database_engine):

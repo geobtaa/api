@@ -29,6 +29,7 @@ export async function saveResourceSet(
 }
 
 export type GroupAssociationResult = {
+  report_url?: string;
   target_set_id: string | null;
   changed: number;
   unchanged: number;

@@ -50,8 +50,6 @@ def authorize_import(actor, *, unassigned=False):
 
 async def plan(connection, actor, command: ImportRequest):
     scope = await get_set(connection, actor, command.set_id)
-    if scope.status == "retired":
-        raise DomainError(409, "retired", "Choose a non-retired Set")
     ids = [row.get("id") for row in command.records if isinstance(row.get("id"), str)]
     existing = set(
         (await connection.execute(select(resources.c.id).where(resources.c.id.in_(ids)))).scalars()

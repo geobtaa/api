@@ -11,7 +11,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from app.activity import activity
 from app.domain import DomainError
 from app.identity.actors import actor_identity
-from app.resources import selections
+from app.resources import exclusion_reports, selections
 from app.resources.editor import can_bulk_edit, publication_problems
 from app.resources.models import projection_requests, resources
 from app.resources.schemas import PublicationRequest, PublicationState
@@ -19,11 +19,10 @@ from app.resources.search import resource_visible
 from app.resources.selection_models import selection_items
 from app.resources.service import can_change_publication, digest, publication_options
 from app.resources.validation import PUBLICATION_REQUIRED
-from app.sets.models import commands, sets
-from app.sets.service import command_receipt
+from app.sets.models import sets
+from app.sets.service import command_receipt, set_scope
 from app.sources.service import get_source
 
-INCOMPLETE_LIMIT = 200
 Kind = Literal["sources", "sets", "selections"]
 
 
@@ -53,8 +52,9 @@ class GroupPublicationResult(BaseModel):
     )
     incomplete_resources: list[IncompleteResource] = Field(
         default=[],
-        description=f"Incomplete Resources and their missing fields, up to {INCOMPLETE_LIMIT} rows",
+        description="Sample of incomplete Resources and their missing fields",
     )
+    report_url: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 def allowed(actor):
@@ -83,18 +83,16 @@ async def plan(conn, actor, kind: Kind, identifier, *, lock=False):
     else:
         owner = sets.c.set_id == identifier
     query = select(sets.c.set_id).where(owner).order_by(sets.c.set_id)
-    # Selections keep their exact Resources even when a managing Set was deleted.
-    if kind != "selections":
+    # A Source retains its accessible Resources even if a managing Set was deleted.
+    if kind == "sources":
+        query = query.where(set_scope(actor))
+    elif kind == "sets":
         query = query.where(sets.c.deleted_at.is_(None))
     managers = list(await conn.scalars(query.with_for_update() if lock else query))
     if kind == "sets" and (
         not managers or actor.set_ids is not None and identifier not in actor.set_ids
     ):
         raise DomainError(404, "not_found", "Set not found")
-    if actor.set_ids is not None and not set(managers) <= actor.set_ids:
-        raise DomainError(
-            403, "permission_denied", "Access to every Set in this Source is required"
-        )
 
     query = (
         select(
@@ -116,8 +114,9 @@ async def plan(conn, actor, kind: Kind, identifier, *, lock=False):
         )
     elif kind == "sources":
         query = query.outerjoin(sets, sets.c.set_id == resources.c.set_id).where(
+            resource_visible(actor),
             selected(resources.c.set_id, managers)
-            | ((resources.c.standalone_source_id == identifier) & resource_visible(actor))
+            | ((resources.c.set_id.is_(None)) & (resources.c.standalone_source_id == identifier)),
         )
     else:
         query = query.where(selected(resources.c.set_id, managers))
@@ -149,6 +148,7 @@ async def plan(conn, actor, kind: Kind, identifier, *, lock=False):
                 kind,
                 str(identifier),
                 managers,
+                sorted(actor.set_ids) if actor.set_ids is not None else None,
                 [(r["id"], r["set_id"], r["lock_version"], r["publication_state"]) for r in rows],
             ]
         ),
@@ -271,8 +271,16 @@ async def change(engine, actor, kind, identifier, command, key, version):
             incomplete=len(incomplete),
             incomplete_resources=[
                 IncompleteResource(resource_id=rid, missing=missing)
-                for rid, missing in list(incomplete.items())[:INCOMPLETE_LIMIT]
+                for rid, missing in list(incomplete.items())[: exclusion_reports.INLINE_LIMIT]
             ],
         )
-        await conn.execute(update(commands).where(*criteria).values(response=result.model_dump()))
+        excluded = [
+            (rid, "Complete these fields and publish again: " + ", ".join(missing))
+            for rid, missing in incomplete.items()
+        ]
+        if not command.restore_retired:
+            excluded.extend(
+                (row["id"], "Restore this retired Resource to draft first.") for row in retired
+            )
+        await exclusion_reports.save(conn, criteria, result, key, operation, excluded)
         return result

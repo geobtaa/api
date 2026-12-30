@@ -213,7 +213,7 @@ async def test_authorization_scope_and_replay_rechecked(api, database_engine):
         await connection.execute(sets.update().values(status="retired"))
     assert (
         await client.post(BASE + "/imports/preview", headers=headers(), json=valid)
-    ).status_code == 409
+    ).status_code == 200
 
 
 async def test_import_rolls_back_when_activity_fails(api, database_engine):
@@ -366,7 +366,7 @@ async def test_manual_creation_checks_scope_grants_and_input(api, database_engin
         )
     assert (
         await client.post(BASE, json={**payload, "id": "other"}, headers=headers())
-    ).status_code == 409
+    ).status_code == 201
 
 
 async def test_manual_creation_rolls_back_if_activity_cannot_commit(api, database_engine):

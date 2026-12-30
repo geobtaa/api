@@ -9,7 +9,7 @@ from sqlalchemy import func, insert, select, update
 from app.activity import activity
 from app.domain import DomainError
 from app.identity.actors import actor_identity
-from app.resources import selections
+from app.resources import exclusion_reports, selections
 from app.resources.group_publication import selected
 from app.resources.models import projection_requests, resources
 from app.resources.selection_models import selection_items
@@ -20,14 +20,13 @@ from app.sets.membership import (
     complete_intake_assignments,
     keeps_standalone_access,
 )
-from app.sets.models import commands, sets
+from app.sets.models import sets
 from app.sets.schemas import SetID
 from app.sets.service import command_receipt, set_scope
 
-STALE = "Changed since the selection was saved"
-BUSY = "Active jobs; finish or cancel them first"
+STALE = "Changed since the selection was saved. Select this Resource again."
+BUSY = "An attachment is pending. Wait for the upload to finish and select the Resource again."
 HIDDEN = "Would become standalone and hidden from you; ask its creator or an intake manager"
-EXCLUSION_LIMIT = 200
 
 
 class GroupAssociation(BaseModel):
@@ -48,9 +47,8 @@ class GroupAssociationResult(BaseModel):
     unchanged: int
     excluded: int
     exclusion_reasons: dict[str, int]
-    exclusions: list[Exclusion] = Field(
-        description=f"Excluded Resources and why, up to {EXCLUSION_LIMIT} rows"
-    )
+    exclusions: list[Exclusion]
+    report_url: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 async def associate_selection(engine, actor, selection_id, command, key, software_version):
@@ -194,9 +192,14 @@ async def associate_selection(engine, actor, selection_id, command, key, softwar
             unchanged=unchanged,
             excluded=len(exclusions),
             exclusion_reasons=Counter(item.reason for item in exclusions),
-            exclusions=exclusions[:EXCLUSION_LIMIT],
+            exclusions=exclusions[: exclusion_reports.INLINE_LIMIT],
         )
-        await conn.execute(
-            update(commands).where(*criteria).values(response=result.model_dump(mode="json"))
+        await exclusion_reports.save(
+            conn,
+            criteria,
+            result,
+            key,
+            operation,
+            [(item.resource_id, item.reason) for item in exclusions],
         )
         return result

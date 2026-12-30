@@ -1,7 +1,7 @@
-"""Bounded legacy-code reads for reviewed Set reassignment; Source comes from Set."""
+"""Bounded legacy-code reads for reviewed Set reassignment; retain standalone Source identity."""
 
 from pydantic import BaseModel
-from sqlalchemy import case, select
+from sqlalchemy import case, func, literal, select
 
 from app.resources import search
 from app.resources.models import resources
@@ -12,9 +12,9 @@ from app.sets.schemas import SetID
 
 class SourceCandidate(BaseModel):
     id: str
-    set_id: SetID
+    set_id: SetID | None
     lock_version: int
-    source_id: str
+    source_id: str | None
     b1g_code_s: str | None
     code_origin: str | None
     editable: bool
@@ -33,14 +33,13 @@ async def candidates(engine, actor, after, limit, set_id=None):
             resources.c.id,
             resources.c.set_id,
             resources.c.lock_version,
-            sets.c.source_id,
+            func.coalesce(sets.c.source_id, resources.c.standalone_source_id).label("source_id"),
             resources.c.b1g_code_s,
             case((resources.c.b1g_code_s.is_not(None), "resource")).label("code_origin"),
-            ((resources.c.publication_state == "draft") & (sets.c.status != "retired")).label(
-                "editable"
-            ),
+            # The caller already has association access to each visible Resource.
+            literal(True).label("editable"),
         )
-        .join(sets, resources.c.set_id == sets.c.set_id)
+        .outerjoin(sets, resources.c.set_id == sets.c.set_id)
         .where(search.predicate(actor, set_id=set_id))
         .order_by(resources.c.id)
         .limit(limit + 1)

@@ -528,7 +528,7 @@ it('refreshes the displayed Activity Log dates after saving a historical review'
   });
 });
 
-it('allows publication changes on a retired Set while keeping the Set read-only', async () => {
+it('allows publication and metadata changes on a retired Set', async () => {
   setup('/sets/State_Maps', (url) => {
     if (url.includes('/admin/contracts/'))
       return ok({ ...contract, can_publish: true });
@@ -541,7 +541,7 @@ it('allows publication changes on a retired Set while keeping the Set read-only'
     await screen.findByRole('combobox', { name: 'New publication state' })
   ).toBeEnabled();
   expect(screen.getByRole('option', { name: 'Published' })).toBeEnabled();
-  expect(screen.queryByRole('link', { name: 'Edit Set' })).toBeNull();
+  expect(screen.getByRole('link', { name: 'Edit Set' })).toBeVisible();
 });
 
 it('moves the existing Set to a new Source and reloads its detail and editor (#616)', async () => {

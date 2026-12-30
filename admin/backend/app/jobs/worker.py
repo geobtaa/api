@@ -9,6 +9,7 @@ from uuid import uuid4
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import and_, func, insert, or_, select, update
 
+from app.assets import service as assets
 from app.assets.manifests import apply_item
 from app.auth import Actor
 from app.config import get_settings
@@ -121,13 +122,17 @@ async def step(engine, job_id, token, resolve_actor):
             .one()
         )
         actor = await resolve_actor(connection, subject)
-        denied = set_state in (None, "retired")
+        attachment = job["operation"] == "assets.attach"
+        denied = actor is None or (not attachment and set_state is None)
         try:
-            authorize(
-                actor,
-                set_id,
-                REQUIRED | ({"workflows:read"} if job["workflow_id"] else set()),
-            )
+            if attachment and actor is not None:
+                assets.authorize(actor, set_id)
+            else:
+                authorize(
+                    actor,
+                    set_id,
+                    REQUIRED | ({"workflows:read"} if job["workflow_id"] else set()),
+                )
             if actor.actor_id != subject["subject_key"] or actor.kind != subject["kind"]:
                 denied = True
         except DomainError:

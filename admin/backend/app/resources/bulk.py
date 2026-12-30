@@ -11,7 +11,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from app.activity import activity
 from app.domain import DomainError
 from app.jobs.models import items as job_items
-from app.jobs.models import jobs
+from app.jobs.models import jobs, pending_attachment
 from app.persistence import actors
 from app.resources import editor, selections
 from app.resources.bulk_models import actions, executions, items, results
@@ -37,7 +37,7 @@ REASONS = {
     "unchanged": "This Resource already has the requested values.",
     "conflict": "This Resource or its Set changed after it was selected. "
     "Select it again and prepare a new preview.",
-    "active_job": "A job is using this Resource. Wait for it to finish or cancel it, "
+    "active_job": "An attachment is pending. Wait for the upload to finish, "
     "then prepare a new preview.",
 }
 READ_ONLY = (
@@ -93,7 +93,7 @@ def current_rows(source, actor, columns=(), *, lock=False):
     active_job = (
         select(job_items.c.resource_id)
         .join(jobs)
-        .where(job_items.c.resource_id == resources.c.id, jobs.c.state.in_(["queued", "running"]))
+        .where(job_items.c.resource_id == resources.c.id, pending_attachment())
         .exists()
     )
     query = (

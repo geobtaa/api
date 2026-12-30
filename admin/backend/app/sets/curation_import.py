@@ -1,4 +1,4 @@
-"""Validate a complete historical CSV before inserting its activities in one transaction."""
+"""Import eligible historical activities and report each excluded row."""
 
 import csv
 import io
@@ -39,7 +39,7 @@ def parse(source):
     number = 1
     try:
         header = next(reader, [])
-        if sorted(header) != sorted(COLUMNS):
+        if len(header) != len(set(header)) or not set(COLUMNS[:3]) <= set(header) <= set(COLUMNS):
             return [], [ImportIssue(row=1, message="Expected columns: " + ", ".join(COLUMNS))]
         while True:
             number = reader.line_num + 1
@@ -49,7 +49,7 @@ def parse(source):
             try:
                 if len(raw) != len(header):
                     raise ValueError(f"Expected {len(header)} columns, found {len(raw)}")
-                values = dict(zip(header, raw, strict=True))
+                values = dict.fromkeys(COLUMNS, "") | dict(zip(header, raw, strict=True))
                 for field in ("new_records", "retired_records"):
                     cell = values[field].strip()
                     if cell and not (cell.isascii() and cell.isdigit()):
@@ -89,17 +89,21 @@ async def import_csv(engine, actor, source, key):
             )
         for number, row in rows:
             if row.set_id not in available:
-                errors.append(ImportIssue(row=number, message="Set not found or inaccessible"))
-        if errors:
-            return ImportReport(errors=sorted(errors, key=lambda error: error.row))
+                errors.append(ImportIssue(row=number, message="Choose an accessible Set ID"))
+        eligible = [(number, row) for number, row in rows if row.set_id in available]
+        errors.sort(key=lambda error: error.row)
         actor_id = await actor_identity(conn, actor)
         criteria, replay = await service.command_receipt(
             conn, actor_id, "curation:csv", key, source, ImportReport
         )
         if replay is not None:
+            # Never reveal which inaccessible Sets accepted data after a scope change.
+            excluded = {issue.row for issue in replay.errors}
+            if any(row.set_id not in available and number not in excluded for number, row in rows):
+                return ImportReport(errors=errors)
             return replay
-        for group in chunks(rows):
+        for group in chunks(eligible):
             await conn.execute(insert(set_activities), [row.model_dump() for _, row in group])
-        result = ImportReport(imported=len(rows), errors=[])
+        result = ImportReport(imported=len(eligible), errors=errors)
         await conn.execute(update(commands).where(*criteria).values(response=result.model_dump()))
         return result

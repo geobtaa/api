@@ -45,29 +45,43 @@ def validate(plan):
         if not isinstance(row["id"], str) or not row["id"] or row["id"] in assignments:
             raise ValueError("Invalid or duplicate Resource ID")
         for key in ("source_set_id", "target_set_id"):
-            if row[key] not in sets:
+            if row[key] is not None and row[key] not in sets:
                 raise ValueError("Every origin and target Set needs an explicit definition")
         if row["source_set_id"] == row["target_set_id"]:
             raise ValueError("Origin and target Set must differ")
         if type(row["resource_version"]) is not int or row["resource_version"] < 1:
             raise ValueError("Invalid Resource version")
-        if row["source_id"] != sets[row["source_set_id"]]["source_id"]:
+        if row["source_id"] is not None and not isinstance(row["source_id"], str):
+            raise ValueError("Expected a Source ID or null")
+        if (
+            row["source_set_id"] is not None
+            and row["source_id"] != sets[row["source_set_id"]]["source_id"]
+        ):
             raise ValueError("Expected Source ID must match the origin Set")
         if row["expected_code"] is not None and not isinstance(row["expected_code"], str):
             raise ValueError("Expected legacy code must be a string or null")
-        if not isinstance(row["reason"], str) or not 1 <= len(row["reason"].strip()) <= 1000:
-            raise ValueError("Every assignment requires a reason of 1–1000 characters")
+        if row.get("reason") is not None and (
+            not isinstance(row["reason"], str) or len(row["reason"]) > 1000
+        ):
+            raise ValueError("Optional note must be at most 1000 characters")
         assignments[row["id"]] = row
     if not assignments:
         raise ValueError("Empty assignment manifest")
     return sets, assignments
 
 
+def destination_source(assignment, sets):
+    # Clearing a Set keeps its Source, like ordinary reassignment.
+    if assignment["target_set_id"] is None:
+        return assignment["source_id"]
+    return sets[assignment["target_set_id"]]["source_id"]
+
+
 def classify(current, assignment, sets):
     if (
         current["source_id"]
         != (
-            sets[assignment["target_set_id"]]["source_id"]
+            destination_source(assignment, sets)
             if current["set_id"] == assignment["target_set_id"]
             else assignment["source_id"]
         )
@@ -83,11 +97,15 @@ def classify(current, assignment, sets):
     return "candidate"
 
 
-def command(assignment):
-    return {
-        key: assignment[key]
-        for key in ("source_set_id", "target_set_id", "resource_version", "reason")
-    } | {"confirmed": True}
+def command(assignment, sets):
+    body = {key: assignment[key] for key in ("source_set_id", "target_set_id", "resource_version")}
+    if assignment.get("reason"):
+        body["reason"] = assignment["reason"]
+    for side in ("source", "target"):
+        sid = assignment[side + "_set_id"]
+        if sid is not None:
+            body[side + "_set_version"] = sets[sid]["lock_version"]
+    return body
 
 
 def run(api, plan, output, *, apply=False):
@@ -101,15 +119,21 @@ def run(api, plan, output, *, apply=False):
         "manifest_sha256": hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest(),
     }
     try:
+        unavailable = set()
         for identity, expected in sets.items():
-            current = api.request("/sets/" + identity)
+            try:
+                current = api.request("/sets/" + identity)
+            except ApiError as exc:
+                if exc.status not in (403, 404):
+                    raise
+                unavailable.add(identity)
+                continue
             if (
                 current["source_id"] != expected["source_id"]
                 or current["legacy_code"] != expected["legacy_code"]
                 or current["lock_version"] != expected["lock_version"]
-                or current["status"] == "retired"
             ):
-                raise ValueError(f"Set changed or retired: {identity}")
+                unavailable.add(identity)
         pending, found, after = [], set(), None
         with (output / "preflight.jsonl").open("w") as log:
             while True:
@@ -125,7 +149,12 @@ def run(api, plan, output, *, apply=False):
                         raise ValueError("Duplicate Resource in API scan")
                     found.add(identity)
                     assignment = assignments[identity]
-                    outcome = classify(current, assignment, sets)
+                    if unavailable.intersection(
+                        (assignment["source_set_id"], assignment["target_set_id"])
+                    ):
+                        outcome = "set_changed_or_unavailable"
+                    else:
+                        outcome = classify(current, assignment, sets)
                     log.write(json.dumps({**assignment, "outcome": outcome}) + "\n")
                     if outcome == "candidate":
                         pending.append(assignment)
@@ -137,11 +166,13 @@ def run(api, plan, output, *, apply=False):
                 if not page["items"] or cursor == after or cursor != page["items"][-1]["id"]:
                     raise ValueError("Resource pagination did not advance")
                 after = cursor
+            for identity in sorted(assignments.keys() - found):
+                log.write(
+                    json.dumps({**assignments[identity], "outcome": "missing_or_inaccessible"})
+                    + "\n"
+                )
+                counts["missing_or_inaccessible"] += 1
         summary["missing_resource_ids"] = sorted(assignments.keys() - found)
-        if summary["missing_resource_ids"] or any(
-            count and key != "already_assigned" for key, count in counts.items()
-        ):
-            raise ValueError("Set preflight failed; inspect the run reports")
         print(json.dumps({"candidates": len(pending), "counts": counts}), flush=True)
         if not apply:
             counts["would_assign"] = len(pending)
@@ -149,7 +180,7 @@ def run(api, plan, output, *, apply=False):
             with (output / "outcomes.jsonl").open("w") as log:
                 for number, assignment in enumerate(pending, 1):
                     path = "/resources/" + encode_id(assignment["id"]) + "/set"
-                    body = command(assignment)
+                    body = command(assignment, sets)
                     key = uuid5(
                         NAMESPACE_URL,
                         api.base + path + json.dumps(body, sort_keys=True),
@@ -158,7 +189,7 @@ def run(api, plan, output, *, apply=False):
                         result = api.request(path, body, key, method="PUT")
                         if result != {
                             "resource_id": assignment["id"],
-                            "source_id": sets[assignment["target_set_id"]]["source_id"],
+                            "source_id": destination_source(assignment, sets),
                             "set_id": assignment["target_set_id"],
                             "lock_version": assignment["resource_version"] + 1,
                         }:
@@ -179,6 +210,8 @@ def run(api, plan, output, *, apply=False):
                             + "\n"
                         )
                         log.flush()
+                        if isinstance(exc, ApiError) and exc.status in (403, 404, 409, 422):
+                            continue
                         raise
                     counts["assigned"] += 1
                     log.write(
@@ -218,8 +251,9 @@ def main():
         name = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid4().hex[:8]
         output = args.output / name
         print(f"Set mapping report: {output}", flush=True)
-        print(json.dumps(run(api, plan, output, apply=args.apply), indent=2))
-        return 0
+        report = run(api, plan, output, apply=args.apply)
+        print(json.dumps(report, indent=2))
+        return int(bool(set(report["counts"]) - {"would_assign", "assigned", "already_assigned"}))
     except (ApiError, ValueError, OSError, KeyError, TypeError) as exc:
         print(f"Set mapping stopped: {exc}", file=sys.stderr)
         return 1

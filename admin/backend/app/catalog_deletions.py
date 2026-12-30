@@ -167,7 +167,7 @@ async def plan(conn, actor, selection, *, lock=False):
         can_cascade=kind != "resources"
         and all(can_delete_catalog(actor, name) for name, count in counts.items() if count),
         sets_with_open_tasks=blocked,
-        preview_hash=digest([kind, selection.cascade, affected, counts]),
+        preview_hash=digest([kind, selection.cascade, affected, counts, blocked]),
     ), affected
 
 
@@ -202,13 +202,6 @@ async def commit(engine, actor, command, key):
                 403,
                 "permission_denied",
                 "Delete permission is required for every affected record type",
-            )
-        if impact.sets_with_open_tasks:
-            raise DomainError(
-                409,
-                "open_tasks",
-                "Resolve open Tasks before deleting these Sets: "
-                + ", ".join(impact.sets_with_open_tasks),
             )
         if impact.preview_hash != command.preview_hash:
             raise DomainError(

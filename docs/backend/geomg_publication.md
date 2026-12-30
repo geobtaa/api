@@ -160,8 +160,9 @@ Publishing checks the metadata after applying the row's edits. Keep required
 fields populated when editing a published Resource. You can unpublish and
 remove a required value in the same row. CSV cannot retire a Resource.
 For an existing retired record, keep the exported state or set it to
-`draft` to restore it. Publish separately. Existing Resources in a retired
-Set can be updated. New Resources need a Set that is not retired, or no Set.
+`draft` to restore it. Publish separately. Staff can create and update Resources in a retired Set. With **All accessible
+Resources** selected, the default import accepts a different Set ID on each
+new row. Leave it blank to create a standalone Resource.
 To update Resources retained after Set deletion, choose **All accessible Resources**.
 
 Only ready rows are applied. Check the row report for blocked IDs before
@@ -186,8 +187,8 @@ publication state, and needs no confirmation or written reason.
   **Select all … matches**, then choose **Actions → Change Set**. The
   dialog saves the selection when it opens. If that fails, choose
   **Retry selection** before picking a destination Set or **Remove from Sets**.
-  The system skips Resources that have active jobs or have changed since
-  the selection was saved. It lists their IDs and the reason for each skip.
+  The system skips Resources awaiting an attachment or changed since the
+  selection was saved. Download the CSV report for all skipped IDs and next steps.
   The rest move in one save. Resources already in the destination keep
   their versions.
 - **CSV:** see the next section.
@@ -223,9 +224,18 @@ returns `changed`, `unchanged`, `excluded`, `exclusion_reasons` and up to 200
    and check the old and new Sets, Source changes and move count.
 3. Apply the ready rows. Export again to verify the new assignments.
 
-The usual Resource import and editing permissions also apply. Finish or
-cancel active jobs before moving their Resources. Metadata, publication and
+The usual Resource import and editing permissions also apply. For pending attachments,
+wait for the upload to finish and preview again. Validation jobs can continue. Metadata, publication and
 Set changes on one row save together in a single revision.
+
+### Reviewed local Set mappings
+
+`admin/scripts/link_resource_sets.py` previews explicit assignments by default.
+Use a null origin or destination Set ID for standalone Resources. Supply
+the reviewed Resource version, current Source and code, and versions of
+the named Sets. Notes are optional. Use `--apply` to submit eligible moves.
+The preflight and outcome reports identify conflicts for individual review.
+Replaying a completed move leaves it unchanged.
 
 ### Export and import Distribution links
 
@@ -242,7 +252,9 @@ Set or all accessible Resources.
 
 On **Resources CSV import**, choose **Import Distribution links**. Use one row
 per link with the columns `friendlier_id`, `reference_type`, `distribution_url`
-and `label`. Enter the Resource ID in `friendlier_id`. **Add links** keeps
+and an optional `label`. An invalid link excludes that Resource's group so a
+replacement cannot silently remove existing links. Other valid groups can proceed.
+Enter the Resource ID in `friendlier_id`. **Add links** keeps
 existing links and appends new ones. **Replace links** uses the complete list
 in file order for each included Resource.
 
@@ -303,9 +315,9 @@ to stop the disposable database after testing.
 
 Source and Set detail pages show state counts for eligible Resources. Choose
 a target state and select the action beside it to review the change. A Set
-covers its current Resources. A Source covers its standalone Resources and
-Resources managed by its current Sets, including retired Sets. For Resources retained after a Set
-was deleted, use the Resources page. The action leaves Source and Set status
+covers its current Resources. A Source covers its accessible standalone
+Resources and accessible Resources in its Sets, including retired and
+deleted Sets. The preview and change use the same account scope. The action leaves Source and Set status
 unchanged and has no effect on future additions.
 
 On the Resources page, search or filter by **Publication state**. Check
@@ -419,8 +431,10 @@ the excluded count, counts by reason (`exclusion_reasons`) and a revision.
 Send `PUT` to the same path with `target`, `revision` and the mutation
 headers above. The result includes
 the target state and the count changed. When publishing, `incomplete` counts
-the Resources left unchanged and `incomplete_resources` lists up to 200 of them
-with their `missing` field labels. Each changed Resource receives
+the Resources left unchanged for missing metadata and `incomplete_resources`
+lists the first ten with their `missing` field labels. For publication and
+reassignment, `report_url` links to the complete CSV of exclusions when
+present. Only the submitter can download it while the records remain accessible. Each changed Resource receives
 an Activity entry and a Geoportal refresh request in the same transaction.
 
 - `/api/v1/admin/sources/{source_id}/publication`
@@ -541,7 +555,7 @@ Staff need Resource read, update and bulk-update permissions. Editing published
 Resources also requires `resources:edit-published` and access to the Resource.
 Bulk metadata edits preserve the publication state.
 Draft, unpublished and published Resources can change, including those in
-retired or deleted Sets. Retired Resources and Resources with active jobs are skipped.
+retired or deleted Sets. Retired Resources and Resources awaiting an attachment are skipped.
 A change or revert that would empty a populated required field on a published
 Resource marks the entire row read-only. Other eligible rows can still change.
 The preview and results show why each row is skipped and how to fix it, with

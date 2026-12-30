@@ -330,6 +330,18 @@ def validate_publication(actor, state, record, values):
             raise ValueError("Before publishing, complete or correct " + ", ".join(problems) + ".")
 
 
+async def destination_sets(connection, actor, identifiers):
+    destinations = {}
+    if {"sets:read", "sources:read"}.issubset(actor.permissions):
+        for group in chunks(sorted(identifiers)):
+            query = select(
+                sets.c.set_id, sets.c.title, sets.c.source_id, sets.c.lock_version, sets.c.status
+            ).where(sets.c.set_id.in_(group), visible(actor))
+            for dest in (await connection.execute(query)).mappings():
+                destinations[dest["set_id"]] = dest
+    return destinations
+
+
 async def move_destinations(connection, actor, rows, existing):
     """Resolve only explicit moves of visible records. A selected Set alone is a filter."""
     moves = {
@@ -349,12 +361,7 @@ async def move_destinations(connection, actor, rows, existing):
     busy = set()
     allowed = membership.has_permission(actor, "resources:associate")
     if allowed:
-        for group in chunks(sorted(set(moves.values()) - {None})):
-            query = select(
-                sets.c.set_id, sets.c.title, sets.c.source_id, sets.c.lock_version, sets.c.status
-            ).where(sets.c.set_id.in_(group), visible(actor))
-            for dest in (await connection.execute(query)).mappings():
-                destinations[dest["set_id"]] = dest
+        destinations.update(await destination_sets(connection, actor, set(moves.values()) - {None}))
         for group in chunks(list(moves)):
             busy.update(await membership.busy_resources(connection, group))
     resolved = {}
@@ -373,7 +380,9 @@ async def move_destinations(connection, actor, rows, existing):
                 "to make the Resource standalone."
             )
         elif rid in busy:
-            row["errors"].append("Finish or cancel active work before reassignment.")
+            row["errors"].append(
+                "An attachment is pending. Wait for the upload to finish and preview again."
+            )
         elif dest is STANDALONE and not membership.keeps_standalone_access(
             actor, actor_id, existing[rid]["created_by_actor_id"]
         ):
@@ -387,10 +396,6 @@ async def plan_rows(connection, actor, command, rows):
     """Validate each row against its target and bind the result to the preview."""
     authorize_csv(actor, command)
     scope = await get_set(connection, actor, command.set_id) if command.set_id else None
-    if scope and scope.status == "retired" and command.mode not in {"update", "upsert"}:
-        raise DomainError(
-            409, "retired", "The selected Set is retired. Restore it or select another Set."
-        )
     occupied = set()
     metadata_import = command.mode in {"upsert", "update"}
     existing = {}
@@ -449,6 +454,16 @@ async def plan_rows(connection, actor, command, rows):
                     {name: link[name] for name in ["distribution_type_id", "url", "label"]}
                 )
     moves = await move_destinations(connection, actor, rows, existing) if metadata_import else {}
+    new_sets = {}
+    if command.mode == "upsert" and not scope:
+        requested = {
+            row["requested_set"]
+            for row in rows
+            if row.get("requested_set")
+            and wanted_set(row["requested_set"])
+            and row["resource_id"] not in occupied
+        }
+        new_sets = await destination_sets(connection, actor, requested)
     requested_sources = {r["source_id"] for r in rows if r.get("source_id")}
     available = set()
     if requested_sources and "sources:read" in actor.permissions:
@@ -496,21 +511,22 @@ async def plan_rows(connection, actor, command, rows):
             creating or not target or target["publication_state"] != "retired"
         ):
             row["errors"].append("Publication State must be draft, published or unpublished.")
-        if creating and not scope:
-            if row.get("source_id") and row["source_id"] not in available:
-                row["errors"].append("Choose an accessible Source")
-            # Legacy create-only intake keeps Set cells as assertions for assignment.
-            if (
-                command.mode != "create"
-                and row.get("requested_set")
-                and wanted_set(row["requested_set"])
-            ):
-                row["errors"].append("Select the matching Set for new Resources")
         if creating and scope:
-            if scope.status == "retired":
-                row["errors"].append("Choose a non-retired Set for new Resources.")
             row["errors"].extend(source_membership.assertion_errors(row, scope.source_id))
             row["set_id"] = scope.set_id
+        elif creating:
+            # Historical create-only intake treats Set cells as assertions for later assignment.
+            requested = row.get("requested_set")
+            if command.mode == "upsert" and requested and wanted_set(requested):
+                if dest := new_sets.get(requested):
+                    row["errors"].extend(source_membership.assertion_errors(row, dest["source_id"]))
+                    row.update(set_id=requested, set_version=dest["lock_version"])
+                else:
+                    row["errors"].append(
+                        "Choose an accessible Set ID or leave it blank for a standalone Resource."
+                    )
+            elif row.get("source_id") and row["source_id"] not in available:
+                row["errors"].append("Choose an accessible Source")
         elif not creating and target is not None:
             # Blank clears populated metadata. Preserve NULL and [] since both export blank.
             for name in blank_fields:
@@ -534,7 +550,9 @@ async def plan_rows(connection, actor, command, rows):
                 if not membership.has_permission(actor, "resources:associate"):
                     row["errors"].append("Changing Source requires association permission")
                 elif row["resource_id"] in busy_sources:
-                    row["errors"].append("Finish or cancel active work before reassignment.")
+                    row["errors"].append(
+                        "An attachment is pending. Wait for the upload to finish and preview again."
+                    )
                 elif row["source_id"] and row["source_id"] not in available:
                     row["errors"].append("Choose an accessible Source")
                 elif destination:
@@ -745,7 +763,12 @@ async def authorize_report(connection, actor, report, command=None):
     matched = [row for row in report["items"] if "matched_version" in row]
     if matched and not editor.can_update(actor):
         raise DomainError(403, "permission_denied", "Resource update permission required")
-    if any(row.get("set_id") for row in matched):
+    assigned = [row for row in report["items"] if row["outcome"] == "created" and row.get("set_id")]
+    if actor.set_ids is not None and any(row["set_id"] not in actor.set_ids for row in assigned):
+        raise DomainError(
+            403, "permission_denied", "Import report is no longer available in this scope"
+        )
+    if assigned or any(row.get("set_id") for row in matched):
         authorize_sets(actor)
     for row in report["items"]:
         move = row["changes"].get("set_id")
@@ -760,10 +783,10 @@ async def authorize_report(connection, actor, report, command=None):
             )
         ):
             raise DomainError(403, "permission_denied", "Set reassignment report unavailable")
-    exposed = list(matched)
+    exposed = list(matched) + assigned
     if command is not None:
         for row in report["items"]:
-            if "matched_version" in row:
+            if "matched_version" in row or (row["outcome"] == "created" and row.get("set_id")):
                 continue
             if row["outcome"] == "created" or (
                 command.mode not in {"create", "upsert"}
@@ -809,6 +832,14 @@ async def commit(engine, actor, command, key, software_version):
         if command.mode != "create":
             owners = await current_owners(connection, actor, parsed)
             locked.update(owner for owner in owners.values() if owner is not None)
+            if not command.set_id and command.mode == "upsert":
+                locked.update(
+                    row["requested_set"]
+                    for row in parsed
+                    if row.get("requested_set")
+                    and wanted_set(row["requested_set"])
+                    and row["resource_id"] not in owners
+                )
             if membership.has_permission(actor, "resources:associate"):
                 locked.update(
                     wanted_set(row["requested_set"])
@@ -953,10 +984,10 @@ async def apply_rows(
                     {
                         **values,
                         **derivation_flags(values, record),
-                        "set_id": command.set_id,
+                        "set_id": row.get("set_id"),
                         **(
                             {"standalone_source_id": row["source_id"]}
-                            if not command.set_id and row.get("source_id")
+                            if not row.get("set_id") and row.get("source_id")
                             else {}
                         ),
                         "created_by_actor_id": actor_id,

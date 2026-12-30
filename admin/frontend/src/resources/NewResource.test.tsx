@@ -82,8 +82,8 @@ it.each([false, true])(
     expect(input).not.toBeRequired();
     await screen.findByRole('option', { name: 'County Maps (maps)' });
     expect(
-      screen.queryByRole('option', { name: /Retired maps/ })
-    ).not.toBeInTheDocument();
+      screen.getByRole('option', { name: /Retired maps.*retired/ })
+    ).toBeVisible();
     expect(screen.getByLabelText('Managing Set (optional)')).toHaveValue(
       assigned ? 'maps' : ''
     );
@@ -160,6 +160,8 @@ it('filters eligible Sets by title or ID without changing the current selection'
     screen.getByRole('option', { name: 'County Maps (maps)' })
   ).toBeVisible();
   fireEvent.change(search, { target: { value: 'retired' } });
+  expect(screen.getByRole('option', { name: /Retired maps/ })).toBeVisible();
+  fireEvent.change(search, { target: { value: 'missing' } });
   expect(screen.getByText('No matching Sets.')).toBeVisible();
   expect(select).toHaveValue('lakes-id');
   fireEvent.keyDown(search, { key: 'Enter' });

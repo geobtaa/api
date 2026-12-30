@@ -29,7 +29,12 @@ jobs = Table(
     metadata,
     Column("job_id", Uuid, primary_key=True),
     Column("lifecycle_id", Uuid, ForeignKey("lifecycles.lifecycle_id")),
-    Column("set_id", String(128), ForeignKey("sets.set_id"), nullable=False),
+    Column("set_id", String(128), ForeignKey("sets.set_id")),
+    CheckConstraint(
+        "set_id IS NOT NULL OR (operation = 'assets.attach' AND workflow_id IS NULL "
+        "AND lifecycle_id IS NULL)",
+        name="job_scope",
+    ),
     Column("actor_id", Uuid, ForeignKey("actors.id"), nullable=False),
     Column("operation", Text, nullable=False),
     Column("idempotency_key", Uuid, nullable=False),
@@ -101,6 +106,17 @@ items = Table(
     ),
     CheckConstraint("octet_length(details::text) <= 16384", name="job_item_details_bound"),
 )
+
+
+def pending_attachment():
+    """Only a pending write can race a Resource change. Validation is read-only."""
+    return (
+        (jobs.c.operation == "assets.attach")
+        & jobs.c.state.in_(["queued", "running"])
+        & (items.c.disposition == "pending")
+    )
+
+
 attempts = Table(
     "job_attempts",
     metadata,
@@ -132,7 +148,7 @@ artifacts = Table(
         name="job_artifact_size",
     ),
 )
-activity.append_column(Column("job_id", Uuid))
+activity.append_column(Column("job_id", Uuid, ForeignKey("jobs.job_id", name="activity_job_id")))
 activity.append_constraint(
     ForeignKeyConstraint(
         ["lifecycle_id", "job_id"],

@@ -55,7 +55,10 @@ async def test_selection_reassigns_clears_and_reports_exclusions(api, database_e
         body = result.json()
         assert body["changed"] == 4 and body["unchanged"] == 0 and body["excluded"] == 1
         assert body["exclusions"] == [
-            {"resource_id": "map-3", "reason": "Changed since the selection was saved"}
+            {
+                "resource_id": "map-3",
+                "reason": "Changed since the selection was saved. Select this Resource again.",
+            }
         ]
     async with database_engine.connect() as conn:
         moved = dict(

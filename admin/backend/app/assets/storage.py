@@ -1,6 +1,7 @@
 """Private object staging and deterministic promotion of verified originals."""
 
 import hashlib
+import logging
 import os
 import socket
 import struct
@@ -13,7 +14,7 @@ from urllib.parse import quote
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageOps
 
 from app.domain import DomainError
 
@@ -97,6 +98,58 @@ def scan_stream(path, host):
             return result.read(4096).rstrip(b"\0\r\n")
 
 
+def describe_format(path, filename):
+    """MIME is descriptive. Many spatial formats share container types."""
+    try:
+        detected = subprocess.check_output(
+            ["file", "--brief", "--mime-type", str(path)], text=True, timeout=10
+        ).strip()
+    except OSError, subprocess.SubprocessError, UnicodeError:
+        detected = "application/octet-stream"
+    with path.open("rb") as stream:
+        header = stream.read(512)
+    if header.startswith(b"PMTiles"):
+        return "application/vnd.pmtiles"
+    if header.startswith(b"SQLite format 3") and header[68:72] in (b"GPKG", b"GP10", b"GP11"):
+        return "application/geopackage+sqlite3"
+    if filename.lower().endswith(".xml") and header.removeprefix(
+        b"\xef\xbb\xbf"
+    ).lstrip().startswith(b"<"):
+        return "application/xml"
+    return detected or "application/octet-stream"
+
+
+def make_preview(store, path, media, prefix, key, checksum):
+    """Bound optional decoding separately from acceptance of the verified original."""
+    if media not in {"image/jpeg", "image/png", "image/tiff", "image/webp", "image/gif"}:
+        return None, None, None
+    width = height = None
+    try:
+        with Image.open(path, formats=("JPEG", "PNG", "TIFF", "WEBP", "GIF")) as img:
+            width, height = img.size
+            if width * height > 40_000_000:
+                return None, width, height
+            img.thumbnail((512, 512))
+            thumb = path.with_name("preview.png")
+            ImageOps.exif_transpose(img).convert("RGBA").save(thumb)
+        preview = preview_key(prefix, key, checksum)
+        store.upload_file(
+            str(thumb),
+            bucket(),
+            preview,
+            ExtraArgs={"ContentType": "image/png", "ChecksumAlgorithm": "SHA256"},
+        )
+        return preview, width, height
+    except Image.DecompressionBombError:
+        # Large rasters routinely exceed Pillow's safe decode limit.
+        return None, None, None
+    except Exception:
+        # Decoder plugins and object stores raise different errors. Never retry
+        # a successful original transfer just because its derivative failed.
+        logging.getLogger(__name__).warning("Preview unavailable for asset %s", key, exc_info=True)
+        return None, width, height
+
+
 def promote(upload):
     key, size = upload["file_key"], upload["byte_count"]
     prefix = upload["storage_prefix"]
@@ -128,40 +181,14 @@ def promote(upload):
                 422, "checksum_mismatch", "Uploaded bytes differ from the selected file"
             )
         scan(path)
-        media = subprocess.check_output(
-            ["file", "--brief", "--mime-type", str(path)], text=True
-        ).strip()
-        if media not in {v.strip() for v in os.environ.get("ASSET_MEDIA_TYPES", "").split(",")}:
-            raise DomainError(422, "invalid_media", f"File type is not approved: {media}")
-        preview = None
-        width = height = None
-        if media in {"image/jpeg", "image/png", "image/tiff", "image/webp", "image/gif"}:
-            try:
-                image = Image.open(path)
-            except (UnidentifiedImageError, Image.DecompressionBombError) as exc:
-                raise DomainError(
-                    422, "invalid_image", "Image could not be decoded safely"
-                ) from exc
-            with image as img:
-                width, height = img.size
-                if width * height > 40_000_000:
-                    raise DomainError(422, "image_size", "Image exceeds preview processing limit")
-                img.thumbnail((512, 512))
-                thumb = Path(directory) / "preview.png"
-                ImageOps.exif_transpose(img).convert("RGBA").save(thumb)
-            preview = preview_key(prefix, key, upload["sha256"])
-            store.upload_file(
-                str(thumb),
-                bucket(),
-                preview,
-                ExtraArgs={"ContentType": "image/png", "ChecksumAlgorithm": "SHA256"},
-            )
+        media = describe_format(path, upload.get("filename", ""))
         store.upload_file(
             str(path),
             bucket(),
             dest,
             ExtraArgs={"ContentType": media, "ChecksumAlgorithm": "SHA256"},
         )
+        preview, width, height = make_preview(store, path, media, prefix, key, upload["sha256"])
         return dict(
             object_key=dest, preview_key=preview, width=width, height=height, media_type=media
         )
@@ -177,6 +204,8 @@ def signed_url(key, preview=False, filename=None):
             "Bucket": bucket(),
             "Key": key,
             "ResponseContentDisposition": disposition,
+            # Only generated PNGs may be displayed inline. Originals can contain active markup.
+            "ResponseContentType": "image/png" if preview else "application/octet-stream",
         },
         ExpiresIn=60,
     )

@@ -1,3 +1,4 @@
+import { withReport } from './ExclusionReport';
 import { useRef } from 'react';
 import { request } from '../api';
 import { resourceApiPath } from '../urlIds';
@@ -57,6 +58,7 @@ export type PublicationSummary = {
   revision: string;
 };
 type Result = {
+  report_url?: string;
   target: PublicationState;
   changed: number;
   incomplete?: number;
@@ -116,6 +118,6 @@ export function useGroupPublicationChange() {
       body,
     });
     receipt.current = null;
-    return describePublication(result, target);
+    return withReport(describePublication(result, target), result.report_url);
   };
 }

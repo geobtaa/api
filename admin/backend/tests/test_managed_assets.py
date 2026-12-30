@@ -64,7 +64,6 @@ async def test_inbox_manifest_retry_and_same_name_download(
         filename="same.txt", byte_count=len(north), sha256=hashlib.sha256(north).hexdigest()
     )
     for destination, expected in [
-        ({}, 422),
         ({"resource_id": "missing"}, 404),
         ({**resource_destination, "set_id": "wrong"}, 422),
     ]:
@@ -457,8 +456,10 @@ async def test_manifest_rechecks_versions_and_retries_unsuccessful_rows(
             )
 
     original = header + first + second
-    assert not (await pre(header + first + first))["valid"]
-    assert not (await pre(original.replace(",other,", ",unknown,")))["valid"]
+    duplicate = await pre(header + first + first)
+    assert duplicate["valid"] and duplicate["rows"][1]["errors"]
+    mixed = await pre(original.replace(",other,", ",unknown,"))
+    assert mixed["valid"] and mixed["rows"][1]["errors"]
     plan = await pre(original)
     await change()
     assert (await confirm(original, plan)).status_code == 409
@@ -469,8 +470,9 @@ async def test_manifest_rechecks_versions_and_retries_unsuccessful_rows(
     batch_url = BASE + "/manifests/" + result.json()["batch_id"]
     rows = (await client.get(batch_url)).json()["rows"]
     assert [r["disposition"] for r in rows] == ["applied", "conflicted"]
-    assert (await client.get(batch_url, params={"download": True})).status_code == 404
-    assert not (await pre(original))["valid"]
+    assert (await client.get(batch_url, params={"download": True})).status_code == 200
+    remaining = await pre(original)
+    assert remaining["valid"] and remaining["rows"][0]["errors"]
     retry = header + second
     assert (await confirm(retry, await pre(retry))).status_code == 200
     job = await worker.claim(database_engine)
@@ -602,7 +604,7 @@ async def test_staff_upload_without_active_set(
     client, actors, scope, _ = await seed(api)
     actor = replace(actors[0], permissions=CATALOG_EDITOR_PERMISSIONS)
     actors[0] = actor
-    monkeypatch.setenv("ASSET_WRITE_SETS", "*")
+    monkeypatch.setenv("ASSET_WRITE_SETS", "obsolete")
     monkeypatch.setenv("ASSET_MAX_BYTES", "65536")
     monkeypatch.setenv("ASSET_DELIVERY_BASE", "https://example.test/api/v1/asset-files")
     async with database_engine.begin() as conn:
@@ -659,8 +661,9 @@ async def test_staff_upload_without_active_set(
     assert res.status_code == 200, res.text
     assert (await client.get(BASE, params={"inbox": True})).json()["total"] == 1
     monkeypatch.delenv("ASSET_WRITE_SETS")
-    disabled = (await client.get(BASE + "/options", params=rid)).json()
-    assert not disabled["can_attach"] and not disabled["personal_inbox"]
+    options = (await client.get(BASE + "/options", params=rid)).json()
+    assert options["can_attach"] and options["personal_inbox"]
+    actors[0] = replace(actor, permissions=actor.permissions - {"assets:manage"})
     assert (
         await client.post(BASE + "/uploads", json=file | rid, headers=headers())
     ).status_code == 403

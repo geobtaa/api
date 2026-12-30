@@ -17,6 +17,7 @@ from app.resources import (
     csv_io,
     distribution_csv,
     editor,
+    exclusion_reports,
     group_publication,
     intake,
     reference,
@@ -66,6 +67,34 @@ ResourceID = Annotated[
 ]
 Reader = Annotated[Actor, Depends(require_permissions("resources:read"))]
 Importer = Annotated[Actor, Depends(require_permissions("resources:import"))]
+
+
+@router.get(
+    "/exclusions/{key}",
+    response_class=Response,
+    responses=CSV_RESPONSE,
+    operation_id="resources_exclusion_report",
+    summary="Download excluded Resources from a bulk change",
+)
+async def exclusion_report(key: UUID, operation: str, actor: Reader, database: Database):
+    if operation.startswith("selections:set:"):
+        membership.authorize(actor, "resources:associate")
+    elif not group_publication.allowed(actor) or not operation.startswith(
+        ("sets:publication:", "sources:publication:", "selections:publication:")
+    ):
+        from app.domain import DomainError
+
+        raise DomainError(404, "not_found", "Report unavailable")
+    async with database.connect() as conn:
+        content = await exclusion_reports.download(conn, actor, key, operation)
+    return Response(
+        content,
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": 'attachment; filename="excluded-resources.csv"',
+            "Cache-Control": "private, no-store",
+        },
+    )
 
 
 @router.get(
@@ -147,7 +176,7 @@ async def create_resource(
     request: Request,
     response: Response,
 ):
-    """Require staff Resource create/read and an accessible, non-retired Set if assigned.
+    """Create a standalone draft or assign it to an accessible Set, including a retired Set.
     A successful create records the draft and Activity together. Duplicate IDs return 409.
     """
     result = await create.create_draft(
@@ -364,24 +393,23 @@ async def csv_export(
     summary="Preview CSV import",
 )
 async def csv_preview(command: CsvRequest, actor: Importer, database: Database):
-    """Preview draft creates, scoped or cross-Set updates, or ordered Distribution groups.
+    """Preview Resource creation, scoped or cross-Set updates, or ordered Distribution groups.
 
-    Without a Set, confirmation creates catalog Resources immediately.
-    Staff may assign those Resources to a Set later.
+    New Resources may use an accessible Set ID per row or the selected Set.
+    Without either, they remain standalone and may be assigned later.
     Matching IDs update existing Resources in place. Publication State accepts draft,
     published or unpublished. Restore retired Resources to Draft first.
     An omitted or blank state keeps the current state or creates a draft.
-    State changes require published-edit permission. Existing Resources may be standalone.
-    New non-drafts require a Set. Publishing validates
-    the metadata after applying the row's edits.
+    State changes require published-edit permission. Publishing validates the metadata
+    after applying the row's edits, including for standalone Resources.
     For existing IDs an explicit, different Set ID requests reassignment, including
     from deleted Sets. Both Sets must be in scope and resources:associate is required.
     Source ID, when present, must match the destination Set's Source.
     Preview captures the current revision. Legacy version columns are ignored.
     New IDs use letters, digits, hyphens and underscores. Preserve legacy IDs on update.
     Omitted columns preserve existing values. Blank editable cells clear metadata on update.
-    Add/replace link modes accept the
-    four-column Distribution file and pin current Resource versions at preview.
+    Add/replace link modes group Distributions by Resource and pin versions at preview.
+    Display labels are optional. An invalid group leaves that Resource's links unchanged.
     """
     return await csv_io.preview(database, actor, command)
 

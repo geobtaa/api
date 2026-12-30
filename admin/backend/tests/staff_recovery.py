@@ -58,7 +58,7 @@ async def test_finish_csv_after_interruption(page, set_fixture, database_engine,
     print(f"{fault} on {rid}, seed={seed}")
     await search(page, 26)
     if fault == "sets":
-        fired = await interrupt(page, "sets?limit=500")
+        fired = await interrupt(page, "sets?limit=500&status=all")
     await page.get_by_role("link", name="Import CSV").click()
     source = page.get_by_label("CSV text")
     if fault == "sets":

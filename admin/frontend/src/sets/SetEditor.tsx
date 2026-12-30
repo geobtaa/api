@@ -96,7 +96,7 @@ export function SetPage({
                         contract={contract}
                         changed={() => setRevision((value) => value + 1)}
                       />
-                      {contract.update && item.status !== 'retired' && (
+                      {contract.update && (
                         <Link
                           className={ui.secondary}
                           to={`/sets/${encodeId(item.set_id)}/edit?${params}`}
@@ -120,15 +120,14 @@ export function SetPage({
                           Workflows
                         </Link>
                       )}
-                      {contract.representative_update &&
-                        item.status !== 'retired' && (
-                          <Link
-                            className={ui.secondary}
-                            to={`/sets/${encodeId(item.set_id)}/representative`}
-                          >
-                            Choose representative
-                          </Link>
-                        )}
+                      {contract.representative_update && (
+                        <Link
+                          className={ui.secondary}
+                          to={`/sets/${encodeId(item.set_id)}/representative`}
+                        >
+                          Choose representative
+                        </Link>
+                      )}
 
                       {showWorkManagement && (
                         <>
@@ -315,9 +314,7 @@ function SetForm({
   useEffect(() => {
     if (!dirty && !busy && blocker.state === 'blocked') blocker.proceed();
   }, [dirty, busy, blocker]);
-  const canEdit = item
-    ? contract.update && item.status !== 'retired'
-    : contract.create;
+  const canEdit = item ? contract.update : contract.create;
   async function save(event: React.FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -420,9 +417,7 @@ function SetForm({
       )}
       {!canEdit && (
         <p role="alert">
-          {item?.status === 'retired'
-            ? 'Restore this Set before editing.'
-            : `You do not have permission to ${item ? 'edit' : 'create'} Sets.`}
+          {`You do not have permission to ${item ? 'edit' : 'create'} Sets.`}
         </p>
       )}
       {error && (

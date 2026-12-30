@@ -58,17 +58,14 @@ def scope(actor):
     }
 
 
-def allowed_sets():
-    return {v.strip() for v in os.getenv("ASSET_WRITE_SETS", "").split(",") if v.strip()}
-
-
 def authorize(actor, set_id):
     scope(actor)
     if set_id is not None and actor.set_ids is not None and set_id not in actor.set_ids:
         raise DomainError(404, "not_found", "Set unavailable")
-    rollout = allowed_sets()
-    if not WRITE.issubset(actor.permissions) or ("*" not in rollout and set_id not in rollout):
-        raise DomainError(403, "permission_denied", "Asset writes are unavailable for this Set")
+    if not WRITE.issubset(actor.permissions):
+        raise DomainError(
+            403, "asset_access", "Ask an administrator to check your catalog staff role."
+        )
 
 
 async def write_set(conn, actor, set_id, *, allow_deleted_inbox=False):

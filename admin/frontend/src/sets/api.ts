@@ -81,12 +81,12 @@ export async function loadImportSets(signal: AbortSignal) {
   while (sets.length < total) {
     const offset = sets.length ? '&offset=' + sets.length : '';
     const page = await request<Page<SetRecord>>(
-      setBase + '?limit=500' + offset,
+      setBase + '?limit=500&status=all' + offset,
       { signal }
     );
     sets.push(...page.items);
     total = page.total;
     if (!page.items.length) break;
   }
-  return sets.filter((set) => set.status !== 'retired');
+  return sets;
 }
