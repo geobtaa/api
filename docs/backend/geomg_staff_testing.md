@@ -215,8 +215,10 @@ schema journey in `tests/staff_browser.py` when the reference changes.
 
 ### Compatibility and review items
 
-The editor opens on Description and keeps association and publication
-commands available across groups. System dates and language labels are
+The editor opens on Description. Use the tabs on the left or the Section
+menu on narrow screens to change groups. With a tab focused, use the up and
+down arrow keys to move between sections. Set and publication controls
+remain available across groups. System dates and language labels are
 read-only. Creation defaults do not repair older records.
 
 - Search for a managing Set by title or ID on the new Resource form. Check
