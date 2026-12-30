@@ -1,6 +1,8 @@
 import { resourceApiPath } from '../urlIds';
 import { useEffect, useId, useRef, useState } from 'react';
-import { appUrl } from '../api';
+import { request } from '../api';
+import type { GeoBlacklightSchemaAardvark } from 'ogm-viewer/lib';
+import type { preparePreview } from './viewerRecord';
 import { ActionButton } from '../ui/controls';
 import { ui } from '../ui/styles';
 
@@ -69,40 +71,83 @@ export function ResourcePreview({
 
 function Viewer({ id, version }: { id: string; version: number }) {
   const host = useRef<HTMLDivElement>(null);
+  const [preview, setPreview] = useState<ReturnType<typeof preparePreview>>();
+  const [selected, setSelected] = useState<Record<string, string>>({});
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    let active = true;
-    const container = host.current;
-    import('ogm-viewer')
-      .then(() => {
-        if (!active || !container) return;
-        const viewer = document.createElement('ogm-viewer');
-        viewer.setAttribute(
-          'record-url',
-          `${appUrl(resourceApiPath(id))}/metadata?${new URLSearchParams({ version: String(version) })}`
-        );
-        viewer.setAttribute('theme', 'light');
-        viewer.setAttribute('aria-label', 'Saved Resource OGM viewer');
-        container.replaceChildren(viewer);
+    const controller = new AbortController();
+    const { signal } = controller;
+    Promise.all([
+      request<GeoBlacklightSchemaAardvark>(
+        `${resourceApiPath(id)}/metadata?version=${version}`,
+        { signal }
+      ),
+      import('./viewerRecord'),
+      import('ogm-viewer'),
+    ])
+      .then(([metadata, { preparePreview }]) => {
+        if (!signal.aborted) setPreview(preparePreview(metadata));
       })
       .catch(() => {
-        if (active) setFailed(true);
+        if (!signal.aborted) setFailed(true);
       });
-    return () => {
-      active = false;
-      container?.replaceChildren();
-    };
+    return () => controller.abort();
   }, [id, version]);
+
+  useEffect(() => {
+    if (!preview || !host.current) return;
+    const viewer = document.createElement('ogm-viewer');
+    viewer.setAttribute('theme', 'light');
+    viewer.setAttribute('aria-label', 'Saved Resource OGM viewer');
+    host.current.replaceChildren(viewer);
+    Promise.resolve()
+      .then(() => viewer.loadRecord(preview.record(selected)))
+      .catch(() => {
+        if (viewer.isConnected) setFailed(true);
+      });
+    return () => viewer.remove();
+  }, [preview, selected]);
+
   if (failed)
     return (
       <p className="p-4" role="alert">
         Preview could not load. Close and reopen the viewer to retry.
       </p>
     );
+  if (!preview)
+    return (
+      <p className="p-4" role="status">
+        Loading preview…
+      </p>
+    );
   return (
-    <div
-      ref={host}
-      className="min-h-0 flex-1 [&_ogm-viewer]:block [&_ogm-viewer]:size-full"
-    />
+    <>
+      {preview.choices.length > 0 && (
+        <div className="flex flex-wrap gap-3 border-b border-border px-4 py-2">
+          {preview.choices.map(({ uri, name, links }) => (
+            <label key={uri} className={ui.field}>
+              {name}
+              <select
+                className={ui.input}
+                value={selected[uri] ?? links[0].url}
+                onChange={(event) =>
+                  setSelected({ ...selected, [uri]: event.target.value })
+                }
+              >
+                {links.map(({ url, label }, index) => (
+                  <option key={url} value={url}>
+                    {index + 1}. {label || url}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
+        </div>
+      )}
+      <div
+        ref={host}
+        className="min-h-0 flex-1 [&_ogm-viewer]:block [&_ogm-viewer]:size-full"
+      />
+    </>
   );
 }

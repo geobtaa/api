@@ -240,6 +240,12 @@ read-only. Creation defaults do not repair older records.
   header. The dialog shows the last saved version. Press **Escape** or choose
   **Close** and check that the selected tab and unsaved edits are intact.
   Save the change and reopen the viewer to check the updated record.
+- Attach a labeled PMTiles file to a public, published Resource without a
+  bounding box. Open **OGM Viewer** and check that the map draws the archive's
+  features and shows the layer after zooming. With two files of the same
+  preview type, switch files using the labeled selector above the viewer.
+  Check that download links keep their labels. The viewer uses one URL per
+  protocol without changing saved Distributions or exported metadata.
 - Check the OGM preview separately from the editing controls. Distributions
   become a JSON-encoded string in `dct_references_s`. Access Links appear
   as an object mapping institution codes to URLs in `b1g_access_s`.
