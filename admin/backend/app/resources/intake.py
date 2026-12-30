@@ -124,7 +124,7 @@ async def save_batch(connection, actor, actor_id, command, report, key, software
         saved = []
         for row in group:
             cells = next(reader)
-            if row["outcome"] == "created":
+            if row["outcome"] == "created" and not row.get("set_id"):
                 saved.append(
                     dict(
                         batch_id=batch_id,
@@ -143,7 +143,11 @@ async def save_batch(connection, actor, actor_id, command, report, key, software
         batch_id,
         actor_id,
         "saved",
-        {"count": sum(row["outcome"] == "created" for row in report["items"])},
+        {
+            "count": sum(
+                row["outcome"] == "created" and not row.get("set_id") for row in report["items"]
+            )
+        },
     )
 
 
@@ -346,8 +350,6 @@ async def assign(engine, actor, batch_id, command, key=None, software_version=No
             await connection.execute(text("SELECT pg_advisory_xact_lock(718443802)"))
         batch = await batch_for(connection, actor, batch_id, lock=bool(key))
         scope = await get_set(connection, actor, command.set_id, lock=bool(key))
-        if scope.status == "retired":
-            raise DomainError(409, "retired", "Choose a non-retired Set")
         if key:
             actor_id = await actor_identity(connection, actor)
             criteria, replay = await command_receipt(

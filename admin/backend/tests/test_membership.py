@@ -267,6 +267,7 @@ async def test_association_denial_validation_and_active_job_conflicts(api, datab
         await client.put(path, headers=headers(), json={**spec, "target_set_id": str(uuid4())})
     ).status_code == 404
     job = await submit(client, body)
+    assert (await client.put(path, headers=headers(), json=spec)).status_code == 200
     assert (await client.put(path, headers=headers(), json=spec)).status_code == 409
     assert (
         await client.post(f"/api/v1/admin/jobs/{job['job_id']}/cancel", headers=headers())

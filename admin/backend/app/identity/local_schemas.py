@@ -45,6 +45,8 @@ CATALOG_EDITOR_PERMISSIONS = frozenset(
         "source-activity:read",
         "source-activity:create",
         "workflows:read",
+        "workflows:change",
+        "workflows:activate",
     }
 )
 

@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from app.activity import activity
 from app.domain import DomainError
 from app.identity.actors import actor_identity
-from app.jobs.models import items, jobs
+from app.jobs.models import items, jobs, pending_attachment
 from app.persistence import actors
 from app.resources.intake_models import drafts
 from app.resources.models import projection_requests, resources
@@ -39,6 +39,8 @@ class Association(OptionalNote):
         description="Destination Set, or null to make the Resource standalone"
     )
     target_source_id: SetID | None = None
+    source_set_version: int | None = Field(default=None, gt=0)
+    target_set_version: int | None = Field(default=None, gt=0)
     resource_version: int = Field(gt=0)
 
 
@@ -109,19 +111,17 @@ async def representative(engine, actor, set_id, command, key, software_version):
         )
         if replay is not None:
             return await replay_set(connection, replay)
-        if row["status"] == "retired" or row["lock_version"] != command.lock_version:
-            raise DomainError(409, "stale_version", "Set changed or retired. Reload before editing")
+        if row["lock_version"] != command.lock_version:
+            raise DomainError(409, "stale_version", "Set changed. Reload before editing")
         if command.resource_id is not None:
             resource = await connection.scalar(
                 select(resources.c.id)
-                .join(sets, sets.c.set_id == resources.c.set_id)
+                .outerjoin(sets, sets.c.set_id == resources.c.set_id)
                 .where(resources.c.id == command.resource_id, resource_visible(actor))
                 .with_for_update(read=True, of=resources)
             )
             if resource is None:
-                raise DomainError(
-                    422, "invalid_representative", "Choose an accessible managed Resource"
-                )
+                raise DomainError(422, "invalid_representative", "Choose a Resource you can access")
         if command.resource_id == row["represented_by_id"]:
             raise DomainError(422, "no_changes", "Representative is unchanged")
         await connection.execute(
@@ -202,7 +202,7 @@ async def busy_resources(connection, identifiers):
         await connection.scalars(
             select(items.c.resource_id)
             .join(jobs)
-            .where(among(items.c.resource_id, identifiers), jobs.c.state.in_(["queued", "running"]))
+            .where(among(items.c.resource_id, identifiers), pending_attachment())
         )
     )
 
@@ -310,6 +310,13 @@ async def associate(engine, actor, resource_id, command, key, software_version):
             or row["set_id"] != command.source_set_id
         ):
             raise DomainError(409, "stale_version", "Resource changed. Reload and try again")
+        versions = {root["set_id"]: root["lock_version"] for root in roots}
+        for sid, version in (
+            (command.source_set_id, command.source_set_version),
+            (command.target_set_id, command.target_set_version),
+        ):
+            if version is not None and versions.get(sid) != version:
+                raise DomainError(409, "stale_version", "A Set changed. Review the mapping again.")
         sources = {root["set_id"]: root["source_id"] for root in roots}
         previous_source = sources.get(command.source_set_id, row["standalone_source_id"])
         next_source = sources.get(command.target_set_id, previous_source)
@@ -334,7 +341,9 @@ async def associate(engine, actor, resource_id, command, key, software_version):
             raise DomainError(409, "standalone_access", STANDALONE_ACCESS)
         if await busy_resources(connection, [resource_id]):
             raise DomainError(
-                409, "active_jobs", "Finish or cancel active work before reassignment"
+                409,
+                "active_jobs",
+                "An attachment is pending. Wait for the upload to finish, then retry reassignment.",
             )
         await connection.execute(
             update(resources)

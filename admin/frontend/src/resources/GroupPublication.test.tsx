@@ -178,6 +178,7 @@ it('publishes complete Resources and lists what the others are missing', async (
           changed: 2,
           target: 'published',
           incomplete: 3,
+          report_url: '/api/v1/admin/resources/exclusions/id?operation=sets',
           incomplete_resources: [
             { resource_id: 'map-1', missing: ['Resource Class'] },
             { resource_id: 'map-2', missing: ['Title', 'Resource Class'] },
@@ -197,4 +198,7 @@ it('publishes complete Resources and lists what the others are missing', async (
     '3 Resources not published. Add the missing metadata, then publish again: map-1 (Resource Class); map-2 (Title, Resource Class); and 1 more.'
   );
   expect(await screen.findByText(/3 draft/)).toBeVisible();
+  expect(
+    screen.getByRole('link', { name: /Download all excluded/ })
+  ).toHaveAttribute('href', expect.stringContaining('/exclusions/id'));
 });

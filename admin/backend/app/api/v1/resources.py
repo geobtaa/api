@@ -17,6 +17,7 @@ from app.resources import (
     csv_io,
     distribution_csv,
     editor,
+    exclusion_reports,
     group_publication,
     intake,
     reference,
@@ -66,6 +67,34 @@ ResourceID = Annotated[
 ]
 Reader = Annotated[Actor, Depends(require_permissions("resources:read"))]
 Importer = Annotated[Actor, Depends(require_permissions("resources:import"))]
+
+
+@router.get(
+    "/exclusions/{key}",
+    response_class=Response,
+    responses=CSV_RESPONSE,
+    operation_id="resources_exclusion_report",
+    summary="Download excluded Resources from a bulk change",
+)
+async def exclusion_report(key: UUID, operation: str, actor: Reader, database: Database):
+    if operation.startswith("selections:set:"):
+        membership.authorize(actor, "resources:associate")
+    elif not group_publication.allowed(actor) or not operation.startswith(
+        ("sets:publication:", "sources:publication:", "selections:publication:")
+    ):
+        from app.domain import DomainError
+
+        raise DomainError(404, "not_found", "Report unavailable")
+    async with database.connect() as conn:
+        content = await exclusion_reports.download(conn, actor, key, operation)
+    return Response(
+        content,
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": 'attachment; filename="excluded-resources.csv"',
+            "Cache-Control": "private, no-store",
+        },
+    )
 
 
 @router.get(

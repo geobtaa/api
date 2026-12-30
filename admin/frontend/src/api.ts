@@ -37,11 +37,30 @@ export async function request<T>(
   if (response.ok) return response.json() as Promise<T>;
   if (response.status === 401)
     throw new ApiError('Sign in to continue.', 'unauthenticated');
-  if (response.status === 403)
-    throw new ApiError(
-      'You do not have permission for this action.',
-      'forbidden'
-    );
+  if (response.status === 403) {
+    // Only expose reviewed staff guidance. Proxies and authentication errors may
+    // contain internal details or information about inaccessible records.
+    const detail = await response.json?.().catch(() => null);
+    const code = detail?.detail?.code;
+    let message =
+      'You do not have permission for this action. Ask an administrator to check your catalog access.';
+    if (code === 'manifest_disabled')
+      message =
+        'Batch uploads are disabled. Attach files individually from Assets.';
+    else if (code === 'local_only')
+      message =
+        'This import tool is available only in a local development environment.';
+    else if (code === 'asset_access')
+      message =
+        'Ask an administrator to check your catalog staff role before uploading.';
+    else if (url.startsWith('/api/v1/admin/workflow-catalog/'))
+      message =
+        'Only an administrator can change the workflow catalog. Choose an existing workflow in the Set editor.';
+    else if (url.endsWith('/publication'))
+      message =
+        'Check your access to the selected Resources before publishing. Ask an administrator to review your account if needed.';
+    throw new ApiError(message, 'forbidden');
+  }
   if (response.status === 404)
     throw new ApiError(
       'This record is unavailable or outside your access.',

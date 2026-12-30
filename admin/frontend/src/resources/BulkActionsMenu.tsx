@@ -75,7 +75,7 @@ export function BulkActionsMenu({
   selected: string[];
   onDelete?: () => void;
   getSelection: () => Promise<SavedSelection>;
-  onPublished: (text: string) => void;
+  onPublished: (text: React.ReactNode) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);

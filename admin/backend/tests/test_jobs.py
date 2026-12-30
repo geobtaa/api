@@ -161,18 +161,7 @@ async def test_revocation_conflicts_cancellation_and_retirement(api, database_en
     jid = job["job_id"]
     lid = scope["set_id"]
     preview = await client.get(f"/api/v1/admin/sets/{lid}/state-preview?target=retired")
-    # The command guard is authoritative regardless of when a preview was loaded.
-    result = await client.put(
-        f"/api/v1/admin/sets/{lid}/state",
-        headers=headers(),
-        json={
-            "target": "retired",
-            "lock_version": 1,
-            "confirmed": True,
-            "reason": "Source closed",
-        },
-    )
-    assert result.status_code == 409, result.text
+    assert preview.json()["can_proceed"]
     lease = await worker.claim(database_engine)
     actor[0] = replace(MANAGER, permissions=MANAGER.permissions - {"jobs:submit"})
     assert await worker.step(database_engine, *lease, resolver(actor)) is False
@@ -212,7 +201,7 @@ async def test_revocation_conflicts_cancellation_and_retirement(api, database_en
     assert (await client.post(BASE, headers=headers(), json=body)).status_code == 409
     assert preview.status_code == 200
     assert preview.json()["active_jobs"] == 1
-    assert preview.json()["can_proceed"] is False
+    assert preview.json()["can_proceed"] is True
 
 
 async def test_submission_validation_and_workflow_pinning(api, database_engine):

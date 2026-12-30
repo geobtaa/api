@@ -83,7 +83,7 @@ class Catalog:
     def query(self, actor):
         query = select(self.table).where(self.table.c.deleted_at.is_(None))
         if self.name == "sets":
-            query = query.where(set_service.visible(actor), sets.c.status != "retired")
+            query = query.where(set_service.visible(actor))
         return query
 
     def authorize(self, actor, mode=None):
@@ -224,9 +224,9 @@ async def plan(connection, spec, actor, command, *, lock=False):
                     set_service.authorize(actor, set_service.SOURCE_USE)
                     await source_service.get_source(connection, actor, raw["source_id"])
                     fields["source_id"] = raw["source_id"]
-                version = raw.get("lock_version") or ""
+                version = raw.get("lock_version") or str(old["lock_version"])
                 if not version.isascii() or not version.isdigit() or int(version) < 1:
-                    raise ValueError("Export the catalog and keep its lock_version column")
+                    raise ValueError("Use a positive lock_version or leave it out")
                 if int(version) != old["lock_version"]:
                     row.outcome = "conflict"
                     raise ValueError(

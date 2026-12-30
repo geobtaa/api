@@ -215,28 +215,20 @@ async def test_parent_only_still_checks_displayed_counts(api, database_engine):
     assert response.status_code == 409 and response.json()["detail"]["code"] == "stale_preview"
 
 
-async def test_open_tasks_block_only_modes_that_delete_their_set(api, database_engine):
+async def test_open_tasks_are_visible_in_confirmed_deletion_preview(api, database_engine):
     client, actors = api
     await setup_tree(client, actors, database_engine)
     actors[0] = replace(
         actors[0], permissions=actors[0].permissions | {"tasks:create", "tasks:read"}
     )
     prior, _ = await review(client, "sources", ["parent"], cascade=True)
-    item = await task(client, {"set_id": "two"})
-    for kind, ids, cascade in [
-        ("sets", ["one", "two"], False),
-        ("sets", ["two"], True),
-        ("sources", ["parent"], True),
-    ]:
-        spec, preview = await review(client, kind, ids, cascade=cascade)
-        assert preview["sets_with_open_tasks"] == ["two"]
-        response = await client.post(BASE, json=spec, headers=headers())
-        assert response.status_code == 409 and response.json()["detail"]["code"] == "open_tasks"
+    await task(client, {"set_id": "two"})
     assert (await client.post(BASE, json=prior, headers=headers())).status_code == 409
-    spec, preview = await review(client, "sources", ["parent"])
-    assert not preview["sets_with_open_tasks"]
+    _, kept = await review(client, "sources", ["parent"])
+    assert not kept["sets_with_open_tasks"]
+    spec, preview = await review(client, "sets", ["two"])
+    assert preview["sets_with_open_tasks"] == ["two"]
     assert (await client.post(BASE, json=spec, headers=headers())).status_code == 200
-    assert (await client.get("/api/v1/admin/tasks/" + item["task_id"])).status_code == 200
 
 
 async def test_resource_can_leave_deleted_retired_set(api, database_engine):
@@ -294,11 +286,12 @@ async def test_inbox_files_can_leave_deleted_set(api, database_engine, monkeypat
     body = dict(title="Map", revision=1)
     file_path = f"{assets}/{files[0]}"
     assert (await client.patch(file_path, headers=headers(), json=body)).status_code == 409
-    monkeypatch.setenv("ASSET_WRITE_SETS", "two")
+    original = actors[0]
+    actors[0] = replace(original, set_ids=frozenset({"two"}))
     assert (
         await client.patch(file_path, headers=headers(), json=body | {"remove": True})
-    ).status_code == 403
-    monkeypatch.setenv("ASSET_WRITE_SETS", "one,two")
+    ).status_code == 404
+    actors[0] = original
     for aid, action in zip(
         files,
         [{"resource_id": "second"}, {"resource_id": "first/record"}, {"remove": True}],

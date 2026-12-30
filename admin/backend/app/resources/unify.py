@@ -11,6 +11,7 @@ import asyncpg
 from sqlalchemy.engine import make_url
 
 from migrations.catalog.asset_inbox import UPGRADE as ASSET_INBOX_DDL
+from migrations.catalog.asset_jobs import UPGRADE as ASSET_JOBS_DDL
 from migrations.catalog.catalog_deletions import UPGRADE as CATALOG_DELETIONS_DDL
 from migrations.catalog.derivations import UPGRADE as DERIVATION_DDL
 from migrations.catalog.managed_assets import ADD_STORAGE_PREFIX, ADD_VERIFICATION_ERROR
@@ -50,7 +51,7 @@ ADDITIONS = [
     "lifecycle_id",
 ]
 DEPLOYED_COLUMNS = "3a04d6c17051f3d1b5533cb7236274bca1d5019ba55d1004c87caf2cf396fb13"
-REVISION = "asset_inbox_01"
+REVISION = "asset_jobs_01"
 WORKFLOW_TOKEN_DDL = (ADD_EDIT_TOKEN,)
 ASSET_PREFIX_DDL = (ADD_STORAGE_PREFIX,)
 ASSET_VERIFY_DDL = (ADD_VERIFICATION_ERROR,)
@@ -219,6 +220,7 @@ async def migrate(conn, scope, ids, scope_hash, pilot_hash, *, expected_db, conf
                 "resource_profile_01": DERIVATION_DDL,
                 "resource_derivations_01": SET_NOTES_DDL,
                 "set_notes_01": ASSET_INBOX_DDL,
+                "asset_inbox_01": ASSET_JOBS_DDL,
             }
             if revision == "asset_verify_01":
                 pending = [
@@ -233,6 +235,7 @@ async def migrate(conn, scope, ids, scope_hash, pilot_hash, *, expected_db, conf
                     *DERIVATION_DDL,
                     *SET_NOTES_DDL,
                     *ASSET_INBOX_DDL,
+                    *ASSET_JOBS_DDL,
                 ]
             elif revision == "catalog_asset_source_01":
                 pending = [
@@ -246,6 +249,7 @@ async def migrate(conn, scope, ids, scope_hash, pilot_hash, *, expected_db, conf
                     *DERIVATION_DDL,
                     *SET_NOTES_DDL,
                     *ASSET_INBOX_DDL,
+                    *ASSET_JOBS_DDL,
                 ]
             elif revision in upgrades:
                 revisions = list(upgrades)
@@ -317,6 +321,7 @@ async def migrate(conn, scope, ids, scope_hash, pilot_hash, *, expected_db, conf
                                 *DERIVATION_DDL,
                                 *SET_NOTES_DDL,
                                 *ASSET_INBOX_DDL,
+                                *ASSET_JOBS_DDL,
                             )
                         ).encode()
                     ),
@@ -387,6 +392,7 @@ async def migrate(conn, scope, ids, scope_hash, pilot_hash, *, expected_db, conf
             *DERIVATION_DDL,
             *SET_NOTES_DDL,
             *ASSET_INBOX_DDL,
+            *ASSET_JOBS_DDL,
         ):
             await conn.execute(statement)
         if await inventory(conn, ids) != before:

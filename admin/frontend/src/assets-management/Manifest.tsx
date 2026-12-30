@@ -124,7 +124,8 @@ export function Manifest({
         <>
           <p>
             Upload the files to the inbox, then use their file keys in a CSV
-            with the columns {fields.join(', ')}.
+            with the columns {fields.join(', ')}. The display_label column is
+            optional.
           </p>
           <label className={ui.field}>
             Manifest CSV
@@ -194,11 +195,14 @@ export function Manifest({
         {status}{' '}
         {rows.length > 0 &&
           rows.length +
-            ' rows. ' +
+            (rows.length === 1 ? ' row. ' : ' rows. ') +
             (batch
               ? rows.filter((r) => r.disposition === 'applied').length +
                 ' applied.'
-              : rows.filter((r) => r.errors?.length).length + ' with errors.')}
+              : rows.filter((r) => !r.errors?.length).length +
+                ' ready, ' +
+                rows.filter((r) => r.errors?.length).length +
+                ' excluded.')}
       </p>
       {!!rows.length && (
         <div className={ui.tableRegion}>

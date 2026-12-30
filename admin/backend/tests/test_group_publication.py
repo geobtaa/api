@@ -215,7 +215,9 @@ async def test_source_and_set_changes_are_atomic_scoped_and_replayable(api, data
         assert await conn.scalar(select(resources.c.lock_version).where(resources.c.id == rid)) == 3
     staff = actors[0]
     actors[0] = replace(staff, set_ids=frozenset({"second"}))
-    assert (await client.get(SOURCE)).status_code == 403
+    scoped = (await client.get(SOURCE)).json()
+    assert scoped["counts"] == {"unpublished": 1} and scoped["excluded"] == 1
+    assert (await client.put(SOURCE, headers=headers(), json=change)).status_code == 409
     assert (await client.get(url)).status_code == 404
     actors[0] = replace(staff, permissions=staff.permissions - {"resources:bulk-update"})
     assert (await client.put(SOURCE, headers=headers(), json=change)).status_code == 403
@@ -236,6 +238,7 @@ async def test_incomplete_resources_are_reported_while_others_publish(api, datab
             "changed": 1,
             "target": "published",
             "incomplete": 1,
+            "report_url": result.json()["report_url"],
             "incomplete_resources": [{"resource_id": "map-1", "missing": ["Resource Class"]}],
         }
     assert (await client.get(SOURCE)).json()["counts"] == {"published": 1, "draft": 1}

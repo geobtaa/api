@@ -53,3 +53,33 @@ it('retains stable domain error codes without losing the recovery message', asyn
     new ApiError('Reload the current version.', 'stale_version')
   );
 });
+
+it.each([
+  [403, '/api/v1/admin/assets/manifests', 'manifest_disabled', /individually/],
+  [
+    403,
+    '/api/v1/admin/workflow-catalog/maps',
+    'permission_denied',
+    /Only an administrator/,
+  ],
+  [403, '/other', 'unknown', /check your catalog access/],
+  [404, '/resources/hidden', 'not_found', /outside your access/],
+  [401, '/other', 'unknown', /Sign in/],
+] as const)(
+  'gives safe advice for %s on %s',
+  async (status, url, code, expected) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({ detail: { code, message: 'secret' } }),
+            { status }
+          )
+      )
+    );
+    const error = await request<Error>(url).catch((e: Error) => e);
+    expect(error.message).toMatch(expected);
+    expect(error.message).not.toContain('secret');
+  }
+);

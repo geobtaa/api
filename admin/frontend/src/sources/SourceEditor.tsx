@@ -114,7 +114,7 @@ export function SourcePage({
                     {contract.can_publish && (
                       <GroupPublication
                         key={item.source_id}
-                        scope={`Resources in Source “${item.title}”`}
+                        scope={`Accessible Resources in Source “${item.title}”`}
                         url={
                           sourceBase +
                           '/' +

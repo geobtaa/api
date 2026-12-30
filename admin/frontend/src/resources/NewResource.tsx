@@ -161,8 +161,7 @@ function SetField({
     const controller = new AbortController();
     loadImportSets(controller.signal)
       .then((items) => {
-        if (!controller.signal.aborted)
-          setChoices(items.filter((item) => item.status !== 'retired'));
+        if (!controller.signal.aborted) setChoices(items);
       })
       .catch(() => {
         if (!controller.signal.aborted) setFailed(true);
@@ -205,6 +204,7 @@ function SetField({
           {visible.map((item) => (
             <option key={item.set_id} value={item.set_id}>
               {item.title} ({item.set_id})
+              {item.status === 'retired' && ' (retired)'}
             </option>
           ))}
         </SelectControl>

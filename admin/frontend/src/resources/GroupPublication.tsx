@@ -19,7 +19,7 @@ export function GroupPublication({
 }: {
   url: string;
   scope: string;
-  onChanged?: (message: string) => void;
+  onChanged?: (message: React.ReactNode) => void;
 }) {
   const [summary, setSummary] = useState<PublicationSummary | null>(null);
   const [target, setTarget] = useState<PublicationAction | ''>('');
@@ -28,7 +28,7 @@ export function GroupPublication({
   const trigger = useRef<HTMLButtonElement>(null);
   const [retry, setRetry] = useState(0);
   const [error, setError] = useState('');
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState<React.ReactNode>('');
   const saveGroup = useGroupPublicationChange();
   useEffect(() => {
     let active = true;

@@ -305,8 +305,6 @@ async def mutate(
             if set_id is None:
                 raise SetError(409, "duplicate_set_id", "Set ID already exists")
         else:
-            if previous.status == "retired":
-                raise SetError(409, "retired", "Restore this Set before editing")
             values = dict(payload)
             expected = values.pop("lock_version")
             changed_fields = {k for k, v in values.items() if getattr(previous, k) != v}

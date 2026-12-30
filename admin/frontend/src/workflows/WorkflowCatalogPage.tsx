@@ -13,7 +13,31 @@ type ManagedEntry = WorkflowEntry & {
 type Action =
   { kind: 'create' } | { kind: 'edit' | 'delete'; entry: ManagedEntry };
 
+type Session = {
+  actor: { kind: string; permissions: string[]; set_ids: string[] | null };
+};
+
 export function WorkflowCatalogPage() {
+  return (
+    <Load<Session> url="/api/v1/admin/session">
+      {({ actor }) => (
+        <Catalog
+          canManage={
+            actor.kind === 'user' &&
+            actor.set_ids === null &&
+            actor.permissions.some((permission) =>
+              ['identity:manage', 'workflow-catalog:manage'].includes(
+                permission
+              )
+            )
+          }
+        />
+      )}
+    </Load>
+  );
+}
+
+function Catalog({ canManage }: { canManage: boolean }) {
   const [revision, reload] = useState(0);
   const [message, setMessage] = useState('');
   const [action, setAction] = useState<Action | null>(null);
@@ -30,15 +54,18 @@ export function WorkflowCatalogPage() {
     <main id="main-content" className={ui.page}>
       <h1>Workflows</h1>
       <p className={ui.intro}>
-        Manage the workflows available in the Set editor. Changes apply to every
-        Set that uses the workflow.
+        {canManage
+          ? 'Manage the workflows available in the Set editor. Changes apply to every Set that uses the workflow.'
+          : 'Choose one of these workflows when editing a Set. An administrator can change the catalog.'}
       </p>
       <p role="status" className={ui.saved}>
         {message}
       </p>
-      <Load<ManagedEntry[]>
+      <Load<(WorkflowEntry | ManagedEntry)[]>
         key={revision}
-        url={workflowCatalogUrl + '/management'}
+        url={
+          canManage ? workflowCatalogUrl + '/management' : workflowCatalogUrl
+        }
       >
         {(entries) =>
           action ? (
@@ -55,14 +82,16 @@ export function WorkflowCatalogPage() {
             />
           ) : (
             <>
-              <div className={ui.toolbar}>
-                <button
-                  className={ui.primary}
-                  onClick={() => choose({ kind: 'create' })}
-                >
-                  New workflow
-                </button>
-              </div>
+              {canManage && (
+                <div className={ui.toolbar}>
+                  <button
+                    className={ui.primary}
+                    onClick={() => choose({ kind: 'create' })}
+                  >
+                    New workflow
+                  </button>
+                </div>
+              )}
               {entries.length === 0 ? (
                 <p>No workflows yet.</p>
               ) : (
@@ -73,7 +102,7 @@ export function WorkflowCatalogPage() {
                         <th>Workflow</th>
                         <th>Description</th>
                         <th>Acquisition mode</th>
-                        <th>Actions</th>
+                        {canManage && <th>Actions</th>}
                       </tr>
                     </thead>
                     <tbody>
@@ -87,30 +116,32 @@ export function WorkflowCatalogPage() {
                             {entry.description || '—'}
                           </td>
                           <td>{entry.acquisition_mode || '—'}</td>
-                          <td>
-                            <button
-                              className={ui.textAction}
-                              aria-label={'Edit ' + entry.label}
-                              onClick={() => choose({ kind: 'edit', entry })}
-                            >
-                              Edit
-                            </button>
-                            {entry.used_by_sets ? (
-                              <span>Used by Sets</span>
-                            ) : entry.used_by_lifecycles ? (
-                              <span>Used by a legacy Lifecycle</span>
-                            ) : (
+                          {canManage && 'edit_token' in entry && (
+                            <td>
                               <button
                                 className={ui.textAction}
-                                aria-label={'Delete ' + entry.label}
-                                onClick={() =>
-                                  choose({ kind: 'delete', entry })
-                                }
+                                aria-label={'Edit ' + entry.label}
+                                onClick={() => choose({ kind: 'edit', entry })}
                               >
-                                Delete
+                                Edit
                               </button>
-                            )}
-                          </td>
+                              {entry.used_by_sets ? (
+                                <span>Used by Sets</span>
+                              ) : entry.used_by_lifecycles ? (
+                                <span>Used by a legacy Lifecycle</span>
+                              ) : (
+                                <button
+                                  className={ui.textAction}
+                                  aria-label={'Delete ' + entry.label}
+                                  onClick={() =>
+                                    choose({ kind: 'delete', entry })
+                                  }
+                                >
+                                  Delete
+                                </button>
+                              )}
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>

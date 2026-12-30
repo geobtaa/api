@@ -133,11 +133,10 @@ export function AssetsPage() {
         <h1>Assets</h1>
       </header>
       {options &&
-        ((
-          rid
-            ? options.can_attach
-            : options.personal_inbox || options.sets.length > 0
-        ) ? (
+        (options.writes_enabled &&
+        (rid
+          ? options.can_attach
+          : options.personal_inbox || options.sets.length > 0) ? (
           <Uploads
             key={rid ?? 'inbox'}
             rid={rid}

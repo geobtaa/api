@@ -58,8 +58,6 @@ async def create_draft(engine, actor, command, key, software_version):
             if visible is None:
                 raise DomainError(404, "not_found", "Resource not found")
             return prior
-        if scope and scope.status == "retired":
-            raise DomainError(409, "retired", "Choose a non-retired Set")
         identifier = await insert_catalog_record(
             connection,
             resources.c.id,

@@ -1,3 +1,4 @@
+import { withReport } from './ExclusionReport';
 import { useEffect, useRef, useState } from 'react';
 import { request } from '../api';
 import { ActionButton } from '../ui/controls';
@@ -20,7 +21,7 @@ export function BulkSetDialog({
   count: number;
   getSelection: () => Promise<SavedSelection>;
   cancel: () => void;
-  done: (message: string) => void;
+  done: (message: React.ReactNode) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const key = useRef<{ target: string | null; key: string } | null>(null);
@@ -60,7 +61,7 @@ export function BulkSetDialog({
           body: JSON.stringify({ target_set_id: target }),
         }
       );
-      done(describeSetChange(result, title));
+      done(withReport(describeSetChange(result, title), result.report_url));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -82,7 +83,8 @@ export function BulkSetDialog({
       </h2>
       <p className="mb-4 text-sm text-text-secondary">
         Resource IDs, metadata and publication state stay the same. Resources
-        changed since selection or with active jobs are skipped and listed.
+        changed since selection or awaiting a file attachment are skipped and
+        listed.
       </p>
       <SetPicker
         disabled={busy || !selectionId}

@@ -158,10 +158,7 @@ export function DeleteDialog({
     setCascade(next);
   }
   const canConfirm =
-    reviewed &&
-    preview !== null &&
-    preview.sets_with_open_tasks.length === 0 &&
-    (!cascade || preview.can_cascade);
+    reviewed && preview !== null && (!cascade || preview.can_cascade);
   async function confirm() {
     if (!preview || !canConfirm || inFlight.current) return;
     inFlight.current = true;
@@ -329,7 +326,8 @@ export function DeleteDialog({
             className="rounded-lg border border-danger/30 bg-danger-soft px-4 py-3"
           >
             <p className="m-0 font-semibold">
-              Resolve open Tasks before deleting these Sets.
+              These Sets have open Tasks. Deletion will hide the Sets and their
+              Tasks while preserving their history.
             </p>
             <ul className="mt-1 list-inside list-disc [overflow-wrap:anywhere]">
               {preview.sets_with_open_tasks.map((id) => (

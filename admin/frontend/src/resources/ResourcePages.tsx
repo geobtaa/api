@@ -56,7 +56,7 @@ export function ResourceList() {
   const [permissions, setPermissions] = useState<
     Pick<Page, 'can_create' | 'can_bulk_edit'>
   >({});
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState<React.ReactNode>('');
   const scope: Record<string, string> = {
     ...(setId ? { set_id: setId } : {}),
     ...(filters ? { filters } : {}),
@@ -191,7 +191,7 @@ type ResultsProps = {
   offset: number;
   changePage: (value: number) => void;
   onLoaded: (permissions: Pick<Page, 'can_create' | 'can_bulk_edit'>) => void;
-  onPublished: (text: string) => void;
+  onPublished: (text: React.ReactNode) => void;
 };
 
 // Saved selections belong to a query. Individual checkboxes belong to one page.

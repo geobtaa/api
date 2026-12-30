@@ -64,7 +64,9 @@ The editor gets status and contributor choices from the staff API.
 Enter one content type or geographic scope per line. GEOMG stores each as a
 PostgreSQL text array and uses JSON arrays in catalog CSV cells, so values can
 contain commas. Empty lists export as blank cells. Inventory CSV imports
-preserve existing IDs. Staff can search by title, ID, current code, or legacy code.
+preserve existing IDs. For Source and Set updates, include the ID and the
+columns to change. An optional `lock_version` detects changes since export.
+GEOMG always checks for edits made after preview. Staff can search by title, ID, current code, or legacy code.
 
 ## Set catalog
 
@@ -74,7 +76,11 @@ is searchable and appears read-only in the editor. Sets without a catalog workfl
 display their historical workflow label. Use the state actions to deactivate,
 retire, restore, or activate a Set. GEOMG shows the effect first and asks for no
 written reason. Restoration returns the Set to inactive. Choosing or clearing a
-representative Resource saves directly. Activity records every change.
+representative Resource saves directly. Any accessible Resource can represent
+a Set, including a standalone Resource. This never reassigns the Resource.
+Staff can correct a retired Set's metadata and representative without restoring
+it. Retirement preserves existing tasks and allows queued work to finish.
+Activity records every change.
 
 The Set detail and browse pages show the latest Activity Log date for any entry,
 the latest review date, and the latest harvest date. An empty date means the Set
@@ -126,8 +132,8 @@ counts. Leave it unchecked to delete only the selection. Related records keep th
 metadata, and ownership links and remain accessible. The cascade option also
 deletes the owned descendants, including Resources below a previously deleted
 Set. A Set representative owned by another Set is outside the cascade.
-Resolve open Tasks before deleting their Set. The confirmation lists the Sets
-that need attention. A Source-only deletion keeps those Sets and Tasks accessible.
+The confirmation identifies Sets with open Tasks. Deleting those Sets hides
+the Tasks while preserving their history. A Source-only deletion keeps those Sets and Tasks accessible.
 Resources can be reassigned from a deleted Set, including a retired Set, with
 the editor **Set** field, **Actions → Change Set** or CSV (see
 [GEOMG publication](../docs/backend/geomg_publication.md)). Staff
@@ -145,8 +151,9 @@ Set scope. Set and Resource selections respect the user's scope.
 
 ## Workflow catalog
 
-Open **Workflows** to create a workflow or edit its label, description, and
-acquisition mode. The ID is permanent. The Set editor displays the current
+All catalog staff can browse **Workflows** and draft, edit and activate a
+workflow on an accessible active Set. Administrators can also create a shared
+catalog entry or edit its label, description and acquisition mode. The ID is permanent. The Set editor displays the current
 catalog label and saves the ID, so editing a catalog entry updates what staff
 see for every linked Set. A workflow can be deleted after all Set and legacy
 Lifecycle references have been removed.
@@ -211,7 +218,8 @@ county-maps,2020-04-17,review,Checked the county portal,0,
 
 Valid activity types are `harvest`, `acquisition`, `ingest`, `review`, `enrich`,
 `update`, `retire`, and `other`. The script reports CSV line numbers for invalid
-records and imports the entire validated file in one transaction. Running the
-identical file again under the same staff identity replays the original result.
+records and saves eligible rows. Only `set_id`, `date` and `activity_type` are
+required. Submit only corrected rows in a new file. Running the identical
+file again under the same staff identity replays the original result.
 Use `--api` for a different loopback origin and `--cookie-file` when the local
 API requires a signed-in staff session.

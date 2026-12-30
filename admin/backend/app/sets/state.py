@@ -73,13 +73,13 @@ async def preview(engine, actor, set_id, target):
     ]
     if target == "retired":
         consequences.append(
-            "Retirement stops new Tasks, maintenance changes and routine Set edits. "
+            "Retirement stops new Tasks and maintenance changes. "
             "The Set is omitted from default lists."
         )
         if count:
-            consequences.append(f"Resolve {count} open Task(s) before retiring this Set.")
+            consequences.append(f"{count} open Task(s) will remain on this Set.")
         if job_count:
-            consequences.append(f"Finish or cancel {job_count} active job(s) before retirement.")
+            consequences.append(f"{job_count} active job(s) can continue after retirement.")
     elif target == "inactive":
         consequences.append(
             "Future recurring Tasks pause. Existing Tasks can still be completed. "
@@ -99,7 +99,7 @@ async def preview(engine, actor, set_id, target):
         open_tasks=count,
         active_jobs=job_count,
         managed_resources=resource_count,
-        can_proceed=target != "retired" or (count == 0 and job_count == 0),
+        can_proceed=True,
         consequences=consequences,
     )
 
@@ -138,10 +138,6 @@ async def change(engine, actor, set_id, command, key, software_version):
         if previous.lock_version != command.lock_version:
             raise SetError(409, "stale_version", "Set changed. Refresh the state preview.")
         action = transition(actor, previous.status, command.target)
-        if command.target == "retired" and await open_tasks(connection, set_id):
-            raise SetError(409, "open_tasks", "Resolve open Tasks before retiring this Set")
-        if command.target == "retired" and await active_jobs(connection, set_id):
-            raise SetError(409, "active_jobs", "Finish or cancel active jobs before retirement")
         await connection.execute(
             update(sets)
             .where(sets.c.set_id == set_id)

@@ -137,7 +137,7 @@ async def test_manual_filters_scope_and_sort(api):
     assert (await client.get(ALL)).status_code == 403
 
 
-async def test_validation_and_all_or_nothing_import(api, database_engine):
+async def test_validation_and_partial_import(api, database_engine):
     client, actors = api
     await create(client, set_id="one")
     await create(client, set_id="two")
@@ -160,15 +160,14 @@ async def test_validation_and_all_or_nothing_import(api, database_engine):
     good = HEADER + 'one,2020-02-29,acquisition,"Quoted, field",0,\ntwo,2021-12-31,retire,,,7\n'
     bad = good + "missing,2020-01-01,other,,,\none,2020-02-30,other,,,\none,1999-01-01,other,,-1,\n"
     url = ALL + "/import"
-    response = await client.post(url, headers=headers(), json={"csv": bad})
-    assert response.status_code == 200, response.text
-    assert response.json()["imported"] == 0
-    assert [x["row"] for x in response.json()["errors"]] == [4, 5, 6]
-    assert (await client.get(ALL)).json()["total"] == 0
     key = headers()
-    for _ in range(2):
-        result = await client.post(url, headers=key, json={"csv": good})
-        assert result.json() == {"imported": 2, "errors": []}
+    response = await client.post(url, headers=key, json={"csv": bad})
+    assert response.status_code == 200, response.text
+    assert response.json()["imported"] == 2
+    assert [x["row"] for x in response.json()["errors"]] == [4, 5, 6]
+    assert (await client.get(ALL)).json()["total"] == 2
+    result = await client.post(url, headers=key, json={"csv": bad})
+    assert result.json() == response.json()
     for set_id, expected_date in [("one", "2020-02-29"), ("two", "2021-12-31")]:
         summary = (await client.get(BASE + "/" + set_id)).json()
         assert summary["last_activity"] == expected_date
@@ -178,7 +177,7 @@ async def test_validation_and_all_or_nothing_import(api, database_engine):
     assert items[1]["notes"] == "Quoted, field" and items[1]["new_records"] == 0
     assert items[1]["retired_records"] is None
     actors[0] = replace(EDITOR, set_ids=frozenset({"one"}))
-    denied = await client.post(url, headers=key, json={"csv": good})
+    denied = await client.post(url, headers=key, json={"csv": bad})
     assert denied.json()["imported"] == 0 and denied.json()["errors"][0]["row"] == 3
     async with database_engine.connect() as conn:
         assert await conn.scalar(select(func.count()).select_from(set_activities)) == 2
@@ -263,12 +262,14 @@ async def test_import_script_against_staff_api(api, tmp_path):
 
             good = HEADER + "county,1990-01-31,harvest,First harvest,4,0\n"
             code, out, err = await run_csv(good + "missing,2000-01-31,review,,,\n")
-            assert code == 1 and "Imported 0" in out and "Row 3:" in err
-            assert (await client.get(ALL)).json()["total"] == 0
-            for _ in range(2):
-                code, out, err = await run_csv(good)
-                assert (code, out.strip(), err) == (0, "Imported 1 activity.", "")
+            assert code == 1 and "Imported 1" in out and "Row 3:" in err
             assert (await client.get(ALL)).json()["total"] == 1
+            for _ in range(2):
+                code, out, err = await run_csv(
+                    "set_id,date,activity_type\ncounty,2000-01-31,review\n"
+                )
+                assert (code, out.strip(), err) == (0, "Imported 1 activity.", "")
+            assert (await client.get(ALL)).json()["total"] == 2
         finally:
             server.should_exit = True
             await serving

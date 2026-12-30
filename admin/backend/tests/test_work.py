@@ -233,18 +233,8 @@ async def test_paused_set_completion_resumes_exactly_once_and_retirement_guards_
         json={"lock_version": 0, "interval": "P1M", "next_due_on": "2026-08-01"},
     )
     assert result.status_code == 200, result.text
-    assert (
-        await client.put(
-            setpath + "/state",
-            headers=headers(),
-            json={
-                "lock_version": 1,
-                "target": "retired",
-                "reason": "End collection",
-                "confirmed": True,
-            },
-        )
-    ).status_code == 409
+    retirement = await client.get(setpath + "/state-preview?target=retired")
+    assert retirement.json()["can_proceed"] and retirement.json()["open_tasks"] == 1
     assert (
         await client.put(
             setpath + "/state",

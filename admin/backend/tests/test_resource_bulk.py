@@ -211,13 +211,10 @@ async def test_bulk_clear_unassigned_draft_and_skip_protected_resources(api, dat
     await submit(client, {**job, "selection": job["selection"][2:]})
     assert (await apply(client, path)).status_code == 200
     report = (await client.get(path)).json()
-    assert report["totals"] == {"changed": 1, "read_only": 1, "active_job": 1}
-    assert [row["reason"] for row in report["items"]] == [
-        None,
-        PUBLISHED_ACCESS,
-        REASONS["active_job"],
-    ]
-    assert report["skip_reasons"] == {PUBLISHED_ACCESS: 1, REASONS["active_job"]: 1}
+    # Validation reads a snapshot and rechecks its version before reporting.
+    assert report["totals"] == {"changed": 2, "read_only": 1}
+    assert [row["reason"] for row in report["items"]] == [None, PUBLISHED_ACCESS, None]
+    assert report["skip_reasons"] == {PUBLISHED_ACCESS: 1}
     assert report["items"][0]["changes"]["dct_accessRights_s"] == {
         "before": "Legacy value",
         "after": None,

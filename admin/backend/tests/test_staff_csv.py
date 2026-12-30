@@ -913,10 +913,10 @@ async def test_csv_publication_preserves_suppression_and_managing_set(
             "ID,Title,Publication State\neditor/test,Edited,published\nnew,New,draft",
             set_id=scope["set_id"],
         )
-        # Existing Resources stay editable. New ones need a Set that is not retired.
+        # Both creation and editing are available on a retired Set.
         edited, new = restricted["items"]
         assert edited["outcome"] == "update" and not edited["errors"]
-        assert new["outcome"] == "invalid" and "retired" in str(new["errors"])
+        assert new["outcome"] == "create" and not new["errors"]
     actors[0] = replace(actors[0], set_ids=frozenset())
     # Explicit Set scope returns 404 before an inaccessible receipt can be read.
     await apply(client, RESOURCE, body, key, status=403 if deleted else 404)
@@ -1184,7 +1184,7 @@ async def test_csv_move_rechecks_access_and_set_versions_and_records_both_sides(
         )
 
 
-async def test_csv_moves_blocked_by_active_jobs_or_deleted_destination(api, database_engine):
+async def test_csv_moves_during_validation_still_check_deleted_destination(api, database_engine):
     from test_jobs import setup, submit
 
     client, actors = api
@@ -1199,13 +1199,13 @@ async def test_csv_moves_blocked_by_active_jobs_or_deleted_destination(api, data
     body, report = await preview(client, RESOURCE, None, source)
     assert report["ready"] == 1
     await submit(client, job)
-    await apply(client, RESOURCE, body, status=409)
-    _, blocked = await preview(client, RESOURCE, None, source)
-    assert "active work" in str(blocked["items"][0]["errors"])
+    _, allowed = await preview(client, RESOURCE, None, source)
+    assert allowed["ready"] == 1
     async with database_engine.begin() as db:
         await db.execute(update(sets).where(sets.c.set_id == dest).values(deleted_at=func.now()))
     _, blocked = await preview(client, RESOURCE, None, source)
     assert blocked["ready"] == 0 and "destination" in str(blocked["items"][0]["errors"])
+    await apply(client, RESOURCE, body, status=409)
 
 
 async def test_csv_clears_and_assigns_sets_without_routine_gates(api, database_engine):
