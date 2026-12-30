@@ -512,11 +512,11 @@ async def plan_rows(connection, actor, command, rows):
             row["errors"].extend(source_membership.assertion_errors(row, scope.source_id))
             row["set_id"] = scope.set_id
         elif not creating and target is not None:
-            # The same blank cell is absent on create and clears a stored value on update.
+            # Blank clears populated metadata. Preserve NULL and [] since both export blank.
             for name in blank_fields:
                 if name == "distributions":
                     row["distributions"] = []
-                elif name not in row["clear_fields"] and (target[name] is not None):
+                elif name not in row["clear_fields"] and target[name] not in (None, []):
                     row["clear_fields"].append(name)
             # Pin the reviewed snapshot in the preview hash for every update mode.
             row["lock_version"] = target["lock_version"]

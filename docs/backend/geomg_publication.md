@@ -100,8 +100,11 @@ map-2,County survey,Maps|Datasets,1898|1899
 
 Keep **CSV Encoding** when editing an export. For unusual values like a
 description containing a literal pipe, the exporter quotes each value inside
-the cell. In a `geomg-v2` row, `"A|B"|"C"` represents two values. The marker
-`\0` preserves an empty list separately from a blank cell.
+the cell. In a `geomg-v2` row, `"A|B"|"C"` represents two values.
+
+Both standard and technical exports leave empty lists blank. Reimporting
+an unchanged blank cell preserves an already empty list. GEOMG still reads
+the `\0` marker in older `geomg-v2` files.
 
 Resource template and export requests default to `format=labels`. Older
 files with technical field names and JSON arrays still import. API clients
@@ -136,8 +139,10 @@ again to review the new values.
 A title like `'90s street map`
 keeps its apostrophe. The exporter adds a protective apostrophe before
 `=`, `+`, `-`, `@`, tab, carriage return, newline or another apostrophe.
-Import removes that extra character in marked rows. To enter a literal
-apostrophe before one of those characters, double the apostrophe.
+Numeric Bounding Box and Centroid coordinates keep their signs without
+an apostrophe. Import removes protective apostrophes from marked rows,
+including older exports. To enter a literal apostrophe before one of those
+characters, double the apostrophe.
 
 Local catalog editors can import spreadsheets, change Set assignments, make
 bulk edits and delete Resources within their existing access scope. Deletion

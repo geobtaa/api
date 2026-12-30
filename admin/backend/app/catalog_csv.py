@@ -137,7 +137,7 @@ async def export(connection, spec, actor):
     async for row in rows.mappings():
         cells = dict(row)
         for name in array_fields:
-            cells[name] = json.dumps(cells[name], ensure_ascii=False)
+            cells[name] = json.dumps(cells[name], ensure_ascii=False) if cells[name] else ""
         yield csv_line(
             [
                 "apostrophe-v1" if k == "_csv_encoding" else safe_cell(str(cells.get(k) or ""))

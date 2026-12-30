@@ -194,7 +194,9 @@ schema journey in `tests/staff_browser.py` when the reference changes.
   Source. An explicit Source must match a supplied Set.
 - Check the template and selected export for field labels
   such as **Title** and **Resource Class**. Verify that `Maps|Datasets` and
-  `1898|1899` each import as two values. Keep **CSV Encoding** and reimport
+  `1898|1899` each import as two values. Check that empty lists export as
+  blank cells and that negative Bounding Box and Centroid coordinates have
+  no leading apostrophe. Keep **CSV Encoding** and reimport
   an unchanged export. The preview should show no changes.
   Omitted columns preserve fields. Blank
   editable metadata cells clear existing values. A blank association cell
