@@ -17,6 +17,7 @@ from test_staff_csv import api as resource_api
 
 from app.identity.local_schemas import CATALOG_EDITOR_PERMISSIONS
 from app.resources import csv_io, editor
+from app.resources.csv_schema import validate_export
 from app.resources.models import resources
 from app.resources.preview import record
 from app.resources.profile import EDITABLE, PROFILE
@@ -51,7 +52,7 @@ def test_profile_field_order_and_publication_gates():
         name = field["name"]
         assert PROFILE[name]["multiple"] == isinstance(resources.c[name].type, ARRAY), name
         assert field["label"] == PROFILE[name]["label"]
-    assert csv_io.columns(actor) == [
+    assert csv_io.columns(actor, "technical") == [
         n
         for n in PROFILE
         if n in EDITABLE or n in {"id", "source_id", "set_id", "b1g_publication_state_s"}
@@ -183,8 +184,8 @@ async def test_profile_csv_roundtrip_and_source_changes(api, database_engine):
     assert item["metadata"]["gbl_indexYear_im"] == [1981, 1982, 1984]
     response = await client.get(RESOURCE + "/export", params={"ids": "new-map"})
     rows = list(csv.DictReader(io.StringIO(response.text)))
-    assert len(rows) == 1 and rows[0]["gbl_dateRange_drsim"] == "1981-1982|1984-1984"
-    assert json.loads(rows[0]["gbl_resourceClass_sm"]) == ["Other"]
+    assert len(rows) == 1 and rows[0]["Date Range"] == "1981-1982|1984-1984"
+    assert rows[0]["Resource Class"] == "Other"
     _, plan = await preview(client, RESOURCE, None, response.text)
     assert plan["items"][0]["outcome"] == "unchanged", plan
     await upload("id,source_id\nnew-map,(none)")
@@ -268,18 +269,19 @@ async def test_profile_csv_examples_survive_reimport_and_a_second_edit(api, data
     await catalog(client, database_engine, Random(625), 4)
     actors[0] = replace(actors[0], permissions=CATALOG_EDITOR_PERMISSIONS)
     fields = {
-        field.name: field.csv_example
+        field.csv_heading: field.csv_example
         for field in resource_reference(actors[0]).attributes
         if field.csv_heading
     }
-    fields.update(id="atlas-000", source_id="parent", set_id="north")
-    fields["dct_description_sm"] = json.dumps(['County, "Café"', "Second\nline", "A|B"])
+    fields.update({"ID": "atlas-000", "Source ID": "parent", "Set ID": "north"})
+    fields["Description"] = 'County, "Café"|Second paragraph'
 
     async def export_row():
-        response = await client.get(RESOURCE + "/export", params={"ids": fields["id"]})
+        response = await client.get(RESOURCE + "/export", params={"ids": fields["ID"]})
         assert response.status_code == 200
+        assert validate_export(io.StringIO(response.text)) == 1
         (row,) = csv.DictReader(io.StringIO(response.text))
-        assert list(row) == [*fields, "_csv_encoding"]
+        assert list(row) == [*fields, "CSV Encoding"]
         return row
 
     body, plan = await preview(client, RESOURCE, "update", document(fields, fields.values()))
@@ -287,17 +289,15 @@ async def test_profile_csv_examples_survive_reimport_and_a_second_edit(api, data
     await apply(client, RESOURCE, body)
     original = await export_row()
     for name, value in fields.items():
-        if PROFILE[name]["multiple"] and name != "gbl_dateRange_drsim":
-            assert json.loads(original[name]) == json.loads(value), name
-        elif PROFILE[name]["control"] == "Date picker":
+        if name in {"Date Accessioned", "Date Retired"}:
             assert original[name] == value + " 00:00:00", name
-        elif name == "dcat_bbox":
+        elif name == "Bounding Box":
             assert original[name] == "'" + value
         else:
             assert original[name] == value, name
     _, same = await preview(client, RESOURCE, "update", document(original, original.values()))
     assert same["items"][0]["outcome"] == "unchanged", same
-    edited = {**original, "dct_title_s": "A revised map"}
+    edited = {**original, "Title": "A revised map"}
     body, plan = await preview(client, RESOURCE, "update", document(edited, edited.values()))
     assert set(plan["items"][0]["changes"]) == {"dct_title_s"}
     await apply(client, RESOURCE, body)
@@ -350,10 +350,10 @@ async def test_id_only_csv_and_batch_source_moves_preserve_identity_and_facets(
     params["filters"] = json.dumps({"source": ["parent"]})
     exported = await client.get(RESOURCE + "/export", params=params)
     rows = list(csv.DictReader(io.StringIO(exported.text)))
-    assert {row["id"] for row in rows} == set(ids)
+    assert {row["ID"] for row in rows} == set(ids)
     for row in rows:
-        assert row["source_id"] == "parent" and not row["set_id"]
-        assert json.loads(row["gbl_resourceClass_sm"]) == ["Maps"]
+        assert row["Source ID"] == "parent" and not row["Set ID"]
+        assert row["Resource Class"] == "Maps"
     await upload(source_id="(none)")
     assert (await client.get(path)).json()["source_id"] is None
 
@@ -462,7 +462,7 @@ async def test_csv_calculation_tracks_full_exports_and_explicit_replacements(api
     await upload('id,gbl_dateRange_drsim,dcat_bbox\nrepeat,1991-1992,"1,2,3,4"')
     exported = (await client.get(RESOURCE + "/export", params={"ids": "repeat"})).text
     row = next(csv.DictReader(io.StringIO(exported)))
-    row.update(gbl_dateRange_drsim="1999-1999|2001-2002", dcat_bbox="2,3,4,5")
+    row.update({"Date Range": "1999-1999|2001-2002", "Bounding Box": "2,3,4,5"})
     metadata = await upload(document(row, row.values()))
     assert metadata["gbl_indexYear_im"] == [1999, 2001, 2002] and metadata["dcat_centroid"] == "4,3"
     await upload('id,gbl_indexYear_im,dcat_centroid\nrepeat,[1900],"44,-93"')

@@ -11,6 +11,7 @@ from test_jobs import MANAGER, setup
 from test_managing_sets import api as set_api
 from test_managing_sets import headers
 
+from app.resources.csv_schema import validate_export
 from app.resources.models import resources
 from app.resources.selection_models import selection_items, selections
 
@@ -55,7 +56,7 @@ async def test_csv_exports_all_saved_members_with_current_values(api, database_e
     response = await client.get(EXPORT, params={"selection_id": empty.json()["selection_id"]})
     assert response.status_code == 200
     reader = csv.DictReader(io.StringIO(response.text))
-    assert "id" in reader.fieldnames
+    assert "ID" in reader.fieldnames
     assert list(reader) == []
 
 
@@ -65,7 +66,8 @@ async def test_csv_selection_rechecks_access_and_rejects_mixed_scopes(api, datab
     saved = await client.post(BASE, headers=headers(), json={"ids": ["resource-1"]})
     params = {"selection_id": saved.json()["selection_id"]}
     response = await client.get(EXPORT, params=params)
-    assert [r["id"] for r in csv.DictReader(io.StringIO(response.text))] == ["resource-1"]
+    assert validate_export(io.StringIO(response.text)) == 1
+    assert [r["ID"] for r in csv.DictReader(io.StringIO(response.text))] == ["resource-1"]
     for extra in [
         {"q": "other"},
         {"ids": "resource-0"},

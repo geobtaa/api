@@ -346,7 +346,7 @@ it.each([false, true])(
       screen.getByRole('link', { name: 'Export selected CSV' })
     ).toHaveAttribute(
       'href',
-      '/api/v1/admin/resources/csv/export?format=technical&selection_id=saved'
+      '/api/v1/admin/resources/csv/export?format=labels&selection_id=saved'
     );
     expect(posts).toHaveLength(1);
     expect(posts[0].body).toEqual({ q: '', set_id: null, filters });
@@ -372,7 +372,7 @@ it('discards a delayed select-all response after the user changes the checked ro
     await screen.findByRole('link', { name: 'Export selected CSV' })
   ).toHaveAttribute(
     'href',
-    '/api/v1/admin/resources/csv/export?format=technical&ids=map%2F2'
+    '/api/v1/admin/resources/csv/export?format=labels&ids=map%2F2'
   );
   expect(screen.getByText('1 selected')).toBeVisible();
 });

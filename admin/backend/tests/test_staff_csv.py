@@ -784,8 +784,8 @@ async def test_csv_validates_publication_against_final_metadata_and_rechecks_acc
     }
     await apply(client, RESOURCE, body)
     saved = next(csv.DictReader(io.StringIO((await client.get(RESOURCE + "/export")).text)))
-    assert saved["b1g_publication_state_s"] == "published"
-    assert saved["schema_provider_s"] == saved["dct_license_sm"] == ""
+    assert saved["Publication State"] == "published"
+    assert saved["Institutional Holdings"] == saved["License"] == ""
     # Removing a required field is allowed when unpublishing in the same row.
     source = "ID,Resource Class,Publication State\neditor/test,,unpublished"
     body, plan = await preview(client, RESOURCE, None, source)
@@ -1061,11 +1061,11 @@ async def test_blank_cells_clear_existing_fields_and_omit_new_values(api):
     saved = await apply(client, RESOURCE, body)
     assert [r["outcome"] for r in saved["items"]] == ["updated", "created"]
     exported = list(csv.DictReader(io.StringIO((await client.get(RESOURCE + "/export")).text)))
-    record = next(r for r in exported if r["id"] == "editor/test")
-    assert record["set_id"] == scope["set_id"]
-    assert record["schema_provider_s"] == record["dct_description_sm"] == ""
-    assert "distributions" not in record
-    assert record["gbl_indexYear_im"] == "[1900]"
+    record = next(r for r in exported if r["ID"] == "editor/test")
+    assert record["Set ID"] == scope["set_id"]
+    assert record["Institutional Holdings"] == record["Description"] == ""
+    assert "Distributions" not in record
+    assert record["Index Year"] == "1900"
     assert all("__clear" not in column for column in record)
     _, repeated = await preview(client, RESOURCE, None, source)
     assert [r["outcome"] for r in repeated["items"]] == ["unchanged", "unchanged"]

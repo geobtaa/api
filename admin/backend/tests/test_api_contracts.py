@@ -218,18 +218,20 @@ def test_resource_schema_matches_editor_import_and_publication_contracts():
     }
     assert fields["dct_format_s"]["ogm_warning"]
     assert not fields["gbl_mdVersion_s"]["ogm_warning"]
-    assert fields["schema_provider_s"]["csv_heading"] == "Provider"
+    assert fields["schema_provider_s"]["legacy_csv_heading"] == "Provider"
     assert fields["dct_references_s"]["csv_heading"] is None
     assert fields["b1g_language_sm"]["population"] == "Derived"
     assert fields["b1g_publication_state_s"]["choices"] == ["draft", "published", "unpublished"]
     reader = Actor("staff", "user", "Staff", None, frozenset({"resources:read"}))
-    assert {n for n, f in fields.items() if f["csv_heading"]} == set(csv_io.columns(reader)) - {
-        "_csv_encoding",
+    assert {f["csv_heading"] for f in fields.values() if f["csv_heading"]} == set(
+        csv_io.columns(reader)
+    ) - {
+        "CSV Encoding",
     }
     for name, field in fields.items():
         if heading := field["csv_heading"]:
             assert csv_format.field_name(heading) == csv_format.field_name(name)
-    examples = {name: f["csv_example"] for name, f in fields.items() if f["csv_heading"]}
+    examples = {f["csv_heading"]: f["csv_example"] for f in fields.values() if f["csv_heading"]}
     command = csv_io.CsvRequest(csv=csv_line(examples) + csv_line(examples.values()))
     [row] = csv_io.parse(command, reader)
     assert row["errors"] == []

@@ -93,7 +93,7 @@ export function SaveSelection({
   }
 
   const count = allMatches?.total ?? selected.length;
-  const csv = new URLSearchParams({ format: 'technical' });
+  const csv = new URLSearchParams({ format: 'labels' });
   if (allMatches) {
     csv.set('selection_id', allMatches.selection_id);
   } else {

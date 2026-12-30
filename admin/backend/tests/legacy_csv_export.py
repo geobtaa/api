@@ -13,7 +13,7 @@ from app.sets.service import visible
 
 async def legacy_export(engine, actor, q="", set_id=None, ids=None):
     """Yield bounded chunks under a consistent, server-side PostgreSQL snapshot."""
-    names = columns(actor)
+    names = columns(actor, "technical")
     yield csv_line(names)
     predicate = visible(actor)
     if q:

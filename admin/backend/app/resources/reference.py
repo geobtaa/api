@@ -1,6 +1,5 @@
 """Staff documentation drawn from the active Resource profile, without catalog queries."""
 
-import json
 from typing import get_args
 
 from pydantic import BaseModel
@@ -25,6 +24,7 @@ class Attribute(BaseModel):
     guidance: str | None = None
     choices: list[str]
     csv_heading: str | None
+    legacy_csv_heading: str | None
     csv_example: str | None
     required_to_publish: bool
     ogm_warning: bool
@@ -40,18 +40,8 @@ class ResourceReference(BaseModel):
     distribution_types: list[DistributionType]
 
 
-def csv_example(field: dict, kind: str | None) -> str:
-    value = field["example"]
-    if kind == "integer_list":
-        return json.dumps([int(value)])
-    if kind == "list" and field["name"] != "gbl_dateRange_drsim":
-        return json.dumps([value], ensure_ascii=False)
-    return value
-
-
 def resource_reference(actor: Actor) -> ResourceReference:
     columns = set(csv_io.columns(actor))
-    definitions = csv_io.fields(actor)
     choices = {
         **CHOICES,
         "b1g_publication_state_s": list(get_args(PublicationState)),
@@ -62,12 +52,11 @@ def resource_reference(actor: Actor) -> ResourceReference:
             Attribute(
                 **field,
                 choices=choices.get(name, []),
-                csv_heading=csv_format.LABELS[csv_format.field_name(name)]
-                if name in columns
+                csv_heading=field["label"] if field["label"] in columns else None,
+                legacy_csv_heading=csv_format.LABELS[csv_format.field_name(name)]
+                if field["label"] in columns
                 else None,
-                csv_example=csv_example(field, definitions.get(name, {}).get("kind"))
-                if name in columns
-                else None,
+                csv_example=field["example"] if field["label"] in columns else None,
                 required_to_publish=name in PUBLICATION_REQUIRED,
                 ogm_warning=field["ogm"] and name != "gbl_mdVersion_s",
             )

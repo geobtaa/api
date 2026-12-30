@@ -11,7 +11,36 @@ from app.resources.models import distributions, resources
 from app.sets.models import sets
 
 
-def query(actor, names, q, set_id, filters, ids):
+def pipe_cell(column):
+    """Keep the common COPY path cheap. Quote ambiguous items within the pipe list."""
+    joined = func.array_to_string(column, "|")
+    items = func.unnest(column).table_valued("item", with_ordinality="position").render_derived()
+    item = cast(items.c.item, Text)
+    quoted = literal('"') + func.replace(item, '"', '""') + literal('"')
+    escaped = (
+        select(func.string_agg(quoted, aggregate_order_by("|", items.c.position)))
+        .select_from(items)
+        .correlate(resources)
+        .scalar_subquery()
+    )
+    return case(
+        (func.cardinality(column) == 0, literal(r"\0")),
+        (
+            or_(
+                joined == r"\0",
+                # Distinguish literal bracketed text from legacy JSON array cells.
+                joined.op("~")(r"^[[:space:]]*\["),
+                joined.op("~")(r'(^|\|)("|[[:space:]]*(\||$))|[\r\n]'),
+                func.array_to_string(column, "").contains("|", autoescape=True),
+            ),
+            escaped,
+        ),
+        # Quoted items and the empty-list marker already have safe prefixes.
+        else_=safe_text(joined),
+    )
+
+
+def query(actor, names, q, set_id, filters, ids, *, format: csv_format.Format = "labels"):
     link = func.jsonb_build_object(
         "distribution_type_id",
         distributions.c.distribution_type_id,
@@ -29,11 +58,10 @@ def query(actor, names, q, set_id, filters, ids):
         .scalar_subquery()
     )
     columns = []
-    friendly = "ID" in names
     for label in names:
         name = csv_format.field_name(label)
         if name == "_csv_encoding":
-            value = literal("geomg-v1" if friendly else "apostrophe-v1")
+            value = literal(csv_format.ENCODINGS[format])
         elif name == "distributions":
             value = func.coalesce(cast(links, Text), "[]")
         else:
@@ -42,7 +70,11 @@ def query(actor, names, q, set_id, filters, ids):
                 if name == "source_id"
                 else resources.c[name]
             )
-            if (friendly or name == "gbl_dateRange_drsim") and isinstance(column.type, ARRAY):
+            if format == "labels" and isinstance(column.type, ARRAY):
+                value = pipe_cell(column)
+            elif (format == "geomg" or name == "gbl_dateRange_drsim") and isinstance(
+                column.type, ARRAY
+            ):
                 joined = func.array_to_string(column, "|")
                 # JSON is a lossless fallback for values ambiguous in v1's pipe notation.
                 flattened = func.array_to_string(column, "")
