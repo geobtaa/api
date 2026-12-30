@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import App from '../App';
@@ -134,7 +140,7 @@ it('snapshots the filtered results, previews multiple fields, confirms, and reve
     screen.getByRole('button', { name: 'Select all 30 matches' })
   );
   await screen.findByText('All 30 selected');
-  fireEvent.click(screen.getByRole('button', { name: 'Bulk Actions' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
   fireEvent.click(screen.getByRole('button', { name: 'Edit metadata' }));
   expect(posts[0].body).toEqual({
     q: 'maps',
@@ -226,7 +232,7 @@ it('opens a separate bulk edit for exactly the checked rows even after saving al
   );
   expect(screen.getByText('3 selected')).toBeVisible();
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/2' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Bulk Actions' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
   fireEvent.click(screen.getByRole('button', { name: 'Edit metadata' }));
   expect(
     await screen.findByRole('link', { name: '← Saved selection' })
@@ -243,15 +249,15 @@ it('uses a new retry key if the checked IDs change after a failed request', asyn
   const one = await screen.findByRole('checkbox', { name: 'Select map/1' });
   fireEvent.click(one);
   fetch.mockRejectedValueOnce(new Error('offline'));
-  fireEvent.click(screen.getByRole('button', { name: 'Bulk Actions' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
   fireEvent.click(screen.getByRole('button', { name: 'Edit metadata' }));
   await screen.findByRole('alert');
   fireEvent.click(one);
   expect(
-    screen.queryByRole('button', { name: 'Bulk Actions' })
+    screen.queryByRole('button', { name: 'Actions' })
   ).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/2' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Bulk Actions' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
   fireEvent.click(screen.getByRole('button', { name: 'Edit metadata' }));
   await screen.findByRole('heading', { name: 'Bulk edit Resources' });
   const requests = fetch.mock.calls
@@ -300,16 +306,22 @@ it('keeps edit history separate and shows selection commands only for the curren
   const primary = screen.getByRole('checkbox', {
     name: 'Select all Resources on this page',
   });
-  const menu = () => screen.queryByRole('button', { name: 'Bulk Actions' });
+  const menu = () => screen.queryByRole('button', { name: 'Actions' });
   expect(menu()).toBeNull();
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/1' }));
   expect(primary).toBePartiallyChecked();
   expect(screen.getByText('1 selected')).toBeVisible();
   expect(screen.queryByText('Edit metadata')).toBeNull();
   fireEvent.click(menu()!);
-  expect(screen.getByText('Edit metadata')).toBeVisible();
+  const group = (name: string) => within(screen.getByRole('group', { name }));
+  expect(group('Resource Updates').getByText('Edit metadata')).toBeVisible();
   expect(
-    screen.getByRole('link', { name: 'Export selected CSV' })
+    group('CSV Exports')
+      .getAllByRole('link')
+      .map((link) => link.textContent)
+  ).toEqual(['Export selected CSV', 'Export selected Distributions CSV']);
+  expect(
+    group('Selection').getByText('Save and review selection')
   ).toBeVisible();
   expect(screen.queryByText('Delete selected')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
@@ -339,14 +351,20 @@ it.each([false, true])(
     ).toBeTruthy();
     fireEvent.click(all);
     // A pending select-all must not offer the old page-only download.
-    expect(screen.queryByRole('button', { name: 'Bulk Actions' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Actions' })).toBeNull();
     await screen.findByText('All 30 selected');
-    fireEvent.click(screen.getByRole('button', { name: 'Bulk Actions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
     expect(
       screen.getByRole('link', { name: 'Export selected CSV' })
     ).toHaveAttribute(
       'href',
       '/api/v1/admin/resources/csv/export?format=labels&selection_id=saved'
+    );
+    expect(
+      screen.getByRole('link', { name: 'Export selected Distributions CSV' })
+    ).toHaveAttribute(
+      'href',
+      '/api/v1/admin/resources/csv/distributions/export?selection_id=saved'
     );
     expect(posts).toHaveLength(1);
     expect(posts[0].body).toEqual({ q: '', set_id: null, filters });
@@ -367,7 +385,7 @@ it('discards a delayed select-all response after the user changes the checked ro
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/2' }));
   resolve(ok({ selection_id: 'late', total: 30 }));
   await pending;
-  fireEvent.click(screen.getByRole('button', { name: 'Bulk Actions' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
   expect(
     await screen.findByRole('link', { name: 'Export selected CSV' })
   ).toHaveAttribute(

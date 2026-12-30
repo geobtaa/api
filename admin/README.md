@@ -10,7 +10,7 @@ After a verified full reindex, operators can set `GEOMG_PROJECTION_BASELINE_END`
 
 ## Resource publication
 
-Check a search result and open **Bulk Actions**. Under **Publication State**,
+Check a search result and open **Actions**. Under **Publication State**,
 choose **Publish**, **Unpublish** or **Set as Draft**. In the Resource editor, choose
 a state from the **Publication state** dropdown above the metadata tabs.
 Individual changes apply immediately. For multiple checked rows, all search
@@ -25,7 +25,7 @@ in a new tab in any publication state.
 Source and Set pages show the publication counts of their managed Resources.
 On the Resources page, check multiple rows or use **Select all … matches**
 to target the full search across pages. Check the selected count beside
-**Bulk Actions** before choosing a command. **Bulk edit history** in the
+**Actions** before choosing a command. **Bulk edit history** in the
 header opens previous metadata edits and previews.
 
 Publishing checks required descriptive metadata. Bulk publication publishes the
@@ -37,14 +37,14 @@ See [Resource publication](../docs/backend/geomg_publication.md) for eligibility
 required fields and the staff API.
 
 To bring back a retired Resource, choose **Restore to Draft** on its detail
-page or under **Bulk Actions** in Resources. Sets and Sources offer the same
+page or under **Actions** in Resources. Sets and Sources offer the same
 action. Review the count before confirming. Only retired Resources change.
 Restored drafts become accessible again by direct link and stay out of
 ordinary Geoportal search.
 
 ## Bulk metadata edits
 
-Select Resources, choose **Bulk Actions → Edit metadata**, and add one or
+Select Resources, choose **Actions → Edit metadata**, and add one or
 more fields. For a list such as Subjects or Index years, choose **Replace all
 values**, **Append values**, **Remove matching values**, or **Clear all values**.
 Use **Preview changes** to review each Resource before confirming. Published
@@ -118,7 +118,7 @@ Set. A Set representative owned by another Set is outside the cascade.
 Resolve open Tasks before deleting their Set. The confirmation lists the Sets
 that need attention. A Source-only deletion keeps those Sets and Tasks accessible.
 Resources can be reassigned from a deleted Set, including a retired Set, with
-the editor **Set** field, **Bulk Actions → Change Set** or CSV (see
+the editor **Set** field, **Actions → Change Set** or CSV (see
 [GEOMG publication](../docs/backend/geomg_publication.md)). Staff
 with asset write access can still attach or remove files in its private inbox.
 

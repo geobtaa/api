@@ -238,6 +238,33 @@ async def distribution_template(actor: Reader):
     )
 
 
+async def csv_connection(database: Database):
+    # Validate the selection and stream its rows from the same snapshot.
+    async with database.connect() as connection:
+        yield await connection.execution_options(isolation_level="REPEATABLE READ")
+
+
+def csv_scope(
+    q: Annotated[str, Query(max_length=200)] = "",
+    set_id: SetID | None = None,
+    filters: Annotated[str, Query(description=search.FILTER_DESCRIPTION)] = "{}",
+    ids: Annotated[list[str] | None, Query()] = None,
+    selection_id: Annotated[
+        UUID | None,
+        Query(
+            description="Export current values for a saved selection instead of a search or IDs."
+        ),
+    ] = None,
+):
+    return dict(
+        q=q.strip(),
+        set_id=set_id,
+        filters=search.parse_filters(filters),
+        ids=ids,
+        selection_id=selection_id,
+    )
+
+
 @router.get(
     "/csv/distributions/export",
     response_class=Response,
@@ -245,11 +272,16 @@ async def distribution_template(actor: Reader):
     operation_id="distributions_csv_export",
     summary="Export scoped Distribution links",
 )
-async def distribution_export(actor: Reader, database: Database, set_id: SetID | None = None):
+async def distribution_export(
+    actor: Reader,
+    connection: Annotated[AsyncConnection, Depends(csv_connection)],
+    scope: Annotated[dict, Depends(csv_scope)],
+):
+    """Stream one row per saved link, ordered by Resource ID and link position."""
     from fastapi.responses import StreamingResponse
 
     return StreamingResponse(
-        distribution_csv.export(database, actor, set_id),
+        await csv_io.export(connection, actor, format="distributions", **scope),
         media_type="text/csv",
         headers={
             "Content-Disposition": 'attachment; filename="distributions.csv"',
@@ -277,7 +309,7 @@ async def distribution_export(actor: Reader, database: Database, set_id: SetID |
     summary="Download CSV template",
 )
 async def csv_template(actor: Reader, format: csv_format.Format = "labels"):
-    """Download Resource field labels by default, or technical or legacy GEOMG headers."""
+    """Download Resource field labels by default, or technical headers."""
     from fastapi.responses import Response
 
     return Response(
@@ -285,13 +317,6 @@ async def csv_template(actor: Reader, format: csv_format.Format = "labels"):
         media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="resource-template.csv"'},
     )
-
-
-async def csv_connection(database: Database):
-    # The first selection read opens a snapshot shared with COPY. Closing rolls it
-    # back, even when a cancelled download has invalidated the connection.
-    async with database.connect() as connection:
-        yield await connection.execution_options(isolation_level="REPEATABLE READ")
 
 
 @router.get(
@@ -315,32 +340,14 @@ async def csv_connection(database: Database):
 async def csv_export(
     actor: Reader,
     connection: Annotated[AsyncConnection, Depends(csv_connection)],
-    q: Annotated[str, Query(max_length=200)] = "",
-    set_id: SetID | None = None,
-    filters: Annotated[str, Query(description=search.FILTER_DESCRIPTION)] = "{}",
-    ids: Annotated[list[str] | None, Query()] = None,
-    selection_id: Annotated[
-        UUID | None,
-        Query(
-            description="Export current values for a saved selection instead of a search or IDs."
-        ),
-    ] = None,
+    scope: Annotated[dict, Depends(csv_scope)],
     format: csv_format.Format = "labels",
 ):
     """Stream scoped Resources. The default uses field labels and pipe-separated lists."""
     from fastapi.responses import StreamingResponse
 
     return StreamingResponse(
-        await csv_io.export(
-            connection,
-            actor,
-            q.strip(),
-            set_id,
-            ids,
-            search.parse_filters(filters),
-            format,
-            selection_id=selection_id,
-        ),
+        await csv_io.export(connection, actor, format=format, **scope),
         media_type="text/csv",
         headers={
             "Content-Disposition": 'attachment; filename="resources.csv"',

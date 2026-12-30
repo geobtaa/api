@@ -1,4 +1,5 @@
 import { AccessLinks, type AccessLink } from './AccessLinks';
+import { DistributionExport } from './DistributionExport';
 import { resourceApiPath } from '../urlIds';
 import { ui } from '../ui/styles';
 import {
@@ -671,6 +672,7 @@ function EditorForm({
                     {field.name === 'dct_format_s' && (
                       <div className="md:col-span-2">
                         <DistributionFields
+                          resourceId={base.id}
                           links={links ?? base.distributions ?? []}
                           types={contract.distribution_types}
                           maximum={contract.maximum_values}
@@ -928,11 +930,13 @@ export function FieldControl({
   );
 }
 function DistributionFields({
+  resourceId,
   links,
   types,
   maximum,
   change,
 }: {
+  resourceId: string;
   links: Distribution[];
   types: Contract['distribution_types'];
   maximum: number;
@@ -944,7 +948,15 @@ function DistributionFields({
     );
   return (
     <>
-      <h3>Distributions</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3>Distributions</h3>
+        <DistributionExport
+          scope={{ ids: resourceId }}
+          className={ui.textAction}
+        >
+          Export saved Distributions CSV
+        </DistributionExport>
+      </div>
       <p>URLs are stored without fetching remote services.</p>
       <div className="mb-4 grid gap-3">
         {links.map((link, index) => (

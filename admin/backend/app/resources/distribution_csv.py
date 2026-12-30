@@ -10,7 +10,7 @@ from app.csv_exchange import chunks, csv_line, safe_cell
 from app.domain import DomainError
 from app.resources.models import distributions, resources
 from app.resources.schemas import DistributionEdit
-from app.resources.search import resource_visible
+from app.resources.search import predicate
 from app.resources.validation import VOCABULARY
 from app.sets.models import sets
 
@@ -130,20 +130,20 @@ async def replace_groups(connection, replacements, key):
         await connection.execute(insert(distributions), group)
 
 
-async def export(engine, actor, set_id):
-    names = {v: k for k, v in TYPE_IDS.items()}
-    query = (
+def query(actor, q, set_id, filters, ids):
+    return (
         select(distributions)
         .join(resources, resources.c.id == distributions.c.resource_id)
         .outerjoin(sets, sets.c.set_id == resources.c.set_id)
-        .where(resource_visible(actor))
+        .where(predicate(actor, q, set_id, filters, ids))
         .order_by(distributions.c.resource_id, distributions.c.position, distributions.c.id)
     )
-    if set_id:
-        query = query.where(resources.c.set_id == set_id)
+
+
+async def stream(connection, statement):
+    names = {v: k for k, v in TYPE_IDS.items()}
     yield csv_line([*COLUMNS, "_csv_encoding"])
-    async with engine.connect() as connection:
-        rows = await connection.stream(query.execution_options(yield_per=500))
+    async with connection.stream(statement.execution_options(yield_per=500)) as rows:
         async for row in rows.mappings():
             yield csv_line(
                 [

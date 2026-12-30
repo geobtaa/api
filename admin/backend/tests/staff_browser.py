@@ -31,9 +31,9 @@ async def search(page, size):
     await expect(nav).to_contain_text(f"1–25 of {size}")
 
 
-async def export(page, name, ids, expected):
+async def export_selected(page, ids, expected):
     async with page.expect_download() as download:
-        await page.get_by_role("link", name=name).click()
+        await page.get_by_role("link", name="Export selected CSV", exact=True).click()
     path = await (await download.value).path()
     with path.open(encoding="utf-8-sig", newline="") as file:
         assert validate_export(file) == len(ids)
@@ -51,6 +51,17 @@ async def export(page, name, ids, expected):
     return {r["ID"]: r for r in rows}
 
 
+async def export_matches(page, ids, expected):
+    if len(ids) > 25:
+        await page.get_by_role("button", name=f"Select all {len(ids)} matches").click()
+    else:
+        await page.get_by_role("checkbox", name="Select all Resources on this page").check()
+    await page.get_by_role("button", name="Actions", exact=True).click()
+    rows = await export_selected(page, ids, expected)
+    await page.get_by_role("button", name="Clear selection").click()
+    return rows
+
+
 async def publish(page, rng, scope, ids, expected):
     if scope == "all":
         await page.get_by_role("button", name=f"Select all {len(ids)} matches").click()
@@ -64,14 +75,14 @@ async def publish(page, rng, scope, ids, expected):
     target = rng.choice([s for s in ACTIONS if s != expected[eligible[0]]["publication_state"]])
     changed = [rid for rid in eligible if expected[rid]["publication_state"] != target]
     print(f"{scope}: {len(ids)} selected, {len(changed)} → {target}, first {changed[0]}")
-    menu = page.get_by_role("button", name="Bulk Actions")
+    menu = page.get_by_role("button", name="Actions", exact=True)
     await menu.click()
     if excluded := len(ids) - len(eligible):
         await expect(page.get_by_text(f"{excluded} retired", exact=True)).to_be_visible()
         await expect(
             page.get_by_text("Use Restore to Draft for retired Resources.", exact=False)
         ).to_be_visible()
-    await export(page, "Export selected CSV", ids, expected)
+    await export_selected(page, ids, expected)
     await menu.click()
     await page.get_by_role("button", name=ACTIONS[target], exact=True).click()
     if scope != "one":
@@ -130,8 +141,8 @@ async def test_source_filtered_export_and_published_updates(page, set_fixture, d
             await page.get_by_role("checkbox", name="Select all Resources on this page").check()
         await page.get_by_role("button", name="Select all 112 matches").click()
         await expect(page.get_by_text("All 112 selected", exact=True)).to_be_visible()
-        await page.get_by_role("button", name="Bulk Actions").click()
-        await export(page, "Export selected CSV", ids, expected)
+        await page.get_by_role("button", name="Actions", exact=True).click()
+        await export_selected(page, ids, expected)
         await page.get_by_role("button", name="Clear selection").click()
 
     published = [rid for rid in ids if expected[rid]["publication_state"] == "published"]
@@ -173,7 +184,7 @@ async def test_staff_round_trip(page, set_fixture, database_engine, tmp_path, se
     rid = selections["one"][0]
     destination = "north" if expected[rid]["set_id"] == "south" else "south"
     edits = {"Title": f"Revised, Québec {rid}", "Set ID": destination}
-    fresh = await export(page, "Export filtered CSV", ids, expected)
+    fresh = await export_matches(page, ids, expected)
     status = await preview(page, tmp_path / "changes.csv", {"ID": rid, **edits})
     await expect(status).to_have_text("1 records ready. update 1")
     await page.get_by_role("button", name="Apply 1 ready row and move 1 Resource").click()
@@ -182,7 +193,7 @@ async def test_staff_round_trip(page, set_fixture, database_engine, tmp_path, se
     expected[rid]["lock_version"] += 1
     await verify(database_engine, expected)
     await search(page, size)
-    saved = await export(page, "Export filtered CSV", ids, expected)
+    saved = await export_matches(page, ids, expected)
     fresh[rid].update(edits)
     assert saved == fresh
 
@@ -214,7 +225,7 @@ async def test_restore_one_then_restore_only_retired_across_pages(
 
     await page.get_by_role("link", name="← Resources", exact=True).click()
     await page.get_by_role("button", name="Select all 51 matches").click()
-    await page.get_by_role("button", name="Bulk Actions").click()
+    await page.get_by_role("button", name="Actions", exact=True).click()
     await restore.click()
     await expect(dialog).to_contain_text("All 51 matches across all pages")
     changed = [
@@ -262,7 +273,7 @@ async def test_set_move_skips_record_changed_in_another_tab(page, set_fixture, d
     await other.goto(page.url)
     await other.get_by_role("link", name="Map atlas-000", exact=True).click()
     await page.get_by_role("button", name="Select all 26 matches").click()
-    await page.get_by_role("button", name="Bulk Actions").click()
+    await page.get_by_role("button", name="Actions", exact=True).click()
     await page.get_by_role("button", name="Change Set").click()
     dialog = page.get_by_role("dialog", name="Change Set for 26 Resources")
     destination = dialog.get_by_role("button", name="South (south)")
@@ -504,15 +515,16 @@ async def test_advanced_search_bulk_edit_and_exports(page, set_fixture, database
     await expect(nav).to_contain_text(f"1–25 of {len(ids)}")
     await nav.get_by_role("button", name="Next").click()
     await expect(nav).to_contain_text(f"26–{len(ids)} of {len(ids)}")
-    await export(page, "Export filtered CSV", ids, expected)
     await page.get_by_role("button", name=f"Select all {len(ids)} matches").click()
     await expect(page.get_by_text(f"All {len(ids)} selected", exact=True)).to_be_visible()
+    await page.get_by_role("button", name="Actions", exact=True).click()
+    await export_selected(page, ids, expected)
     await nav.get_by_role("button", name="Previous").click()
     await expect(nav).to_contain_text(f"1–25 of {len(ids)}")
     await expect(page.get_by_role("checkbox", name=f"Select {ids[0]}")).to_be_checked()
-    menu = page.get_by_role("button", name="Bulk Actions")
+    menu = page.get_by_role("button", name="Actions", exact=True)
     await menu.click()
-    await export(page, "Export selected CSV", ids, expected)
+    await export_selected(page, ids, expected)
     await menu.click()
     await page.get_by_role("button", name="Edit metadata").click()
     await page.get_by_label("Add a field").select_option("b1g_code_s")
@@ -565,7 +577,7 @@ async def test_resource_search_shortcuts(page, set_fixture, database_engine):
     await suggestions.get_by_role("option", name="code-1 1", exact=True).click()
     await page.get_by_role("button", name="Apply", exact=True).click()
     await expect(page.get_by_text("1 Resource", exact=True)).to_be_visible()
-    await export(page, "Export filtered CSV", ["atlas-001"], expected)
+    await export_matches(page, ["atlas-001"], expected)
     await page.get_by_role("button", name="Clear all").click()
     await page.get_by_role("button", name="Date Range", exact=True).click()
     await expect(page.get_by_label("From", exact=True)).to_be_focused()
@@ -576,4 +588,4 @@ async def test_resource_search_shortcuts(page, set_fixture, database_engine):
     await suggestions.get_by_role("option", name=f"published {len(published)}", exact=True).click()
     await page.get_by_role("button", name="Apply", exact=True).click()
     await expect(page.get_by_text(f"{len(published)} Resources", exact=True)).to_be_visible()
-    await export(page, "Export filtered CSV", published, expected)
+    await export_matches(page, published, expected)

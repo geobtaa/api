@@ -156,8 +156,25 @@ async def test_resource_csv_workflow(page: Page, set_fixture, database_engine, t
         )
     await check_catalog(page, "Changed", CHANGED)
 
+    await expect(page.get_by_role("link", name="Export")).to_have_count(0)
     await page.get_by_role("checkbox", name="Select all Resources on this page").check()
-    await page.get_by_role("button", name="Bulk Actions").click()
+    await page.get_by_role("button", name="Actions", exact=True).click()
+    async with page.expect_download() as download:
+        await page.get_by_role("link", name="Export selected Distributions CSV").click()
+    exported = await download.value
+    assert exported.suggested_filename == "distributions.csv"
+    with (await exported.path()).open(encoding="utf-8-sig", newline="") as file:
+        assert list(csv.DictReader(file)) == [
+            {
+                "friendlier_id": IDS[0],
+                "reference_type": "download",
+                "distribution_url": "https://example.org/map",
+                "label": "Download map",
+                "_csv_encoding": "apostrophe-v1",
+            }
+        ]
+
+    await page.get_by_role("button", name="Actions", exact=True).click()
     await page.get_by_role("button", name="Delete selected").click()
     await page.get_by_role("button", name="Delete 4 Resources").click()
     await expect(page.get_by_text("0 Resources", exact=True)).to_be_visible()
@@ -208,8 +225,10 @@ async def test_move_published_resources_out_of_deleted_set(
         )
 
     async def export_rows():
+        await page.get_by_role("checkbox", name="Select all Resources on this page").check()
+        await page.get_by_role("button", name="Actions", exact=True).click()
         async with page.expect_download() as download:
-            await page.get_by_role("link", name="Export legacy CSV").click()
+            await page.get_by_role("link", name="Export selected CSV").click()
         path = await (await download.value).path()
         with path.open(encoding="utf-8-sig", newline="") as file:
             return list(csv.DictReader(file))

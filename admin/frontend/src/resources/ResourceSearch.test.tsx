@@ -71,7 +71,15 @@ function click(name: string) {
 function change(input: HTMLElement, value: string) {
   fireEvent.change(input, { target: { value } });
 }
-function link(name = 'Export filtered CSV') {
+function searchParams() {
+  const request = vi
+    .mocked(fetch)
+    .mock.calls.map(([url]) => String(url))
+    .filter((url) => url.includes('/resources?'))
+    .at(-1);
+  return new URL(request!, 'http://localhost').searchParams;
+}
+function link(name: string) {
   const href = screen.getByRole('link', { name }).getAttribute('href')!;
   return new URL(href, 'http://localhost').searchParams;
 }
@@ -103,7 +111,7 @@ it('applies keyword and field rows together, restores edits, and keeps page, det
   fireEvent.keyDown(input, { key: 'ArrowDown' });
   fireEvent.keyDown(input, { key: 'Enter' });
   expect(input).toHaveValue('York');
-  expect(link().get('filters')).toBeNull();
+  expect(searchParams().get('filters')).toBeNull();
   click('Apply');
   const expected = JSON.stringify({
     adv_q: [
@@ -124,32 +132,26 @@ it('applies keyword and field rows together, restores edits, and keeps page, det
   await screen.findByText('Map');
   expect(link('Map').get('offset')).toBe('25');
   fireEvent.click(screen.getByLabelText('Select map'));
-  click('Bulk Actions');
-  for (const name of [
-    'Map',
-    'Export selected CSV',
-    'Export filtered CSV',
-    'Export legacy CSV',
-  ]) {
-    expect(link(name).get('q')).toBe('atlas');
-    expect(link(name).get('filters')).toBe(expected);
-  }
+  click('Actions');
+  expect(link('Export selected CSV').toString()).toBe('format=labels&ids=map');
+  expect(link('Export selected Distributions CSV').toString()).toBe('ids=map');
+  expect(link('Map').get('q')).toBe('atlas');
+  expect(link('Map').get('filters')).toBe(expected);
   click('Edit Place: York');
   expect(screen.getAllByLabelText('Operator')[1]).toHaveValue('NOT');
   change(screen.getAllByLabelText('Operator')[1], 'OR');
   click('× Close');
-  expect(link().get('filters')).toBe(expected);
+  expect(searchParams().get('filters')).toBe(expected);
   click('Edit Title: road');
   change(screen.getAllByLabelText('Value')[0], 'lake');
   click('Apply');
   await screen.findByText('Map');
-  expect(link().get('filters')).toContain('lake');
+  expect(searchParams().get('filters')).toContain('lake');
   click('Remove Place: York');
-  expect(link().get('filters')).not.toContain('York');
+  expect(searchParams().get('filters')).not.toContain('York');
   click('Clear all');
-  expect(link().get('filters')).toBeNull();
-  expect(link().get('q')).toBe('');
-  expect(link().get('format')).toBe('labels');
+  expect(searchParams().get('filters')).toBeNull();
+  expect(searchParams().get('q')).toBe('');
   await screen.findByText('Map');
 });
 
@@ -185,9 +187,9 @@ it('uses the whole OR group for suggestion context and retains required rows and
   fireEvent.keyDown(input, { key: 'Escape' });
   expect(screen.queryByRole('listbox')).toBeNull();
   click('Reset');
-  expect(link().get('q')).toBe('road');
-  expect(link().has('filters')).toBe(false);
-  expect(link().get('set_id')).toBe('county');
+  expect(searchParams().get('q')).toBe('road');
+  expect(searchParams().has('filters')).toBe(false);
+  expect(searchParams().get('set_id')).toBe('county');
   await screen.findByText('Map');
 });
 
@@ -206,7 +208,7 @@ it('supports recent import suggestions, inclusive ranges, and open-ended date ed
   change(screen.getByLabelText('From'), '2026-09-01');
   change(screen.getByLabelText('Through'), '2026-09-23');
   click('Apply');
-  expect(JSON.parse(link().get('filters')!)).toEqual({
+  expect(JSON.parse(searchParams().get('filters')!)).toEqual({
     adv_q: [
       { op: 'AND', f: 'imports', q: 'batch-1', exact: true },
       {
@@ -221,7 +223,7 @@ it('supports recent import suggestions, inclusive ranges, and open-ended date ed
   click('Edit Date Accessioned: 2026-09-01 – 2026-09-23');
   change(screen.getByLabelText('From'), '');
   click('Apply');
-  expect(JSON.parse(link().get('filters')!).adv_q[1]).toEqual({
+  expect(JSON.parse(searchParams().get('filters')!).adv_q[1]).toEqual({
     op: 'AND',
     f: 'date_accessioned',
     to: '2026-09-23',
@@ -295,7 +297,7 @@ it('allows keyword search and clearing malformed links when the field list fails
     'Metadata fields unavailable'
   );
   click('Clear all');
-  expect(link().has('filters')).toBe(false);
+  expect(searchParams().has('filters')).toBe(false);
   await screen.findByText(/No Resources match/);
 });
 
@@ -320,10 +322,10 @@ it('edits quick filters in place and leaves applied criteria intact until Apply'
   expect(screen.getAllByLabelText('Field')).toHaveLength(2);
   expect(screen.getAllByLabelText('Operator')[1]).toHaveValue('NOT');
   change(screen.getByRole('combobox', { name: 'Value' }), 'draft');
-  expect(link().get('filters')).toBe(filters);
+  expect(searchParams().get('filters')).toBe(filters);
   click('Apply');
   await screen.findByText('Map');
-  expect(JSON.parse(link().get('filters')!)).toEqual({
+  expect(JSON.parse(searchParams().get('filters')!)).toEqual({
     adv_q: [
       { op: 'AND', f: 'date_created', from: '2026-08-01', to: '2026-08-31' },
       { op: 'NOT', f: 'publication', q: 'draft' },

@@ -131,6 +131,13 @@ it('previews exact changes and applies only after confirmation, with a downloada
 });
 it('retains input and idempotency key after uncertain commit, and invalidates preview on edits', async () => {
   const fetch = setup();
+  const download = screen.getByRole('link', {
+    name: 'Export Distributions CSV',
+  });
+  expect(download).toHaveAttribute(
+    'href',
+    '/api/v1/admin/resources/csv/distributions/export?set_id=source-1'
+  );
   await prepare();
   fetch.mockImplementationOnce(async () => {
     throw new Error('offline');
@@ -150,6 +157,10 @@ it('retains input and idempotency key after uncertain commit, and invalidates pr
   fireEvent.change(screen.getByLabelText('Set'), {
     target: { value: '' },
   });
+  expect(download).toHaveAttribute(
+    'href',
+    '/api/v1/admin/resources/csv/distributions/export'
+  );
   expect(
     screen.queryByRole('heading', { name: 'Preview changes' })
   ).not.toBeInTheDocument();
@@ -245,7 +256,7 @@ it('retries Set loading without losing pasted CSV or changing the scope', async 
   expect(source).toHaveValue('ID,Title\n1,Map');
   expect(screen.queryByRole('alert')).toBeNull();
 });
-it('exports all filtered results or selected IDs and clears selection on page changes', async () => {
+it('offers exports only for selected IDs in Actions and clears selection on page changes', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) =>
@@ -272,26 +283,26 @@ it('exports all filtered results or selected IDs and clears selection on page ch
     </MemoryRouter>
   );
   await screen.findByRole('link', { name: 'Map' });
-  expect(
-    screen.getByRole('link', { name: 'Export filtered CSV' })
-  ).toHaveAttribute(
-    'href',
-    '/api/v1/admin/resources/csv/export?set_id=source-1&q=Map&format=labels'
-  );
+  expect(screen.queryByRole('link', { name: /^Export/ })).toBeNull();
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/1' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Bulk Actions' }));
+  expect(screen.queryByRole('link', { name: /^Export/ })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
   expect(
     screen.getByRole('link', { name: 'Export selected CSV' })
   ).toHaveAttribute(
     'href',
-    '/api/v1/admin/resources/csv/export?format=labels&ids=map%2F1&q=Map&set_id=source-1'
+    '/api/v1/admin/resources/csv/export?format=labels&ids=map%2F1'
+  );
+  expect(
+    screen.getByRole('link', { name: 'Export selected Distributions CSV' })
+  ).toHaveAttribute(
+    'href',
+    '/api/v1/admin/resources/csv/distributions/export?ids=map%2F1'
   );
   fireEvent.click(
     screen.getByRole('checkbox', { name: 'Select all Resources on this page' })
   );
-  expect(
-    screen.queryByRole('link', { name: 'Export selected CSV' })
-  ).not.toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: /^Export/ })).toBeNull();
   fireEvent.click(
     screen.getByRole('checkbox', { name: 'Select all Resources on this page' })
   );
@@ -436,6 +447,9 @@ it('defaults Distribution uploads to Add links and previews explicit replacement
     </MemoryRouter>
   );
   expect(screen.getByLabelText('Import mode')).toHaveValue('add_links');
+  expect(
+    screen.getByRole('link', { name: 'Export Distributions CSV' })
+  ).toHaveAttribute('href', '/api/v1/admin/resources/csv/distributions/export');
   fireEvent.change(screen.getByLabelText('Import mode'), {
     target: { value: 'replace_links' },
   });

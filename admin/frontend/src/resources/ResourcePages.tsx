@@ -1,5 +1,5 @@
 import { CatalogDeletion } from '../ui/CatalogDeletion';
-import { ApiError, appUrl } from '../api';
+import { ApiError } from '../api';
 import { ResourceAssets } from '../assets-management/AssetsPage';
 import { showWorkManagement } from '../config/features';
 import { resourcePath, resourceApiPath, decodeId } from '../urlIds';
@@ -88,33 +88,12 @@ export function ResourceList() {
               Bulk edit history
             </Link>
           )}
-          <div className="flex flex-wrap items-center gap-2 max-sm:order-2">
-            {' '}
-            <Link
-              className={ui.secondary}
-              to={`/resources/csv${setId ? `?set_id=${encodeURIComponent(setId)}` : ''}`}
-            >
-              Import CSV
-            </Link>
-            <a
-              className={ui.secondary}
-              href={appUrl(
-                `${resourceBase}/csv/export?${new URLSearchParams({ ...scope, q, format: 'labels' })}`
-              )}
-            >
-              Export filtered CSV
-            </a>
-            <a
-              className={ui.textAction}
-              href={appUrl(
-                resourceBase +
-                  '/csv/export?' +
-                  new URLSearchParams({ ...scope, q, format: 'geomg' })
-              )}
-            >
-              Export legacy CSV
-            </a>
-          </div>
+          <Link
+            className={ui.secondary + ' max-sm:order-2'}
+            to={`/resources/csv${setId ? `?set_id=${encodeURIComponent(setId)}` : ''}`}
+          >
+            Import CSV
+          </Link>
           {permissions.can_create && (
             <Link
               className={ui.primary}

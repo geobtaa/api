@@ -7,7 +7,7 @@ from sqlalchemy import ARRAY, Boolean, Text, case, cast, func, literal, or_, sel
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 
 from app.resources import csv_format, search
-from app.resources.models import distributions, resources
+from app.resources.models import resources
 from app.sets.models import sets
 
 
@@ -41,29 +41,11 @@ def pipe_cell(column):
 
 
 def query(actor, names, q, set_id, filters, ids, *, format: csv_format.Format = "labels"):
-    link = func.jsonb_build_object(
-        "distribution_type_id",
-        distributions.c.distribution_type_id,
-        "url",
-        distributions.c.url,
-        "label",
-        distributions.c.label,
-    )
-    links = (
-        select(
-            func.jsonb_agg(aggregate_order_by(link, distributions.c.position, distributions.c.id))
-        )
-        .where(distributions.c.resource_id == resources.c.id)
-        .correlate(resources)
-        .scalar_subquery()
-    )
     columns = []
     for label in names:
         name = csv_format.field_name(label)
         if name == "_csv_encoding":
             value = literal(csv_format.ENCODINGS[format])
-        elif name == "distributions":
-            value = func.coalesce(cast(links, Text), "[]")
         else:
             column = (
                 func.coalesce(sets.c.source_id, resources.c.standalone_source_id).label("source_id")
@@ -72,11 +54,9 @@ def query(actor, names, q, set_id, filters, ids, *, format: csv_format.Format = 
             )
             if format == "labels" and isinstance(column.type, ARRAY):
                 value = pipe_cell(column)
-            elif (format == "geomg" or name == "gbl_dateRange_drsim") and isinstance(
-                column.type, ARRAY
-            ):
+            elif name == "gbl_dateRange_drsim":
                 joined = func.array_to_string(column, "|")
-                # JSON is a lossless fallback for values ambiguous in v1's pipe notation.
+                # JSON is a lossless fallback for values ambiguous in pipe-separated ranges.
                 flattened = func.array_to_string(column, "")
                 value = case(
                     (

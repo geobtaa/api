@@ -75,7 +75,7 @@ blocks requests outside the mounted test app. Use synthetic data only.
   Combine **Date Range** and **Publication Status** and check the CSV for
   published Resources accessioned at the end of the selected day.
 - Combine a keyword, Resource ID and excluded publication state. From page two,
-  export all matches, select them, return to page one and export the selection.
+  select all matches, export, then return to page one and export again.
   Both CSVs must contain the same IDs. Confirm a bulk Code edit and verify
   the matching and excluded rows in PostgreSQL.
 - In `admin/backend/tests/staff_browser.py`, every seed exercises one checked
@@ -86,7 +86,7 @@ blocks requests outside the mounted test app. Use synthetic data only.
 - Each selection must export exactly the intended IDs, including those
   ineligible for publication. The menu must explain exclusions. For a page
   or all matches, confirm the action with the expected changed count.
-  Escape must preserve the all-matches selection and return focus to Bulk Actions. After each
+  Escape must preserve the all-matches selection and return focus to Actions. After each
   save the visible badge must agree before and after reload. An independent
   expected catalog checks every ID, assignment, state, version, deletion flag,
   suppression flag, Code and seeded descriptive fields in PostgreSQL.
@@ -124,7 +124,7 @@ exercises every fault so a rare interruption stays covered.
 | --- | --- |
 | Temporary failure fetching Sets or Resource detail | Retry on the same screen. Preserve pasted CSV and Set scope or return to the filtered search. |
 | Temporary failure previewing or applying CSV | Keep the spreadsheet. Retry and verify exactly one update. |
-| Temporary failure fetching group publication counts | Reopen Bulk Actions and publish the original selection. |
+| Temporary failure fetching group publication counts | Reopen Actions and publish the original selection. |
 | Lost response after a CSV import or group publication committed | Repeat the action. Compare the saved catalog after the first commit and after retry, including versions and untouched records. |
 
 The browser intercepts one request on the local test server. For temporary
@@ -192,7 +192,7 @@ schema journey in `tests/staff_browser.py` when the reference changes.
   Set preserves the current Source. For standalone Resources, use the
   Source picker or a CSV with `ID,Source ID`. Use `(none)` to remove the
   Source. An explicit Source must match a supplied Set.
-- Check the template, filtered export and selected export for field labels
+- Check the template and selected export for field labels
   such as **Title** and **Resource Class**. Verify that `Maps|Datasets` and
   `1898|1899` each import as two values. Keep **CSV Encoding** and reimport
   an unchanged export. The preview should show no changes.
@@ -200,8 +200,10 @@ schema journey in `tests/staff_browser.py` when the reference changes.
   editable metadata cells clear existing values. A blank association cell
   keeps the current assignment. Select the destination Set when creating
   new managed records. Older technical exports still import.
-- Import Distributions through the separate distribution workflow. In the
-  Distributions group, Access Links CSV uses `institution_code,access_url`
+- Verify that the Resources toolbar has no export links. Select rows and choose
+  **Actions → Export selected Distributions CSV**. Verify one row per saved link
+  on the selected Resources. Import the links through the Distribution workflow.
+- In the Distributions group, Access Links CSV uses `institution_code,access_url`
   for one Resource at a time. Review replacement rows and save the edit.
   Neither related table is included in standard Resource export.
 - The ISO 639-2 lookup in `contracts/iso639-2.json` uses the bibliographic

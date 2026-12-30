@@ -121,7 +121,7 @@ async def test_json_assertions_use_set_source_preserve_evidence_and_recheck_acce
 
 
 @pytest.mark.parametrize(
-    "format,source_header", [("technical", "source_id"), ("geomg", "Source ID")]
+    "format,source_header", [("technical", "source_id"), ("labels", "Source ID")]
 )
 async def test_csv_round_trip_assertions_and_invalid_clears(api, format, source_header):
     client, actors, scope, _ = await setup(api)

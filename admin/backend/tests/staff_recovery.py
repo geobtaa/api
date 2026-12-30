@@ -126,7 +126,7 @@ async def test_finish_group_publication(page, set_fixture, database_engine, seed
     await page.get_by_role("button", name=f"Select all {size} matches").click()
     await expect(page.get_by_text(f"All {size} selected", exact=True)).to_be_visible()
     endpoint = "resources/selections/*/publication"
-    menu = page.get_by_role("button", name="Bulk Actions")
+    menu = page.get_by_role("button", name="Actions", exact=True)
     if fault == "counts":
         fired = await interrupt(page, endpoint)
         await menu.click()

@@ -2,7 +2,7 @@
 
 On the Resources page, each result has a badge showing its saved state.
 Draft is gray, Published is green and Unpublished is red. Check a result,
-open **Bulk Actions** and choose **Publish**, **Unpublish** or **Set as Draft**
+open **Actions** and choose **Publish**, **Unpublish** or **Set as Draft**
 under **Publication State**. With one row checked, the action saves immediately
 and uses individual Resource permissions. For multiple rows or **Select all …
 matches**, review the affected count and confirm the change. Results and facet
@@ -47,8 +47,7 @@ For assigned Resources, staff still need access to the managing Set.
 ### Restore retired Resources to Draft
 
 On a retired Resource, choose **Restore to Draft** beside its state. In
-Resources, check rows or select all matches across pages and choose **Bulk
-Actions → Restore to Draft**. You can also choose **Restore to Draft** in
+Resources, check rows or select all matches across pages and choose **Actions → Restore to Draft**. You can also choose **Restore to Draft** in
 the publication controls on a Set or Source. Review the scope and count.
 Cancel or press Escape to leave everything unchanged.
 
@@ -83,7 +82,8 @@ saved values. Changes to published metadata still require a reviewed preview.
 
 ## Update metadata by CSV
 
-Export the Resources, edit the spreadsheet and keep each ID.
+Select Resources and choose **Actions → Export selected CSV**. Edit the
+spreadsheet and keep each ID.
 On **Resources CSV import**, choose **All accessible Resources** for a file
 that spans Sets or includes unassigned Resources. Selecting a Set limits
 updates to that Set, including moves into it, and assigns new Resources to it.
@@ -105,8 +105,8 @@ the cell. In a `geomg-v2` row, `"A|B"|"C"` represents two values. The marker
 
 Resource template and export requests default to `format=labels`. Older
 files with technical field names and JSON arrays still import. API clients
-that need those files can request `format=technical`. **Export legacy CSV**
-(`format=geomg`) keeps GEOMGv1 column order and includes Distributions.
+that need those files can request `format=technical`. Existing GEOMG v1 files
+still import. Templates and exports return 422 for the retired `format=geomg`.
 
 For a targeted update, include **ID** and just the columns you want to edit.
 Omitted columns keep existing values. A blank editable
@@ -178,7 +178,7 @@ publication state, and needs no confirmation or written reason.
   shows its usual comparison first. The Set pickers include retired Sets for
   staff with `sets:retired-read`.
 - **Many Resources:** on the Resources page, check rows or use
-  **Select all … matches**, then choose **Bulk Actions → Change Set**. The
+  **Select all … matches**, then choose **Actions → Change Set**. The
   dialog saves the selection when it opens. If that fails, choose
   **Retry selection** before picking a destination Set or **Remove from Sets**.
   The system skips Resources that have active jobs or have changed since
@@ -194,7 +194,7 @@ retained Resources can leave it. Staff need `resources:associate` and access
 to the current and destination Sets. Standalone Resources are visible only to
 their creator and to staff with `resources:intake-manage`, so removing a Set
 is refused when it would hide the Resource from you: the editor shows the
-reason, Bulk Actions lists the row as excluded and CSV marks the row blocked.
+reason, Actions lists the row as excluded and CSV marks the row blocked.
 Ask the creator or an intake manager, or move it to another Set instead. Each Set involved records a
 `resource.associated` Activity entry naming the Resource.
 
@@ -222,7 +222,18 @@ The usual Resource import and editing permissions also apply. Finish or
 cancel active jobs before moving their Resources. Metadata, publication and
 Set changes on one row save together in a single revision.
 
-### Import Distribution links
+### Export and import Distribution links
+
+On **Resources**, check rows or select all matches and choose
+**Actions → Export selected Distributions CSV**.
+For one Resource, open its **Distributions**
+tab and choose **Export saved Distributions CSV**. Unsaved edits stay in the form.
+
+The file contains one row per saved link in Resource ID and link order.
+Resources without links contribute no rows. Keep the `_csv_encoding` column
+when editing an export so spreadsheet escapes are reversed on import.
+The CSV import pages also offer **Export Distributions CSV** for the selected
+Set or all accessible Resources.
 
 On **Resources CSV import**, choose **Import Distribution links**. Use one row
 per link with the columns `friendlier_id`, `reference_type`, `distribution_url`
@@ -273,7 +284,7 @@ account, downloads the template and uploads four Resources. It checks
 metadata updates with blank states, transitions among the three publication states,
 unchanged reimports and duplicate IDs. It imports a Distribution for a published
 Resource with blank optional fields and verifies the catalog and database
-before deleting the test records through Bulk Actions. A second case exports
+before deleting the test records through Actions. A second case exports
 seven published Resources from a deleted Set, changes just the Set and Source
 IDs, then checks the entire CSV after reassignment.
 
@@ -304,8 +315,11 @@ the confirmation button. **Cancel** or Escape keeps the selection without
 saving. If the group changed, refresh counts for a Source or Set, or refresh
 the search results and select the Resources again.
 
-**Bulk Actions** also includes metadata editing, CSV export and selection review.
-**Delete selected** opens a separate review for checked rows or all matches.
+The **Actions** menu groups commands under **Publication State**, **Resource
+Updates**, **CSV Exports** and **Selection**. Empty groups stay
+hidden. Under **Resource Updates**, choose **Change Set** or **Edit metadata**.
+Under **Selection**, review the saved IDs and versions to see which Resources
+have changed, or choose **Delete selected** to open the deletion review.
 The deletion count covers the entire selection, including Resources excluded
 from publication changes. Check the count before confirming.
 **Bulk edit history** in the page header lists metadata edit previews,
@@ -487,14 +501,16 @@ and its OR alternatives. Existing facet maps in saved links still work.
 
 ## Export selected Resources
 
-Choose **Select all … matches** to include every page, or check individual
-rows to export a subset. Choose **Bulk Actions → Export selected CSV**.
-The all-matches export uses the IDs saved when you selected the results and
-the current metadata for those Resources. **Export filtered CSV** runs the
-current search again, so its results can change after you select Resources.
+Check individual rows, select a page or use **Select all … matches** to include
+every page. Open **Actions** and choose **Export selected CSV** for metadata
+or **Export selected Distributions CSV** for links. Both downloads use the
+selected IDs and the current saved values for those Resources.
 
 For a saved selection, use
 `GET /api/v1/admin/resources/csv/export?selection_id={selection_id}&format=labels`.
+For Distribution links, use `GET /api/v1/admin/resources/csv/distributions/export`
+with the same scope parameters (`q`, `set_id`, `filters`, repeated `ids`, or a
+`selection_id` alone).
 Only the staff member who created the selection can export it. If any member
 is no longer accessible, the download returns 404. Combining a selection ID
 with search criteria or explicit IDs returns 422.
@@ -502,7 +518,7 @@ with search criteria or explicit IDs returns 422.
 ## Bulk metadata edits
 
 In **Resources**, check rows or choose **Select all … matches**, then choose
-**Bulk Actions → Edit metadata**. Add one or more fields and choose one
+**Actions → Edit metadata**. Add one or more fields and choose one
 operation per field. Each Resource starts with its own saved values.
 
 | List operation | Result |

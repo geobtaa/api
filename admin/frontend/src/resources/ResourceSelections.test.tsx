@@ -219,15 +219,13 @@ it.each([
     );
     if (!selected.length) {
       expect(
-        screen.queryByRole('button', { name: 'Bulk Actions' })
+        screen.queryByRole('button', { name: 'Actions' })
       ).not.toBeInTheDocument();
       fireEvent.click(
         screen.getByRole('button', { name: 'Select all 31 matches' })
       );
     }
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Bulk Actions' })
-    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions' }));
     const publish = await screen.findByRole('button', { name: 'Publish' });
     expect(publish).toBeEnabled();
     expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
@@ -250,9 +248,9 @@ it.each([
     expect(dialog).toHaveTextContent('unless suppressed');
     expect(fetch).toHaveBeenCalledTimes(2);
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(screen.getByRole('button', { name: 'Bulk Actions' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Actions' })).toHaveFocus();
     expect(fetch).toHaveBeenCalledTimes(2);
-    fireEvent.click(screen.getByRole('button', { name: 'Bulk Actions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
     fireEvent.click(screen.getByRole('button', { name: 'Publish' }));
     fireEvent.click(screen.getByRole('button', { name: action }));
     await waitFor(() => expect(onPublished).toHaveBeenCalledOnce());
@@ -300,7 +298,7 @@ it('requires a new selection when a Resource changes during confirmation', async
     </MemoryRouter>
   );
   fireEvent.click(screen.getByText('Select all 31 matches'));
-  const trigger = await screen.findByRole('button', { name: 'Bulk Actions' });
+  const trigger = await screen.findByRole('button', { name: 'Actions' });
   fireEvent.click(trigger);
   fireEvent.click(await screen.findByRole('button', { name: 'Unpublish' }));
   expect(screen.getByRole('dialog')).toHaveTextContent('3 · Retired Resource');
@@ -344,8 +342,10 @@ it('shows exclusion counts and lets staff inspect the same saved selection', asy
     </MemoryRouter>
   );
   fireEvent.click(screen.getByText('Select all 198 matches'));
-  fireEvent.click(await screen.findByText('Bulk Actions'));
+  fireEvent.click(await screen.findByText('Actions'));
   expect(await screen.findByText('3 ineligible')).toBeVisible();
+  expect(screen.queryByRole('group', { name: 'Selection' })).toBeNull();
+  expect(screen.queryByRole('group', { name: 'Resource Updates' })).toBeNull();
   expect(screen.getByText('3 · Retired Resource')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Set as Draft' })).toBeDisabled();
@@ -391,10 +391,12 @@ it.each([true, false])(
       </MemoryRouter>
     );
     fireEvent.click(screen.getByText('Select all 198 matches'));
-    fireEvent.click(await screen.findByText('Bulk Actions'));
+    fireEvent.click(await screen.findByText('Actions'));
     expect(
       await screen.findByRole('button', { name: 'Publish' })
     ).toBeDisabled();
+    const selection = screen.getByRole('group', { name: 'Selection' });
+    expect(selection).toContainElement(screen.getByText('Delete selected'));
     fireEvent.click(screen.getByText('Delete selected'));
     expect(await screen.findByText(/across every page/)).toBeVisible();
     const spec = { kind: 'resources', selection_id: 'saved', cascade: false };
@@ -449,7 +451,7 @@ it('confirms only retired matches and preserves the selection after cancel', asy
     </MemoryRouter>
   );
   fireEvent.click(screen.getByText('Select all 31 matches'));
-  const trigger = await screen.findByRole('button', { name: 'Bulk Actions' });
+  const trigger = await screen.findByRole('button', { name: 'Actions' });
   fireEvent.click(trigger);
   fireEvent.click(
     await screen.findByRole('button', { name: 'Restore to Draft' })
