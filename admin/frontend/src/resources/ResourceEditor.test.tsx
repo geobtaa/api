@@ -315,6 +315,34 @@ it('adds, labels, reorders, and removes structured Distributions', async () => {
     },
   ]);
 });
+it('keeps the section selector and vertical tabs in sync without saving', async () => {
+  const { patches } = setup();
+  await ready();
+  expect(
+    screen.getByRole('tablist', { name: 'Resource metadata sections' })
+  ).toHaveAttribute('aria-orientation', 'vertical');
+  const selector = screen.getByRole('combobox', { name: 'Section' });
+  fireEvent.change(screen.getByLabelText('Title'), {
+    target: { value: 'My draft' },
+  });
+  fireEvent.change(selector, { target: { value: 'Credits' } });
+  expect(screen.getByRole('tab', { name: 'Credits' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  );
+  fireEvent.keyDown(screen.getByRole('tab', { name: 'Credits' }), {
+    key: 'ArrowUp',
+  });
+  expect(screen.getByRole('tab', { name: 'Description' })).toHaveFocus();
+  expect(selector).toHaveValue('Description');
+  expect(screen.getByLabelText('Title')).toHaveValue('My draft');
+  fireEvent.keyDown(screen.getByRole('tab', { name: 'Description' }), {
+    key: 'ArrowDown',
+  });
+  expect(screen.getByRole('tab', { name: 'Credits' })).toHaveFocus();
+  tab('Description');
+  expect(patches).toHaveLength(0);
+});
 it('supports keyboard tab navigation and read-only metadata', async () => {
   setup({ editable: false });
   await ready();

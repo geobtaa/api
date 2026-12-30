@@ -634,6 +634,18 @@ function ResourceRecord({ id }: { id: string }) {
           </h1>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <span className={`${ui.code} !m-0`}>{item.id}</span>
+            {item.set_deleted ? (
+              <span className="text-sm">{item.set_title} (deleted)</span>
+            ) : (
+              item.set_id && (
+                <Link
+                  className="text-sm text-active hover:underline"
+                  to={`/sets/${item.set_id}`}
+                >
+                  {item.set_title}
+                </Link>
+              )
+            )}
             <a
               className="inline-flex items-center gap-1 text-sm font-medium text-active hover:text-active-hover hover:underline"
               href={geoportalResourceUrl(item.id)}
@@ -646,19 +658,8 @@ function ResourceRecord({ id }: { id: string }) {
             </a>
           </div>
         </div>
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-3 text-sm">
-          {item.set_deleted ? (
-            <span>{item.set_title} (deleted)</span>
-          ) : (
-            item.set_id && (
-              <Link
-                className="text-active hover:underline"
-                to={`/sets/${item.set_id}`}
-              >
-                {item.set_title}
-              </Link>
-            )
-          )}
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <ResourcePreview id={item.id} version={item.lock_version} />
           {item.can_delete && (
             <CatalogDeletion
               kind="resources"
@@ -668,17 +669,7 @@ function ResourceRecord({ id }: { id: string }) {
           )}
         </div>
       </header>
-      <div className="my-4 grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <div className="min-w-0 [&>section]:my-0">
-          <ResourceEditor item={item} onSaved={setItem} />
-        </div>
-        <aside
-          className="min-w-0 lg:sticky lg:top-24"
-          aria-label="Resource preview panel"
-        >
-          <ResourcePreview id={item.id} version={item.lock_version} />
-        </aside>
-      </div>
+      <ResourceEditor item={item} onSaved={setItem} />
       <ResourceAssets key={id} rid={id} />
       <details className={ui.notice}>
         <summary>Saved metadata JSON</summary>

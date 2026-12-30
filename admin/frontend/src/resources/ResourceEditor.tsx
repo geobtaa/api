@@ -490,67 +490,41 @@ function EditorForm({
           </div>
         </div>
       )}
-      <div
-        className="flex gap-1 overflow-x-auto border-b border-border px-3 pt-2"
-        role="tablist"
-        aria-label="Resource metadata sections"
+      <form
+        onSubmit={save}
+        noValidate
+        className="md:grid md:grid-cols-[14rem_minmax(0,1fr)]"
       >
-        {sections.map((name, index) => (
-          <ActionButton
-            key={name}
-            className="shrink-0 rounded-t-md border-b-2 border-transparent px-3 py-3 text-sm font-semibold text-text-secondary hover:bg-surface-subtle aria-selected:border-active aria-selected:bg-active-soft aria-selected:text-primary"
-            id={`resource-tab-${index}`}
-            role="tab"
-            aria-selected={section === name}
-            aria-controls={`resource-panel-${index}`}
-            tabIndex={section === name ? 0 : -1}
-            onClick={() => setSection(name)}
-            onKeyDown={(event) => {
-              const current = sections.indexOf(section);
-              const next =
-                event.key === 'ArrowRight'
-                  ? (current + 1) % sections.length
-                  : event.key === 'ArrowLeft'
-                    ? (current - 1 + sections.length) % sections.length
-                    : event.key === 'Home'
-                      ? 0
-                      : event.key === 'End'
-                        ? sections.length - 1
-                        : null;
-              if (next !== null) {
-                event.preventDefault();
-                setSection(sections[next]);
-                document.getElementById(`resource-tab-${next}`)?.focus();
+        <div className="col-span-full">
+          <ResourceSetField
+            item={base}
+            disabled={busy || !!latest}
+            onSavingChange={(saving) => setOperation(saving ? 'set' : null)}
+            onChanged={(current, committed) => {
+              setPreview(null);
+              setError(null);
+              setSaved(null);
+              receipt.current = null;
+              if (dirty && current.lock_version !== committed) {
+                // Someone saved after the Set change. Compare before adopting
+                // their version so unsaved edits cannot silently overwrite it.
+                setLatest(current);
+                return;
               }
+              // Unsaved metadata stays in the form and applies to the new version.
+              setBase(current);
+              onSaved(current);
             }}
-          >
-            {name}
-          </ActionButton>
-        ))}
-      </div>
-      <form onSubmit={save} noValidate>
-        <ResourceSetField
-          item={base}
-          disabled={busy || !!latest}
-          onSavingChange={(saving) => setOperation(saving ? 'set' : null)}
-          onChanged={(current, committed) => {
-            setPreview(null);
-            setError(null);
-            setSaved(null);
-            receipt.current = null;
-            if (dirty && current.lock_version !== committed) {
-              // Someone saved after the Set change. Compare before adopting
-              // their version so unsaved edits cannot silently overwrite it.
-              setLatest(current);
-              return;
-            }
-            // Unsaved metadata stays in the form and applies to the new version.
-            setBase(current);
-            onSaved(current);
-          }}
+          />
+        </div>
+        <MetadataSections
+          sections={sections}
+          section={section}
+          select={setSection}
         />
         <div
           role="tabpanel"
+          className="min-w-0"
           id={`resource-panel-${sections.indexOf(section)}`}
           aria-labelledby={`resource-tab-${sections.indexOf(section)}`}
           tabIndex={0}
@@ -607,13 +581,13 @@ function EditorForm({
                 ))}
               </dl>
             )}
-            <div className="grid grid-cols-1 items-start gap-x-5 gap-y-4 md:grid-cols-2">
+            <div className="grid grid-cols-1 items-start gap-x-5 gap-y-4 lg:grid-cols-2">
               {contract.fields
                 .filter((field) => field.section === section)
                 .map((field) => (
                   <Fragment key={field.name}>
                     <div
-                      className={`min-w-0 ${field.multiline ? 'md:col-span-2' : ''}`}
+                      className={`min-w-0 ${field.multiline ? 'lg:col-span-2' : ''}`}
                     >
                       <div className="mb-1 flex min-h-6 items-center justify-between gap-2">
                         <label
@@ -670,7 +644,7 @@ function EditorForm({
                       </dl>
                     )}
                     {field.name === 'dct_format_s' && (
-                      <div className="md:col-span-2">
+                      <div className="lg:col-span-2">
                         <DistributionFields
                           resourceId={base.id}
                           links={links ?? base.distributions ?? []}
@@ -702,10 +676,12 @@ function EditorForm({
           </fieldset>
         </div>
         {!!base.quality_warnings?.length && (
-          <p className={ui.notice}>{base.quality_warnings.join(' · ')}</p>
+          <p className={ui.notice + ' col-span-full'}>
+            {base.quality_warnings.join(' · ')}
+          </p>
         )}
         {!!base.export_warnings?.length && (
-          <details className="px-4">
+          <details className="col-span-full px-4">
             <summary>
               OGM export warnings ({base.export_warnings.length})
             </summary>
@@ -713,7 +689,7 @@ function EditorForm({
             metadata. You can still save.
           </details>
         )}
-        <div className="sticky bottom-0 z-20 flex flex-wrap items-center justify-between gap-3 rounded-b-lg border-t border-border bg-surface px-4 py-2 [&_p]:mb-0 [&_p]:text-sm">
+        <div className="sticky bottom-0 z-20 col-span-full flex flex-wrap items-center justify-between gap-3 rounded-b-lg border-t border-border bg-surface px-4 py-2 [&_p]:mb-0 [&_p]:text-sm">
           <p role="status">{saveStatus()}</p>
           {preview && (
             <section aria-label="Published edit preview">
@@ -754,6 +730,100 @@ function EditorForm({
         />
       )}
     </section>
+  );
+}
+
+function MetadataSections({
+  sections,
+  section,
+  select,
+}: {
+  sections: string[];
+  section: string;
+  select: (name: string) => void;
+}) {
+  const sidebar = useRef<HTMLDivElement>(null);
+
+  function choose(name: string) {
+    select(name);
+    // A sticky tab can be clicked well below the start of a long section.
+    const column = sidebar.current;
+    if (
+      column &&
+      column.getBoundingClientRect().top <
+        parseFloat(getComputedStyle(column).scrollMarginTop)
+    ) {
+      column.scrollIntoView({ block: 'start' });
+    }
+  }
+
+  function navigate(event: React.KeyboardEvent) {
+    const index = sections.indexOf(section);
+    const last = sections.length - 1;
+    let next: number;
+    switch (event.key) {
+      case 'ArrowDown':
+      case 'ArrowRight':
+        next = index === last ? 0 : index + 1;
+        break;
+      case 'ArrowUp':
+      case 'ArrowLeft':
+        next = index === 0 ? last : index - 1;
+        break;
+      case 'Home':
+        next = 0;
+        break;
+      case 'End':
+        next = last;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    choose(sections[next]);
+    document.getElementById(`resource-tab-${next}`)?.focus();
+  }
+
+  return (
+    <div
+      ref={sidebar}
+      className="border-b border-border bg-surface-subtle md:border-r md:border-b-0 lg:scroll-mt-[var(--header-height)]"
+    >
+      <label className="flex items-center gap-3 px-4 py-3 md:hidden">
+        Section
+        <SelectControl
+          value={section}
+          onChange={(event) => select(event.target.value)}
+        >
+          {sections.map((name) => (
+            <option key={name}>{name}</option>
+          ))}
+        </SelectControl>
+      </label>
+      <div
+        className="sticky top-0 hidden max-h-[calc(100dvh-4rem)] flex-col gap-0.5 overflow-y-auto p-2 md:flex lg:top-[var(--header-height)] lg:max-h-[calc(100dvh-var(--header-height)-4rem)]"
+        role="tablist"
+        aria-label="Resource metadata sections"
+        aria-orientation="vertical"
+      >
+        {sections.map((name, index) => (
+          <ActionButton
+            key={name}
+            type="button"
+            className="min-h-10 shrink-0 scroll-mb-16 rounded-md px-3 py-2 text-left text-sm font-semibold text-primary hover:bg-active-soft aria-selected:bg-primary aria-selected:text-white"
+            id={`resource-tab-${index}`}
+            role="tab"
+            aria-selected={section === name}
+            aria-controls={`resource-panel-${index}`}
+            tabIndex={section === name ? 0 : -1}
+            onClick={() => choose(name)}
+            onKeyDown={navigate}
+          >
+            {name}
+          </ActionButton>
+        ))}
+      </div>
+    </div>
   );
 }
 

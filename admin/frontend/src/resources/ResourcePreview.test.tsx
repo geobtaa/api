@@ -1,26 +1,41 @@
-import { render, screen, waitFor } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
 import { ResourcePreview } from './ResourcePreview';
+
 vi.mock('ogm-viewer', () => ({}));
-it('always shows the preview and refreshes saved versions', async () => {
-  const { container, rerender } = render(
-    <ResourcePreview id="map/a:b" version={1} />
-  );
-  await waitFor(() =>
-    expect(container.querySelector('ogm-viewer')).toHaveAttribute(
-      'record-url',
-      '/api/v1/admin/resources/~bWFwL2E6Yg/metadata?version=1'
-    )
-  );
-  rerender(<ResourcePreview id="map/a:b" version={2} />);
-  await waitFor(() =>
-    expect(container.querySelector('ogm-viewer')).toHaveAttribute(
-      'record-url',
-      '/api/v1/admin/resources/~bWFwL2E6Yg/metadata?version=2'
-    )
-  );
-  expect(screen.getByRole('heading', { name: 'Preview' })).toHaveClass(
-    'sr-only'
-  );
-  expect(screen.queryByRole('button')).not.toBeInTheDocument();
-});
+afterEach(() => vi.unstubAllEnvs());
+
+it.each(['/', '/admin/'])(
+  'loads saved versions on demand under %s',
+  async (base) => {
+    vi.stubEnv('BASE_URL', base);
+    const { container, rerender } = render(
+      <ResourcePreview id="map/a:b" version={1} />
+    );
+    const trigger = screen.getByRole('button', { name: 'OGM Viewer' });
+    expect(container.querySelector('ogm-viewer')).toBeNull();
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole('dialog', { name: 'OGM Viewer' });
+    expect(dialog).toHaveAccessibleDescription(
+      'Showing the last saved version.'
+    );
+    const path = base + 'api/v1/admin/resources/~bWFwL2E6Yg/metadata?version=';
+    await waitFor(() =>
+      expect(dialog.querySelector('ogm-viewer')).toHaveAttribute(
+        'record-url',
+        path + '1'
+      )
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(dialog).not.toHaveAttribute('open');
+    expect(container.querySelector('ogm-viewer')).toBeNull();
+    rerender(<ResourcePreview id="map/a:b" version={2} />);
+    fireEvent.click(trigger);
+    await waitFor(() =>
+      expect(dialog.querySelector('ogm-viewer')).toHaveAttribute(
+        'record-url',
+        path + '2'
+      )
+    );
+  }
+);
