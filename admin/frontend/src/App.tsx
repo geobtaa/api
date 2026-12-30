@@ -73,7 +73,7 @@ function Layout() {
         className="relative z-30 flex flex-wrap items-center justify-between gap-4 bg-primary px-4 py-3 text-white shadow-sm sm:px-6 lg:sticky lg:top-0 lg:px-8 [&_:focus-visible]:outline-white"
       >
         <Link
-          className="inline-flex shrink-0 items-center gap-3 text-white no-underline [&_img]:h-12 [&_img]:w-auto [&_strong]:text-2xl [&_strong]:font-medium [&_small]:text-xs"
+          className="inline-flex shrink-0 items-center gap-3 text-white no-underline [&_img]:h-12 [&_img]:w-auto [&_strong]:text-2xl [&_strong]:font-bold [&_small]:text-xs"
           to="/"
           aria-label="GEOMG Admin home"
         >
