@@ -2,10 +2,11 @@
 
 from datetime import date, datetime
 from typing import Annotated, Any, Literal
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.catalog_ids import generate_catalog_id
 from app.sources.schemas import LegacySourceFields, SourceID, Title
 from app.workflows.catalog import WorkflowCatalogEntry
 
@@ -51,7 +52,7 @@ class LegacySetFields(_SharedSetFields):
 
 class LegacySetCreate(LegacySetFields):
     source_id: SourceID
-    set_id: SetID = Field(default_factory=lambda: uuid4().hex)
+    set_id: SetID = Field(default_factory=generate_catalog_id)
     status: Literal["active", "inactive"] = "active"
 
 
@@ -80,8 +81,8 @@ class SetCreate(SetFields):
     legacy_code: str = Field(default="", max_length=128, description="Imported legacy code")
     status: Literal["active"] = Field(default="active")
     set_id: SetID = Field(
-        default_factory=lambda: uuid4().hex,
-        description="Immutable case-sensitive identity; omit to generate",
+        default_factory=generate_catalog_id,
+        description="Immutable case-sensitive ID. Omit to generate a 12-character NanoID.",
     )
     source_id: SourceID = Field(description="Required existing Source")
 

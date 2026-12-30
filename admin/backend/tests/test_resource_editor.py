@@ -143,6 +143,33 @@ async def test_selective_edit_explicit_clears_and_receipts(api, database_engine)
     ] == 3
 
 
+async def test_erasing_scalar_inputs_clears_saved_values_and_calculated_centroid(
+    api, database_engine
+):
+    client, _, _, _ = await seed(api)
+    fields = {
+        "b1g_dateAccessioned_dt": "2025-01-01",
+        "b1g_dateRetired_dt": "2026-01-01",
+        "dcat_bbox": "-97,43,-89,49",
+    }
+    saved = await patch(client, {"values": fields})
+    assert saved.json()["metadata"]["dcat_centroid"] == "46,-93"
+    erased = [*fields, "dct_title_s"]
+    key = uuid4()
+    result = await patch(
+        client, {"values": {**dict.fromkeys(erased, ""), "b1g_code_s": "001"}}, key
+    )
+    assert result.status_code == 200, result.text
+    metadata = result.json()["metadata"]
+    assert set(erased + ["dcat_centroid"]).isdisjoint(metadata)
+    assert metadata["b1g_code_s"] == "001" and metadata["schema_provider_s"] == "Provider"
+    async with database_engine.connect() as db:
+        details = await db.scalar(
+            select(activity.c.details).where(activity.c.idempotency_key == key)
+        )
+        assert details["clear_fields"] == sorted(erased)
+
+
 async def test_structured_distributions_order_and_clear(api, database_engine):
     client, _, _, _ = await seed(api)
     links = [
@@ -376,6 +403,9 @@ async def test_published_preview_confirmation_and_pending_projection(
     removed = {**body, "clear_fields": ["gbl_resourceClass_sm"]}
     rejected = await client.post(path + "/published-edits/preview", headers=headers(), json=removed)
     assert rejected.status_code == 422
+    erased = {**body, "values": {"dct_title_s": ""}}
+    blocked = await client.post(path + "/published-edits/preview", headers=headers(), json=erased)
+    assert blocked.status_code == 422 and "Title" in blocked.text
     if legacy_gaps:
         repaired = {**body, "values": {"dct_language_sm": ["eng"]}}
         improved = await client.post(

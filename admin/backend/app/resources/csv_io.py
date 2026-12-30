@@ -575,11 +575,6 @@ async def plan_rows(connection, actor, command, rows):
                     outcome = "create"
                 state = row.get("publication_state", "draft")
                 if outcome == "create" and state != "draft":
-                    if not scope:
-                        raise ValueError(
-                            "Select a managing Set to create this Resource or leave "
-                            "Publication State blank to create an unassigned draft."
-                        )
                     validate_publication(actor, state, {}, values)
                 if outcome == "skipped":
                     warnings.append("ID already exists; no existing Resource will be changed")

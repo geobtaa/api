@@ -35,6 +35,19 @@ async def check_catalog(page, label, states):
         await expect(item.get_by_text(state.title(), exact=True)).to_be_visible()
 
 
+async def test_standalone_csv_publication(page: Page):
+    await page.get_by_role("link", name="Import CSV").click()
+    await page.get_by_label("CSV text").fill(
+        "id,dct_title_s,b1g_publication_state_s\n"
+        "first,Public map,published\nsecond,Hidden map,unpublished"
+    )
+    await page.get_by_role("button", name="Preview CSV").click()
+    await page.get_by_role("button", name="Apply 2 ready rows").click()
+    await expect(page.get_by_text("2 unassigned Resources in this upload")).to_be_visible()
+    await page.get_by_role("link", name="Public map", exact=True).click()
+    await expect(page.get_by_role("combobox", name="Publication State")).to_have_value("published")
+
+
 async def test_resource_csv_workflow(page: Page, set_fixture, database_engine, tmp_path):
     client, _ = set_fixture
     scope = await create(client, title="CSV test Set")

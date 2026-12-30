@@ -146,6 +146,24 @@ def validate_fields(command):
         raise DomainError(422, "ambiguous_clear", "Do not supply and clear the same field")
 
 
+def normalize_erased_inputs(command):
+    # Erasing a text or date input has the same validation, derivation and
+    # audit semantics as Clear. Keep omitted fields and typed values intact.
+    erased = [
+        name
+        for name, value in command.values.items()
+        if value == "" and PROFILE[name]["data_type"] in {"String", "Date", "Datetime"}
+    ]
+    if not erased:
+        return command
+    return command.model_copy(
+        update={
+            "values": {k: v for k, v in command.values.items() if k not in erased},
+            "clear_fields": [*command.clear_fields, *erased],
+        }
+    )
+
+
 def removed_publication_fields(row, values):
     """Legacy published records may be incomplete, but edits cannot drop required values."""
     return sorted(
@@ -313,6 +331,7 @@ async def edit(
             values = prepare_publication(actor, row, command)
             links = None
         else:
+            command = normalize_erased_inputs(command)
             old = (
                 (
                     await connection.execute(
@@ -366,7 +385,8 @@ async def edit(
                 raise DomainError(
                     422,
                     "publication_incomplete",
-                    "Edit would remove required publication fields: " + ", ".join(missing),
+                    "Keep the required fields for this published Resource: "
+                    + ", ".join(LABELS[name] for name in missing),
                 )
         if dry_run:
             changes = {
