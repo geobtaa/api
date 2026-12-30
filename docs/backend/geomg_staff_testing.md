@@ -173,7 +173,8 @@ does not query catalog records. Run `tests/test_api_contracts.py` and the
 schema journey in `tests/staff_browser.py` when the reference changes.
 
 - A new manual draft can generate its ID. CSV uses explicit IDs for matching.
-  A blank title stays empty. Only Title and Resource Class gate publication.
+  A blank title stays empty. Check [Title and Resource Class](geomg_publication.md#required-metadata)
+  before publishing.
   Missing OGM fields appear as export warnings. A legacy published record
   may keep existing gaps when unrelated metadata changes.
 - A Set editor needs Set update and Source use permissions to change the
@@ -200,14 +201,30 @@ schema journey in `tests/staff_browser.py` when the reference changes.
 
 The editor opens on Description and keeps association and publication
 commands available across groups. System dates and language labels are
-read-only. Creation defaults do not repair older records. Existing explicit
-years and centroids take precedence over new derivations. Legacy retired
-records and older ID formats remain supported. The new manual ID form
-requires URL-safe values. Legacy intake continues to accept historical IDs.
+read-only. Creation defaults do not repair older records.
 
-The OGM preview converts a single year range and preserves multiple ranges
-pending agreement on the mapping. Suggestions use a bounded sample of
-visible catalog values. Mediators use the participating libraries from the
+- Use letters, digits, hyphens and underscores for new IDs. The manual form
+  enforces this rule. CSV preview can accept spaces or slashes even for new
+  IDs. Preserve existing IDs when updating historical records.
+- The publication menu offers Draft, Published and Unpublished. For
+  compatibility, [Resource CSV](geomg_publication.md#update-metadata-by-csv)
+  also accepts `retired`.
+- Review Index Year after changing Date Range and Centroid after changing
+  Bounding Box. Existing values take precedence even when GEOMG originally
+  calculated them. Supply the corrected values if necessary.
+- OGM preview converts a single `1900-1910` range to `[1900 TO 1910]`.
+  Multiple ranges keep their stored strings pending the
+  [mapping decision in #651](https://github.com/geobtaa/api/issues/651).
+- Check the OGM preview separately from the editing controls. Distributions
+  become a JSON-encoded string in `dct_references_s`. Access Links appear
+  as an object mapping institution codes to URLs in `b1g_access_s`.
+- Check Creator ID and GeoNames hostnames, B1G Image URLs and Date Issued
+  even when no warning appears. For example, an ISO week date can pass
+  validation even though the profile calls for `YYYY`, `YYYY-MM` or
+  `YYYY-MM-DD`.
+
+Suggestions use a bounded sample of visible catalog values.
+Mediators use the participating libraries from the
 shared Source vocabulary. Review that list against the
 [BTAA-GIN institutions](https://gin.btaa.org/team/institutions/) when membership changes.
 Self-references and unresolved IDs produce warnings. Resolution checks only

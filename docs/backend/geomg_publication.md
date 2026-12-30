@@ -43,6 +43,7 @@ requires `resources:read`, `resources:update` and `resources:edit-published`.
 Staff can access standalone Resources they created or use
 `resources:intake-manage` to work with other staff’s standalone Resources.
 For assigned Resources, staff still need access to the managing Set.
+
 ### Restore retired Resources to Draft
 
 On a retired Resource, choose **Restore to Draft** beside its state. In
@@ -261,25 +262,36 @@ If one fails validation, the entire change is cancelled.
 
 ## Required metadata
 
-Publishing and republishing check the saved ID and the following fields.
+**Save a draft.** Every saved Resource has an ID and a publication state.
+Leave the ID blank on the new Resource form to generate one. For CSV
+creation, supply a unique ID. New Resources default to Draft, Resource
+Class `Other` and Access Rights `Public`. A draft can have a blank Title.
+These defaults do not fill gaps on existing records.
 
-| Editor tab | Required fields |
+**Publish or republish.** Check these two fields before choosing Published.
+The same checks apply to individual and bulk publication. CSV import checks
+the values after applying the row's edits.
+
+| Editor section | Required metadata |
 | --- | --- |
-| Description | Title, Descriptions, Languages, Metadata version (`Aardvark`) |
-| Rights | Access rights (`Public` or `Restricted`) |
+| Description | **Title** (`dct_title_s`) must contain text beyond whitespace. |
+| Categories | **Resource Class** (`gbl_resourceClass_sm`) must contain at least one value. Remove any blank entries. |
 
-**Provider**, **License** and **B1G Language** (Language labels) are optional.
-You can leave these cells blank when publishing or clear them on a published
-Resource. The separate **Language** field (`dct_language_sm`) remains required
-for publication.
+An older published Resource can still receive unrelated edits if a required
+field is missing. To clear an existing Title or Resource Class, unpublish
+first or unpublish in the same CSV row. Supply both fields before republishing.
 
-These checks use the same required descriptive fields as Resource CSV import.
-Date Accessioned and Accrual Method remain import evidence. Staff can unpublish
-an incomplete record and fill in the missing metadata before republishing.
+**Review OGM export warnings.** Description, Institutional Holdings, Language,
+License, Access Rights and Distributions are optional for publication. The
+editor separately flags missing Description, Institutional Holdings, Bounding
+Box, Geometry, Access Rights or Distributions for OGM export. It also flags
+nonstandard Access Rights and a missing Format for a single download.
+These warnings do not block publication. GEOMG supplies Metadata Version
+(`Aardvark`) in the OGM preview.
 
 ### Resource Code
 
-**Code** (`b1g_code_s`) is optional text. Edit it under **Additional metadata**
+**Code** (`b1g_code_s`) is optional text. Edit it under **Collection Management**
 or in CSV. Use the **Code** filter to find exact matches, including leading
 zeros. Clearing the field preserves the original upload history.
 
