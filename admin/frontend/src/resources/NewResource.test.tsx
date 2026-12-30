@@ -31,9 +31,10 @@ function open(path: string, canCreate = true, failFirst = false) {
     }
     if (url.includes('/sets?'))
       return ok({
-        total: 2,
+        total: 3,
         items: [
           { set_id: 'maps', title: 'County Maps', status: 'active' },
+          { set_id: 'lakes-id', title: 'Hydrology', status: 'active' },
           { set_id: 'old', title: 'Retired maps', status: 'retired' },
         ],
       });
@@ -76,18 +77,18 @@ it.each([false, true])(
     );
     fireEvent.click(await screen.findByRole('link', { name: 'New Resource' }));
     const input = await screen.findByRole('textbox', {
-      name: 'Resource ID (required)',
+      name: 'Resource ID',
     });
-    expect(input).toBeRequired();
+    expect(input).not.toBeRequired();
     await screen.findByRole('option', { name: 'County Maps (maps)' });
     expect(
-      screen.queryByRole('option', { name: /Retired maps/ })
-    ).not.toBeInTheDocument();
+      screen.getByRole('option', { name: /Retired maps.*retired/ })
+    ).toBeVisible();
     expect(screen.getByLabelText('Managing Set (optional)')).toHaveValue(
       assigned ? 'maps' : ''
     );
     fireEvent.change(input, { target: { value: 'new' } });
-    fireEvent.change(screen.getByLabelText('Title (required)'), {
+    fireEvent.change(screen.getByLabelText('Title'), {
       target: { value: 'Atlas' },
     });
     fireEvent.change(screen.getByLabelText('Description'), {
@@ -121,19 +122,19 @@ it('preserves a draft when navigation is cancelled and permits clearing the init
   fireEvent.change(screen.getByLabelText('Managing Set (optional)'), {
     target: { value: '' },
   });
-  fireEvent.change(screen.getByLabelText('Title (required)'), {
+  fireEvent.change(screen.getByLabelText('Title'), {
     target: { value: 'County map' },
   });
   fireEvent.click(screen.getByRole('link', { name: '← Resources' }));
   expect(await screen.findByRole('dialog')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
-  expect(screen.getByLabelText('Title (required)')).toHaveValue('County map');
+  expect(screen.getByLabelText('Title')).toHaveValue('County map');
   expect(screen.getByLabelText('Managing Set (optional)')).toHaveValue('');
 });
 
 it('hides creation for a read-only user and explains a direct visit', async () => {
   const { router } = open('/resources', false);
-  await screen.findByText(/0 Resources · 0 selected/);
+  await screen.findByText('0 Resources');
   expect(
     screen.queryByRole('link', { name: 'New Resource' })
   ).not.toBeInTheDocument();
@@ -142,4 +143,27 @@ it('hides creation for a read-only user and explains a direct visit', async () =
   expect(
     screen.queryByRole('button', { name: 'Create draft' })
   ).not.toBeInTheDocument();
+});
+
+it('filters eligible Sets by title or ID without changing the current selection', async () => {
+  const { writes } = open('/resources/new');
+  const search = await screen.findByRole('searchbox', { name: 'Find a Set' });
+  await screen.findByRole('option', { name: 'County Maps (maps)' });
+  fireEvent.change(search, { target: { value: 'LAKES-ID' } });
+  expect(
+    screen.queryByRole('option', { name: 'County Maps (maps)' })
+  ).toBeNull();
+  const select = screen.getByLabelText('Managing Set (optional)');
+  fireEvent.change(select, { target: { value: 'lakes-id' } });
+  fireEvent.change(search, { target: { value: 'County' } });
+  expect(
+    screen.getByRole('option', { name: 'County Maps (maps)' })
+  ).toBeVisible();
+  fireEvent.change(search, { target: { value: 'retired' } });
+  expect(screen.getByRole('option', { name: /Retired maps/ })).toBeVisible();
+  fireEvent.change(search, { target: { value: 'missing' } });
+  expect(screen.getByText('No matching Sets.')).toBeVisible();
+  expect(select).toHaveValue('lakes-id');
+  fireEvent.keyDown(search, { key: 'Enter' });
+  expect(writes).toHaveLength(0);
 });

@@ -15,9 +15,17 @@ const row = {
   errors: [],
   warnings: ['Draft only'],
   clear_fields: ['schema_provider_s'],
-  changes: { schema_provider_s: { before: 'Provider', after: null } },
+  changes: {
+    schema_provider_s: { before: 'Provider', after: null },
+    dct_subject_sm: { before: ['Maps'], after: ['Maps', 'Land use'] },
+    publication_state: { before: 'published', after: 'unpublished' },
+  },
 };
 const preview = {
+  field_labels: {
+    schema_provider_s: 'Institutional Holdings',
+    dct_subject_sm: 'Subject',
+  },
   preview_hash: 'a'.repeat(64),
   ready: 1,
   items: [
@@ -53,7 +61,7 @@ function setup(url = '/resources/csv?set_id=source-1') {
 async function prepare() {
   await screen.findByRole('option', { name: 'Fixture collection' });
   fireEvent.change(screen.getByLabelText('CSV text'), {
-    target: { value: 'id,lock_version\nmap/1,1' },
+    target: { value: 'ID,Title\nmap/1,Map' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Preview CSV' }));
   await screen.findByRole('heading', { name: 'Preview changes' });
@@ -65,18 +73,37 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 it('previews exact changes and applies only after confirmation, with a downloadable report', async () => {
   const fetch = setup();
+  expect(
+    screen.getByRole('link', { name: 'Download CSV template' })
+  ).toHaveAttribute(
+    'href',
+    '/api/v1/admin/resources/csv/template?format=labels'
+  );
+  expect(screen.getByText(/Maps\|Datasets/)).toBeVisible();
   expect(screen.queryByLabelText('Import mode')).not.toBeInTheDocument();
   expect(
     screen.queryByRole('link', { name: 'Unassigned drafts' })
   ).not.toBeInTheDocument();
   expect(
-    screen.getByText(/an empty cell clears the field/i)
+    screen.getByText(/older files can overwrite newer edits/i)
+  ).toHaveTextContent(/omitted columns keep their current values/i);
+  expect(screen.queryByText(/lock[_ ]version/i)).not.toBeInTheDocument();
+  expect(
+    screen.getByText(/an empty editable metadata cell clears/i)
   ).toBeInTheDocument();
+  expect(
+    screen.getByRole('option', { name: /All accessible Resources/ })
+  ).toHaveValue('');
   expect(screen.queryByText(/companion __clear/)).not.toBeInTheDocument();
   await prepare();
-  expect(screen.getByText('Bad value')).toBeInTheDocument();
   expect(
-    screen.getByText('Fields to clear: schema_provider_s')
+    screen.getByText('Publication State published → unpublished')
+  ).toBeVisible();
+  expect(screen.getByText('Bad value')).toBeInTheDocument();
+  expect(screen.getByText('Subject')).toBeInTheDocument();
+  expect(screen.getByText('Maps|Land use')).toBeInTheDocument();
+  expect(
+    screen.getByText('Fields to clear: Institutional Holdings')
   ).toBeInTheDocument();
   expect(
     screen.getByRole('button', { name: 'Apply 1 ready row' })
@@ -104,6 +131,13 @@ it('previews exact changes and applies only after confirmation, with a downloada
 });
 it('retains input and idempotency key after uncertain commit, and invalidates preview on edits', async () => {
   const fetch = setup();
+  const download = screen.getByRole('link', {
+    name: 'Export Distributions CSV',
+  });
+  expect(download).toHaveAttribute(
+    'href',
+    '/api/v1/admin/resources/csv/distributions/export?set_id=source-1'
+  );
   await prepare();
   fetch.mockImplementationOnce(async () => {
     throw new Error('offline');
@@ -123,9 +157,21 @@ it('retains input and idempotency key after uncertain commit, and invalidates pr
   fireEvent.change(screen.getByLabelText('Set'), {
     target: { value: '' },
   });
+  expect(download).toHaveAttribute(
+    'href',
+    '/api/v1/admin/resources/csv/distributions/export'
+  );
   expect(
     screen.queryByRole('heading', { name: 'Preview changes' })
   ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Preview CSV' }));
+  await screen.findByRole('heading', { name: 'Preview changes' });
+  expect(fetch).toHaveBeenLastCalledWith(
+    '/api/v1/admin/resources/csv/preview',
+    expect.objectContaining({
+      body: JSON.stringify({ csv: 'ID,Title\nmap/1,Map' }),
+    })
+  );
 });
 
 it('previews an uploaded file before staff choose a managing Set', async () => {
@@ -184,18 +230,33 @@ it('accepts a CSV file and reports unreadable files', async () => {
   );
   fireEvent.change(input, { target: { files: [] } });
 });
-it('reports Set loading failure', async () => {
-  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+it('retries Set loading without losing pasted CSV or changing the scope', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue(ok({ items: [managingSet], total: 1 }))
+  );
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={['/resources/csv?set_id=source-1']}>
       <ResourceCsv />
     </MemoryRouter>
   );
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'Could not load Sets'
   );
+  const scope = screen.getByRole('combobox', { name: 'Set' });
+  expect(scope).toHaveValue('source-1');
+  const source = screen.getByLabelText('CSV text');
+  fireEvent.change(source, { target: { value: 'ID,Title\n1,Map' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Retry loading Sets' }));
+  await screen.findByRole('option', { name: 'Fixture collection' });
+  expect(scope).toHaveValue('source-1');
+  expect(source).toHaveValue('ID,Title\n1,Map');
+  expect(screen.queryByRole('alert')).toBeNull();
 });
-it('exports all filtered results or selected IDs and clears selection on page changes', async () => {
+it('offers exports only for selected IDs in Actions and clears selection on page changes', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) =>
@@ -222,25 +283,26 @@ it('exports all filtered results or selected IDs and clears selection on page ch
     </MemoryRouter>
   );
   await screen.findByRole('link', { name: 'Map' });
-  expect(
-    screen.getByRole('link', { name: 'Export filtered CSV' })
-  ).toHaveAttribute(
-    'href',
-    '/api/v1/admin/resources/csv/export?set_id=source-1&q=Map&format=geomg'
-  );
+  expect(screen.queryByRole('link', { name: /^Export/ })).toBeNull();
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/1' }));
+  expect(screen.queryByRole('link', { name: /^Export/ })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
   expect(
     screen.getByRole('link', { name: 'Export selected CSV' })
   ).toHaveAttribute(
     'href',
-    '/api/v1/admin/resources/csv/export?format=geomg&ids=map%2F1&q=Map&set_id=source-1'
+    '/api/v1/admin/resources/csv/export?format=labels&ids=map%2F1'
+  );
+  expect(
+    screen.getByRole('link', { name: 'Export selected Distributions CSV' })
+  ).toHaveAttribute(
+    'href',
+    '/api/v1/admin/resources/csv/distributions/export?ids=map%2F1'
   );
   fireEvent.click(
     screen.getByRole('checkbox', { name: 'Select all Resources on this page' })
   );
-  expect(
-    screen.queryByRole('link', { name: 'Export selected CSV' })
-  ).not.toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: /^Export/ })).toBeNull();
   fireEvent.click(
     screen.getByRole('checkbox', { name: 'Select all Resources on this page' })
   );
@@ -327,6 +389,8 @@ it('opens results on page one with all outcomes after applying a filtered previe
   expect(screen.getByRole('link', { name: 'map-1' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Next rows' }));
   expect(screen.getByText('Bad value')).toBeInTheDocument();
+  expect(screen.getByText('Subject')).toBeInTheDocument();
+  expect(screen.getByText('Maps|Land use')).toBeInTheDocument();
 });
 
 it.each(['sources', 'sets'] as const)(
@@ -383,6 +447,9 @@ it('defaults Distribution uploads to Add links and previews explicit replacement
     </MemoryRouter>
   );
   expect(screen.getByLabelText('Import mode')).toHaveValue('add_links');
+  expect(
+    screen.getByRole('link', { name: 'Export Distributions CSV' })
+  ).toHaveAttribute('href', '/api/v1/admin/resources/csv/distributions/export');
   fireEvent.change(screen.getByLabelText('Import mode'), {
     target: { value: 'replace_links' },
   });
@@ -474,24 +541,60 @@ it('shows both mixed import outcomes and links to the affected Resources and sav
 it('shows a missing-column error and withdraws the apply action for the rejected file', async () => {
   const fetch = setup();
   await prepare();
+  const invalid = 'Title\nMap';
+  fireEvent.change(screen.getByLabelText('CSV text'), {
+    target: { value: invalid },
+  });
   fetch.mockImplementationOnce(async () => ({
     ok: false,
     status: 422,
     json: async () => ({
       detail: {
         code: 'invalid_csv',
-        message: 'Incomplete Resource CSV template. Missing columns: Provider.',
+        message: 'Missing Resource ID column',
       },
     }),
   }));
   fireEvent.click(screen.getByRole('button', { name: 'Preview CSV' }));
   expect(await screen.findByRole('alert')).toHaveTextContent(
-    'Missing columns: Provider'
+    'Missing Resource ID column'
   );
   expect(
     screen.queryByRole('button', { name: /Apply .* ready/ })
   ).not.toBeInTheDocument();
-  expect(screen.getByLabelText('CSV text')).toHaveValue(
-    'id,lock_version\nmap/1,1'
+  expect(screen.getByLabelText('CSV text')).toHaveValue(invalid);
+});
+
+it('shows a deleted origin, destination, inherited Source and move count before applying', async () => {
+  const fetch = setup();
+  fetch.mockImplementationOnce(async () =>
+    ok({
+      ...preview,
+      items: [
+        {
+          ...row,
+          changes: {
+            set_id: {
+              before: 'old',
+              after: 'source-1',
+              before_title: 'Full Harvest',
+              before_deleted: true,
+              after_title: 'Urban Base Layers',
+            },
+            source_id: { before: 'former', after: 'city' },
+          },
+        },
+      ],
+    })
   );
+  await prepare();
+  expect(
+    screen.getByText('Managing Set Full Harvest (deleted) → Urban Base Layers')
+  ).toBeVisible();
+  expect(screen.getByText('Source ID former → city')).toBeVisible();
+  expect(
+    screen.getByRole('button', {
+      name: 'Apply 1 ready row and move 1 Resource',
+    })
+  ).toBeEnabled();
 });

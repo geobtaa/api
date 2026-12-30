@@ -1,3 +1,5 @@
+import { AccessLinks, type AccessLink } from './AccessLinks';
+import { DistributionExport } from './DistributionExport';
 import { resourceApiPath } from '../urlIds';
 import { ui } from '../ui/styles';
 import {
@@ -6,12 +8,15 @@ import {
   SelectControl,
   ActionButton,
 } from '../ui/controls';
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Link, useBeforeUnload, useBlocker } from 'react-router';
 import { ApiError, request } from '../sets/api';
 import { DiscardDialog } from '../ui/DiscardDialog';
 import { type Resource } from './ResourcePages';
+import { ResourcePublication } from './ResourcePublication';
+import { usePublicationChange, type PublicationAction } from './publication';
 import { ResourceRelationships } from './ResourceRelationships';
+import { ResourceSetField } from './ResourceSetField';
 
 export type Distribution = {
   distribution_type_id: number;
@@ -20,7 +25,9 @@ export type Distribution = {
 };
 export type ResourceDetailData = Resource & {
   editable?: boolean;
-  projection_status?: 'pending' | 'live' | null;
+  export_warnings?: string[];
+  quality_warnings?: string[];
+  projection_status?: 'pending' | 'live' | 'unlisted' | null;
   distributions?: Distribution[];
   source_record: Record<string, unknown> | null;
   import_warnings: string[];
@@ -32,6 +39,8 @@ export type Field = {
   kind: string;
   required: boolean;
   choices: string[];
+  control?: string;
+  suggestions?: string[];
   multiline: boolean;
 };
 type Contract = {
@@ -96,13 +105,19 @@ function EditorForm({
   onSaved: (value: ResourceDetailData) => void;
 }) {
   const sections = contract.sections;
-  const [section, setSection] = useState(sections[0]);
+  const [section, setSection] = useState(
+    sections.includes('Description') ? 'Description' : sections[0]
+  );
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [clears, setClears] = useState<string[]>([]);
+  const [access, setAccess] = useState<AccessLink[] | null>(null);
   const [links, setLinks] = useState<Distribution[] | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [operation, setOperation] = useState<
+    'metadata' | 'publication' | 'reload' | 'set' | null
+  >(null);
+  const busy = operation !== null;
   const [error, setError] = useState<ApiError | null>(null);
-  const [saved, setSaved] = useState('');
+  const [saved, setSaved] = useState<'metadata' | 'publication' | null>(null);
   const [latest, setLatest] = useState<ResourceDetailData | null>(null);
   const [base, setBase] = useState(item);
   const [preview, setPreview] = useState<{
@@ -122,10 +137,10 @@ function EditorForm({
         if (
           active &&
           current.lock_version === base.lock_version &&
-          current.projection_status === 'live'
+          (current.projection_status === 'live' ||
+            current.projection_status === 'unlisted')
         ) {
           setBase(current);
-          setSaved('Live on dev2');
         }
       } catch {
         /* Retain the saved status and retry the read. */
@@ -139,7 +154,10 @@ function EditorForm({
   const receipt = useRef<{ body: string; key: string } | null>(null);
   const summary = useRef<HTMLDivElement>(null);
   const dirty =
-    Object.keys(values).length > 0 || clears.length > 0 || links !== null;
+    Object.keys(values).length > 0 ||
+    clears.length > 0 ||
+    access !== null ||
+    links !== null;
   const editable = contract.can_update && !!base.editable;
   const blocker = useBlocker(dirty || busy);
   useBeforeUnload((event) => {
@@ -148,19 +166,51 @@ function EditorForm({
       event.returnValue = '';
     }
   });
+  const errorField = useRef<string | undefined>(undefined);
+  // Focus only after React has mounted the section and re-enabled its controls.
   useEffect(() => {
-    if (error) summary.current?.focus();
-  }, [error]);
+    if (!error || busy) return;
+    const target = errorField.current;
+    errorField.current = undefined;
+    const input = target && document.getElementById('resource-field-' + target);
+    if (input) input.focus();
+    else summary.current?.focus();
+  }, [error, busy]);
+  function showError(failure: ApiError) {
+    const field = contract.fields.find(
+      (f) =>
+        failure.message.includes(f.name + ':') ||
+        failure.message.includes(f.label + ':') ||
+        (failure.code === 'publication_incomplete' &&
+          failure.message.includes(f.label))
+    );
+    // Published confirmations wrap the same fields in "edit". The URL
+    // validator on a Distribution can report the entire row as invalid.
+    const linkField = failure.fields
+      .map((issue) => issue.field.replace(/^edit\./, ''))
+      .find((path) => /^(distributions|access_links)(\.|$)/.test(path))
+      ?.replace(/^(distributions\.\d+)$/, '$1.url');
+    errorField.current = field?.name ?? linkField;
+    if (field) setSection(field.section);
+    else if (
+      linkField ||
+      failure.code === 'invalid_distributions' ||
+      failure.message.includes('Access Link') ||
+      failure.fields.some((issue) => issue.message.includes('Access Link'))
+    )
+      setSection('Distributions');
+    setError(failure);
+  }
   useEffect(() => {
     if (!dirty && !busy && blocker.state === 'blocked') blocker.proceed();
   }, [dirty, busy, blocker]);
   function change(name: string, value: unknown) {
     setPreview(null);
-    setSaved('');
+    setSaved(null);
     setClears((old) => old.filter((field) => field !== name));
     setValues((old) => {
       const next = { ...old };
-      if (JSON.stringify(value) === JSON.stringify(base.metadata[name]))
+      if (JSON.stringify(value) === JSON.stringify(base.metadata[name] ?? ''))
         delete next[name];
       else next[name] = value;
       return next;
@@ -168,7 +218,7 @@ function EditorForm({
   }
   function clear(name: string) {
     setPreview(null);
-    setSaved('');
+    setSaved(null);
     setValues((old) => {
       const next = { ...old };
       delete next[name];
@@ -182,27 +232,80 @@ function EditorForm({
   }
   function changeLinks(next: Distribution[]) {
     setPreview(null);
-    setSaved('');
+    setSaved(null);
     setLinks(
       JSON.stringify(next) === JSON.stringify(base.distributions ?? [])
         ? null
         : next
     );
   }
-  async function save(event: React.FormEvent) {
-    event.preventDefault();
-    if (!editable) return;
-    setBusy(true);
-    setError(null);
-    setSaved('');
-    const body = JSON.stringify({
-      lock_version: base.lock_version,
-      values,
-      clear_fields: clears,
-      ...(links !== null ? { distributions: links } : {}),
-    });
+  function saveStatus() {
+    if (operation === 'reload') return 'Loading latest version…';
+    if (operation === 'set') return 'Saving Set…';
+    if (busy) return 'Saving…';
+    if (dirty) return 'Unsaved changes';
+    if (saved === 'publication')
+      return base.publication_state === 'draft'
+        ? 'Resource moved to draft.'
+        : published
+          ? 'Resource published.'
+          : 'Resource unpublished.';
+    if (saved === 'metadata') {
+      if (!published) return 'Changes saved.';
+      return base.projection_status === 'live'
+        ? 'Live on dev2'
+        : 'Saved · updating dev2';
+    }
+    return 'No unsaved changes';
+  }
+  function mutationHeaders(body: string) {
     if (receipt.current?.body !== body)
       receipt.current = { body, key: crypto.randomUUID() };
+    return {
+      'Content-Type': 'application/json',
+      'X-GEOMG-Request': '1',
+      'Idempotency-Key': receipt.current.key,
+    };
+  }
+  const savePublication = usePublicationChange();
+  async function changePublication(target: PublicationAction) {
+    const allowed =
+      target === 'restore'
+        ? base.can_restore
+        : base.publication_targets?.includes(target);
+    if (!allowed || dirty || busy || latest) return;
+    setOperation('publication');
+    setError(null);
+    setSaved(null);
+    try {
+      const result = await savePublication(base, target);
+      setBase(result);
+      onSaved(result);
+      setPreview(null);
+      setSaved('publication');
+    } catch (caught) {
+      showError(
+        caught instanceof ApiError
+          ? caught
+          : new ApiError('Could not change publication.')
+      );
+    } finally {
+      setOperation(null);
+    }
+  }
+  async function save(event: React.FormEvent) {
+    event.preventDefault();
+    if (!editable || busy || latest) return;
+    setOperation('metadata');
+    setError(null);
+    setSaved(null);
+    const body = JSON.stringify({
+      ...(published ? { lock_version: base.lock_version } : {}),
+      values,
+      clear_fields: clears,
+      ...(access !== null ? { access_links: access } : {}),
+      ...(links !== null ? { distributions: links } : {}),
+    });
     try {
       const path = resourceApiPath(item.id);
       if (published && preview?.body !== body) {
@@ -224,11 +327,7 @@ function EditorForm({
         published ? path + '/published-edits' : path,
         {
           method: published ? 'POST' : 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-GEOMG-Request': '1',
-            'Idempotency-Key': receipt.current.key,
-          },
+          headers: mutationHeaders(body),
           body: published
             ? JSON.stringify({
                 confirmed: true,
@@ -238,34 +337,40 @@ function EditorForm({
             : body,
         }
       );
+      receipt.current = null;
       setBase(result);
       onSaved(result);
       setValues({});
       setClears([]);
       setLinks(null);
+      setAccess(null);
       setLatest(null);
       setPreview(null);
-      setSaved(
-        published
-          ? result.projection_status === 'live'
-            ? 'Live on dev2'
-            : 'Saved · updating dev2'
-          : `Saved version ${result.lock_version}.`
-      );
+      setSaved('metadata');
     } catch (caught) {
-      setError(
+      showError(
         caught instanceof ApiError
           ? caught
           : new ApiError('Could not save. Your draft is preserved.')
       );
     } finally {
-      setBusy(false);
+      setOperation(null);
     }
   }
   async function loadLatest() {
-    setBusy(true);
+    setOperation('reload');
     try {
-      setLatest(await request<ResourceDetailData>(resourceApiPath(item.id)));
+      const current = await request<ResourceDetailData>(
+        resourceApiPath(item.id)
+      );
+      if (dirty) setLatest(current);
+      else {
+        setBase(current);
+        onSaved(current);
+        setError(null);
+        setPreview(null);
+        receipt.current = null;
+      }
     } catch {
       setError(
         new ApiError(
@@ -273,17 +378,19 @@ function EditorForm({
         )
       );
     } finally {
-      setBusy(false);
+      setOperation(null);
     }
   }
   function adoptLatest(keepDraft: boolean) {
     if (!latest) return;
     setBase(latest);
     onSaved(latest);
+    setPreview(null);
     if (!keepDraft) {
       setValues({});
       setClears([]);
       setLinks(null);
+      setAccess(null);
     }
     setLatest(null);
     setError(null);
@@ -294,12 +401,14 @@ function EditorForm({
       className="my-6 min-w-0 rounded-lg border border-border bg-surface shadow-xs"
       aria-label="Compact Resource editor"
     >
-      {!editable && (
-        <p className={ui.notice}>
-          Read-only metadata. Editing requires update permission and a draft in
-          a non-retired Set.
-        </p>
-      )}
+      <ResourcePublication
+        item={base}
+        dirty={dirty}
+        saving={operation === 'publication'}
+        disabled={busy || !!latest || error?.code === 'stale_version'}
+        change={changePublication}
+      />
+      {!editable && <p className={ui.notice}>Read-only metadata.</p>}
       {error && (
         <div className={ui.error} role="alert" ref={summary} tabIndex={-1}>
           <h2>Changes need attention</h2>
@@ -323,14 +432,14 @@ function EditorForm({
               disabled={busy}
               onClick={loadLatest}
             >
-              Load latest for comparison
+              {dirty ? 'Load latest for comparison' : 'Load latest version'}
             </ActionButton>
           )}
         </div>
       )}
       {latest && (
         <div className={ui.notice}>
-          <h2>Review saved version {latest.lock_version}</h2>
+          <h2>Review latest saved changes</h2>
           <p>
             Your unsaved fields remain in the form. Compare each changed field
             before applying them to this version.
@@ -381,59 +490,57 @@ function EditorForm({
           </div>
         </div>
       )}
-      <div
-        className="flex gap-1 overflow-x-auto border-b border-border px-3 pt-2"
-        role="tablist"
-        aria-label="Resource metadata sections"
+      <form
+        onSubmit={save}
+        noValidate
+        className="md:grid md:grid-cols-[14rem_minmax(0,1fr)]"
       >
-        {sections.map((name, index) => (
-          <ActionButton
-            key={name}
-            className="shrink-0 rounded-t-md border-b-2 border-transparent px-3 py-3 text-sm font-semibold text-text-secondary hover:bg-surface-subtle aria-selected:border-active aria-selected:bg-active-soft aria-selected:text-primary"
-            id={`resource-tab-${index}`}
-            role="tab"
-            aria-selected={section === name}
-            aria-controls={`resource-panel-${index}`}
-            tabIndex={section === name ? 0 : -1}
-            onClick={() => setSection(name)}
-            onKeyDown={(event) => {
-              const current = sections.indexOf(section);
-              const next =
-                event.key === 'ArrowRight'
-                  ? (current + 1) % sections.length
-                  : event.key === 'ArrowLeft'
-                    ? (current - 1 + sections.length) % sections.length
-                    : event.key === 'Home'
-                      ? 0
-                      : event.key === 'End'
-                        ? sections.length - 1
-                        : null;
-              if (next !== null) {
-                event.preventDefault();
-                setSection(sections[next]);
-                document.getElementById(`resource-tab-${next}`)?.focus();
+        <div className="col-span-full">
+          <ResourceSetField
+            item={base}
+            disabled={busy || !!latest}
+            onSavingChange={(saving) => setOperation(saving ? 'set' : null)}
+            onChanged={(current, committed) => {
+              setPreview(null);
+              setError(null);
+              setSaved(null);
+              receipt.current = null;
+              if (dirty && current.lock_version !== committed) {
+                // Someone saved after the Set change. Compare before adopting
+                // their version so unsaved edits cannot silently overwrite it.
+                setLatest(current);
+                return;
               }
+              // Unsaved metadata stays in the form and applies to the new version.
+              setBase(current);
+              onSaved(current);
             }}
-          >
-            {name}
-          </ActionButton>
-        ))}
-      </div>
-      <form onSubmit={save} noValidate>
-        {base.set_id && (
-          <p className="px-4 py-3 text-sm">
-            Source:{' '}
-            <Link to={`/sources/${base.source_id}`}>{base.source_id}</Link>
-            {' · '}Inherited from managing Set{' '}
-            <Link to={`/sets/${base.set_id}`}>{base.set_title}</Link>.
-          </p>
-        )}
+          />
+        </div>
+        <MetadataSections
+          sections={sections}
+          section={section}
+          select={setSection}
+        />
         <div
           role="tabpanel"
+          className="min-w-0"
           id={`resource-panel-${sections.indexOf(section)}`}
           aria-labelledby={`resource-tab-${sections.indexOf(section)}`}
           tabIndex={0}
         >
+          <Link
+            className={ui.textAction + ' mx-2 mt-2'}
+            to={'/schema?' + new URLSearchParams({ section })}
+            target="_blank"
+            rel="noopener"
+          >
+            {section} field guide
+            <span aria-hidden="true" className="ml-1">
+              ↗
+            </span>
+            <span className="sr-only"> (opens in a new tab)</span>
+          </Link>
           {section === 'Relationships' && (
             <ResourceRelationships
               key={`${base.id}:${base.lock_version}`}
@@ -445,21 +552,42 @@ function EditorForm({
             className="min-w-0 p-4 [&_input:not([type=checkbox])]:h-10 [&_select]:h-10 [&_textarea]:h-24 [&_textarea]:min-h-24"
           >
             <legend className="sr-only">Descriptive metadata</legend>
-            {section === 'Distributions' ? (
-              <DistributionFields
-                links={links ?? base.distributions ?? []}
-                types={contract.distribution_types}
-                maximum={contract.maximum_values}
-                change={changeLinks}
-              />
-            ) : (
-              <div className="grid grid-cols-1 items-start gap-x-5 gap-y-4 md:grid-cols-2">
-                {contract.fields
-                  .filter((field) => field.section === section)
-                  .map((field) => (
+            {section === 'System' && (
+              <dl>
+                {[
+                  ['Created At', 'date_created_dtsi'],
+                  ['Updated At', 'date_modified_dtsi'],
+                  ['Modified', 'gbl_mdModified_dt'],
+                ].map(([label, key]) => (
+                  <div key={key}>
+                    <dt>{label}</dt>
+                    <dd>{String(base.metadata[key] ?? '—')}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            {section === 'Collection Management' && (
+              <dl className="mb-4 grid gap-2 sm:grid-cols-2">
+                {[
+                  ['ID', base.id],
+                  ['Publication State', base.publication_state],
+                  ['Source ID', base.source_id],
+                  ['Set ID', base.set_id],
+                ].map(([label, value]) => (
+                  <div key={label}>
+                    <dt className="font-medium">{label}</dt>
+                    <dd className="break-all">{value ?? '—'}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            <div className="grid grid-cols-1 items-start gap-x-5 gap-y-4 lg:grid-cols-2">
+              {contract.fields
+                .filter((field) => field.section === section)
+                .map((field) => (
+                  <Fragment key={field.name}>
                     <div
-                      key={field.name}
-                      className={`min-w-0 ${field.multiline ? 'md:col-span-2' : ''}`}
+                      className={`min-w-0 ${field.multiline ? 'lg:col-span-2' : ''}`}
                     >
                       <div className="mb-1 flex min-h-6 items-center justify-between gap-2">
                         <label
@@ -488,31 +616,81 @@ function EditorForm({
                           This field will be cleared.
                         </p>
                       ) : (
-                        <FieldControl
-                          field={field}
-                          value={
-                            Object.hasOwn(values, field.name)
-                              ? values[field.name]
-                              : base.metadata[field.name]
-                          }
-                          change={(value) => change(field.name, value)}
-                        />
+                        <>
+                          {field.suggestions?.length ? (
+                            <datalist id={'options-' + field.name}>
+                              {field.suggestions.map((s) => (
+                                <option key={s} value={s} />
+                              ))}
+                            </datalist>
+                          ) : null}
+                          <FieldControl
+                            field={field}
+                            value={
+                              Object.hasOwn(values, field.name)
+                                ? values[field.name]
+                                : base.metadata[field.name]
+                            }
+                            change={(value) => change(field.name, value)}
+                          />
+                        </>
                       )}
                     </div>
-                  ))}
-              </div>
-            )}
+
+                    {field.name === 'dct_language_sm' && (
+                      <dl>
+                        <dt className="font-medium">Language String</dt>
+                        <dd>{String(base.metadata.b1g_language_sm ?? '—')}</dd>
+                      </dl>
+                    )}
+                    {field.name === 'dct_format_s' && (
+                      <div className="lg:col-span-2">
+                        <DistributionFields
+                          resourceId={base.id}
+                          links={links ?? base.distributions ?? []}
+                          types={contract.distribution_types}
+                          maximum={contract.maximum_values}
+                          change={changeLinks}
+                        />
+                        <AccessLinks
+                          rows={
+                            access ??
+                            Object.entries(base.metadata.b1g_access_s ?? {})
+                              .filter(([, url]) => typeof url === 'string')
+                              .map(([institution_code, url]) => ({
+                                institution_code,
+                                access_url: String(url),
+                              }))
+                          }
+                          change={(next) => {
+                            setPreview(null);
+                            setSaved(null);
+                            setAccess(next);
+                          }}
+                        />
+                      </div>
+                    )}
+                  </Fragment>
+                ))}
+            </div>
           </fieldset>
         </div>
-        <div className="sticky bottom-0 z-20 flex flex-wrap items-center justify-between gap-3 rounded-b-lg border-t border-border bg-surface px-4 py-2 [&_p]:mb-0 [&_p]:text-sm">
-          <p role="status">
-            {busy
-              ? 'Saving…'
-              : saved ||
-                (dirty
-                  ? 'Unsaved changes'
-                  : `Version ${base.lock_version} · No unsaved changes`)}
+        {!!base.quality_warnings?.length && (
+          <p className={ui.notice + ' col-span-full'}>
+            {base.quality_warnings.join(' · ')}
           </p>
+        )}
+        {!!base.export_warnings?.length && (
+          <details className="col-span-full px-4">
+            <summary>
+              OGM export warnings ({base.export_warnings.length})
+            </summary>
+            Review {base.export_warnings.join(', ')} before sharing OGM
+            metadata. You can still save.
+          </details>
+        )}
+        <div className="sticky bottom-0 z-20 col-span-full flex flex-wrap items-center justify-between gap-3 rounded-b-lg border-t border-border bg-surface px-4 py-2 [&_p]:mb-0 [&_p]:text-sm">
+          <p role="status">{saveStatus()}</p>
           {preview && (
             <section aria-label="Published edit preview">
               <h3>Review public changes</h3>
@@ -555,11 +733,107 @@ function EditorForm({
   );
 }
 
+function MetadataSections({
+  sections,
+  section,
+  select,
+}: {
+  sections: string[];
+  section: string;
+  select: (name: string) => void;
+}) {
+  const sidebar = useRef<HTMLDivElement>(null);
+
+  function choose(name: string) {
+    select(name);
+    // A sticky tab can be clicked well below the start of a long section.
+    const column = sidebar.current;
+    if (
+      column &&
+      column.getBoundingClientRect().top <
+        parseFloat(getComputedStyle(column).scrollMarginTop)
+    ) {
+      column.scrollIntoView({ block: 'start' });
+    }
+  }
+
+  function navigate(event: React.KeyboardEvent) {
+    const index = sections.indexOf(section);
+    const last = sections.length - 1;
+    let next: number;
+    switch (event.key) {
+      case 'ArrowDown':
+      case 'ArrowRight':
+        next = index === last ? 0 : index + 1;
+        break;
+      case 'ArrowUp':
+      case 'ArrowLeft':
+        next = index === 0 ? last : index - 1;
+        break;
+      case 'Home':
+        next = 0;
+        break;
+      case 'End':
+        next = last;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    choose(sections[next]);
+    document.getElementById(`resource-tab-${next}`)?.focus();
+  }
+
+  return (
+    <div
+      ref={sidebar}
+      className="border-b border-border bg-surface-subtle md:border-r md:border-b-0 lg:scroll-mt-[var(--header-height)]"
+    >
+      <label className="flex items-center gap-3 px-4 py-3 md:hidden">
+        Section
+        <SelectControl
+          value={section}
+          onChange={(event) => select(event.target.value)}
+        >
+          {sections.map((name) => (
+            <option key={name}>{name}</option>
+          ))}
+        </SelectControl>
+      </label>
+      <div
+        className="sticky top-0 hidden max-h-[calc(100dvh-4rem)] flex-col gap-0.5 overflow-y-auto p-2 md:flex lg:top-[var(--header-height)] lg:max-h-[calc(100dvh-var(--header-height)-4rem)]"
+        role="tablist"
+        aria-label="Resource metadata sections"
+        aria-orientation="vertical"
+      >
+        {sections.map((name, index) => (
+          <ActionButton
+            key={name}
+            type="button"
+            className="min-h-10 shrink-0 scroll-mb-16 rounded-md px-3 py-2 text-left text-sm font-semibold text-primary hover:bg-active-soft aria-selected:bg-primary aria-selected:text-white"
+            id={`resource-tab-${index}`}
+            role="tab"
+            aria-selected={section === name}
+            aria-controls={`resource-panel-${index}`}
+            tabIndex={section === name ? 0 : -1}
+            onClick={() => choose(name)}
+            onKeyDown={navigate}
+          >
+            {name}
+          </ActionButton>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function FieldControl({
+  addLabel,
   field,
   value,
   change,
 }: {
+  addLabel?: string;
   field: Field;
   value: unknown;
   change: (value: unknown) => void;
@@ -575,7 +849,30 @@ export function FieldControl({
               className="mb-1 flex items-start gap-1 [&>input]:flex-1 [&>textarea]:flex-1"
               key={index}
             >
-              {field.multiline ? (
+              {field.choices.length ? (
+                <SelectControl
+                  id={index === 0 ? id : undefined}
+                  aria-label={field.label + ' ' + (index + 1)}
+                  value={String(item)}
+                  onChange={(event) =>
+                    change(
+                      items.map((old, i) =>
+                        i === index ? event.target.value : old
+                      )
+                    )
+                  }
+                >
+                  <option value="" disabled>
+                    Choose a value
+                  </option>
+                  {item && !field.choices.includes(String(item)) ? (
+                    <option>{String(item)}</option>
+                  ) : null}
+                  {field.choices.map((choice) => (
+                    <option key={choice}>{choice}</option>
+                  ))}
+                </SelectControl>
+              ) : field.multiline ? (
                 <TextArea
                   id={index === 0 ? id : undefined}
                   aria-label={`${field.label} ${index + 1}`}
@@ -593,7 +890,18 @@ export function FieldControl({
                 <TextInput
                   id={index === 0 ? id : undefined}
                   aria-label={`${field.label} ${index + 1}`}
+                  list={'options-' + field.name}
                   type={field.kind === 'integer_list' ? 'number' : 'text'}
+                  placeholder={
+                    field.control === 'Year range input'
+                      ? 'YYYY-YYYY'
+                      : undefined
+                  }
+                  pattern={
+                    field.control === 'Year range input'
+                      ? '[0-9]{4}-[0-9]{4}'
+                      : undefined
+                  }
                   value={String(item)}
                   onChange={(event) =>
                     change(
@@ -631,7 +939,7 @@ export function FieldControl({
           }
           onClick={() => change([...items, ''])}
         >
-          Add {field.label.toLowerCase()}
+          {addLabel ?? `Add ${field.label.toLowerCase()}`}
         </ActionButton>
       </div>
     );
@@ -680,17 +988,25 @@ export function FieldControl({
   ) : (
     <TextInput
       id={id}
-      value={String(value ?? '')}
+      list={'options-' + field.name}
+      type={field.control === 'Date picker' ? 'date' : 'text'}
+      value={
+        field.control === 'Date picker'
+          ? String(value ?? '').slice(0, 10)
+          : String(value ?? '')
+      }
       onChange={(event) => change(event.target.value)}
     />
   );
 }
 function DistributionFields({
+  resourceId,
   links,
   types,
   maximum,
   change,
 }: {
+  resourceId: string;
   links: Distribution[];
   types: Contract['distribution_types'];
   maximum: number;
@@ -702,9 +1018,16 @@ function DistributionFields({
     );
   return (
     <>
-      <p>
-        Ordered access links. URLs are stored without fetching remote services.
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3>Distributions</h3>
+        <DistributionExport
+          scope={{ ids: resourceId }}
+          className={ui.textAction}
+        >
+          Export saved Distributions CSV
+        </DistributionExport>
+      </div>
+      <p>URLs are stored without fetching remote services.</p>
       <div className="mb-4 grid gap-3">
         {links.map((link, index) => (
           <div
@@ -714,6 +1037,7 @@ function DistributionFields({
             <label>
               Type {index + 1}
               <SelectControl
+                id={`resource-field-distributions.${index}.distribution_type_id`}
                 value={link.distribution_type_id}
                 onChange={(event) =>
                   update(index, {
@@ -731,6 +1055,7 @@ function DistributionFields({
             <label>
               URL {index + 1}
               <TextInput
+                id={`resource-field-distributions.${index}.url`}
                 type="url"
                 value={link.url}
                 onChange={(event) => update(index, { url: event.target.value })}
@@ -739,6 +1064,7 @@ function DistributionFields({
             <label>
               Label {index + 1}
               <TextInput
+                id={`resource-field-distributions.${index}.label`}
                 value={link.label ?? ''}
                 onChange={(event) =>
                   update(index, { label: event.target.value || null })

@@ -32,6 +32,8 @@ resources = Table(
     "resources",
     metadata,
     Column("id", String, primary_key=True),
+    Column("index_year_derived", Boolean, nullable=False, server_default=false()),
+    Column("centroid_derived", Boolean, nullable=False, server_default=false()),
     Column("dct_title_s", String),
     Column("dct_alternative_sm", ARRAY(String)),
     Column("dct_description_sm", ARRAY(Text)),
@@ -120,6 +122,7 @@ resources = Table(
     Column("import_id", String),
     Column("lifecycle_id", Uuid, ForeignKey("lifecycles.lifecycle_id")),
     Column("set_id", String(128), ForeignKey("sets.set_id")),
+    Column("standalone_source_id", String(128), ForeignKey("sources.source_id")),
     Column("legacy_source_id", String(128), ForeignKey("sources.source_id")),
     Index("resources_legacy_source_id", "legacy_source_id"),
     Index(

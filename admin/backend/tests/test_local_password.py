@@ -29,14 +29,30 @@ def test_local_mode_is_explicit():
     assert LOCAL + "/sessions" not in create_app(settings=make_settings()).openapi()["paths"]
 
 
-@pytest.mark.integration
-async def test_alpha_accounts(database_engine, set_api_fixture):
+@pytest.fixture
+def local_transport(database_engine):
     settings = replace(
         make_settings(), auth_mode="local-password", app_env="dev2", geomg_v2_enabled=True
     )
     app = create_app(settings=settings)
     app.state.database_engine = database_engine
-    transport = httpx2.ASGITransport(app=app, root_path="/admin")
+    return httpx2.ASGITransport(app=app, root_path="/admin")
+
+
+async def signin(client, email, code=None):
+    return await client.post(
+        LOCAL + "/sessions",
+        headers=H,
+        json={
+            "email": email,
+            "password": PASSWORD,
+            **({"setup_code": code} if code else {}),
+        },
+    )
+
+
+@pytest.mark.integration
+async def test_alpha_accounts(database_engine, set_api_fixture, local_transport):
     base = "https://testserver/admin"
     admin = LocalAccount(
         email="Owner@Example.edu", permissions=["identity:manage", "resources:read"], set_ids=None
@@ -45,21 +61,9 @@ async def test_alpha_accounts(database_engine, set_api_fixture):
     with pytest.raises(DomainError):
         await passwords.provision(database_engine, None, admin, uuid4(), bootstrap=True)
     async with (
-        httpx2.AsyncClient(transport=transport, base_url=base) as owner,
-        httpx2.AsyncClient(transport=transport, base_url=base) as tester,
+        httpx2.AsyncClient(transport=local_transport, base_url=base) as owner,
+        httpx2.AsyncClient(transport=local_transport, base_url=base) as tester,
     ):
-
-        async def signin(client, email, code=None):
-            return await client.post(
-                LOCAL + "/sessions",
-                headers=H,
-                json={
-                    "email": email,
-                    "password": PASSWORD,
-                    **({"setup_code": code} if code else {}),
-                },
-            )
-
         signed = await signin(owner, admin.email, initial["setup_code"])
         assert signed.status_code == 200, signed.text
         assert all(
@@ -96,6 +100,19 @@ async def test_alpha_accounts(database_engine, set_api_fixture):
         assert actor["set_ids"] is None
         assert "resources:edit-published" in actor["permissions"]
         assert "identity:manage" not in actor["permissions"]
+        # Routine catalog work belongs to the staff role, not to extra grants.
+        assert {
+            "assets:manage",
+            "resources:bulk-update",
+            "resources:import",
+            "resources:associate",
+            "resources:delete",
+            "sets:update",
+            "sets:retired-read",
+        } <= set(actor["permissions"])
+        assert not {"sources:delete", "sets:delete", "workflow-catalog:manage"} & set(
+            actor["permissions"]
+        )
         assert (await tester.post(LOCAL + "/accounts", headers=key, json=data)).status_code == 403
         assert (
             await tester.post(LOCAL + "/resets", headers=key, json={"email": admin.email})

@@ -15,6 +15,7 @@ from app.geomg import geomg_v2_enabled
 from app.services.bridge_sync.cache_refresh import refresh_cache_for_changed_resources
 from app.services.bridge_sync.search_index import index_changed_resources
 from app.services.relationship_sync import sync_relationships_for_resource_ids
+from app.services.sitemap_service import invalidate_sitemap
 from db.database import database
 
 logger = logging.getLogger(__name__)
@@ -25,7 +26,7 @@ VERIFY_CONCURRENCY = 2
 
 _CLAIM_SQL = """
 WITH claim AS (
-    SELECT p.resource_id, p.resource_version, r.publication_state, r.gbl_suppressed_b,
+    SELECT p.resource_id, p.resource_version, r.publication_state, r.gbl_suppressed_b, r.deleted_at,
            p.staff_edit,
            p.created_at > CAST(:baseline_end AS timestamptz) AS after_baseline
     FROM public.resource_projection_requests p
@@ -55,7 +56,7 @@ def claim_next_projection(baseline_end, *, more_of_priority=None):
     return claim
 
 
-async def visible(client, resource_id, version, *, published, searchable):
+async def visible(client, resource_id, version, *, listed, accessible, require_noindex=False):
     # Both reads verify the same committed version after indexing and cache invalidation.
     async with asyncio.TaskGroup() as checks:
         detail_check = checks.create_task(
@@ -80,18 +81,24 @@ async def visible(client, resource_id, version, *, published, searchable):
         )
 
     hits = search.json()["data"]
-    if published:
+    if accessible:
         detail.raise_for_status()
+        if require_noindex and "noindex" not in detail.headers.get("X-Robots-Tag", ""):
+            return False
         if not current(detail.json()["data"]):
             return False
     elif detail.status_code != 404:
         return False
-    if not searchable:
-        return not any(hit.get("id") == resource_id for hit in hits)
+    if not listed and any(hit.get("id") == resource_id for hit in hits):
+        return False
+    if not accessible:
+        return True
     indexed = await es.get(
         index=os.environ["ELASTICSEARCH_INDEX"], id=resource_id, source_includes=["lock_version"]
     )
-    return indexed["_source"].get("lock_version") == version and any(current(hit) for hit in hits)
+    return indexed["_source"].get("lock_version") == version and (
+        not listed or any(current(hit) for hit in hits)
+    )
 
 
 def geomg_api_headers(origin):
@@ -128,14 +135,21 @@ async def finish_record(client, row, prepared):
     rid, version = row["resource_id"], row["resource_version"]
     delivered = False
     if prepared:
-        published = row["publication_state"] == "published"
+        state = row["publication_state"]
+        current = row["deleted_at"] is None
+        listed = current and state == "published" and not row["gbl_suppressed_b"]
+        accessible = current and (
+            state == "published"
+            or (state in ("draft", "unpublished") and not row["gbl_suppressed_b"])
+        )
         try:
             delivered = await visible(
                 client,
                 rid,
                 version,
-                published=published,
-                searchable=published and not row["gbl_suppressed_b"],
+                listed=listed,
+                accessible=accessible,
+                require_noindex=state in ("draft", "unpublished"),
             )
         except Exception:
             logger.exception("GEOMG verification failed for resource %s version %s", rid, version)
@@ -161,6 +175,8 @@ async def deliver_one(client, baseline_end=None):
             claim_next_projection(baseline_end, more_of_priority=first["staff_edit"])
         )
     )
+    # Publishing and withdrawing both change the set of URLs in the sitemap.
+    await invalidate_sitemap()
     prepared = await prepare_records(rows)
     if not prepared and len(rows) > 1:
         # Isolate a bad document instead of retrying healthy neighbors indefinitely.

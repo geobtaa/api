@@ -1,6 +1,6 @@
 import { resourcePath, resourceApiPath, decodeId } from '../urlIds';
 import { ui } from '../ui/styles';
-import { TextInput, TextArea, ActionButton } from '../ui/controls';
+import { TextInput, ActionButton } from '../ui/controls';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useBeforeUnload, useBlocker, useParams } from 'react-router';
 import { request, type SetRecord } from '../sets/api';
@@ -28,15 +28,13 @@ function Editor({
   const unassigned = source && !representative && source.set_id === null;
   const [choice, setChoice] = useState<Choice | null>(null);
   const [clear, setClear] = useState(false);
-  const [reason, setReason] = useState('');
-  const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   const key = useRef<string | null>(null);
   const summary = useRef<HTMLParagraphElement>(null);
-  const dirty = !saved && (!!choice || clear || !!reason || busy);
+  const dirty = !saved && (!!choice || clear || busy);
   const blocker = useBlocker(dirty);
   useEffect(() => {
     if (blocker.state === 'blocked' && saved) blocker.proceed();
@@ -72,11 +70,10 @@ function Editor({
   }, [id, representative, retry]);
   function changed() {
     key.current = null;
-    setConfirmed(false);
     setError('');
   }
   async function save() {
-    if (!source || !confirmed || !reason.trim() || (!choice && !clear)) return;
+    if (!source || (!choice && !clear)) return;
     key.current ??= crypto.randomUUID();
     setBusy(true);
     setError('');
@@ -97,14 +94,11 @@ function Editor({
               ? {
                   resource_id: clear ? null : choice!.id,
                   lock_version: source.lock_version,
-                  reason,
                 }
               : {
                   source_set_id: source.set_id,
-                  target_set_id: choice!.id,
+                  target_set_id: clear ? null : choice!.id,
                   resource_version: source.lock_version,
-                  reason,
-                  confirmed: true,
                 }
           ),
         }
@@ -155,7 +149,9 @@ function Editor({
       )}
       {saved ? (
         <p className={ui.notice} role="status">
-          Association saved with Activity evidence.{' '}
+          {representative
+            ? 'Association saved with Activity evidence.'
+            : 'Set saved.'}{' '}
           <Link to={back}>View updated record</Link>
         </p>
       ) : !representative &&
@@ -186,7 +182,7 @@ function Editor({
                   ? 'Choose a representative Resource'
                   : 'Choose the managing Set'}
               </legend>
-              {representative && (
+              {(representative || source.set_id) && (
                 <label className={ui.checkbox}>
                   <TextInput
                     type="checkbox"
@@ -196,7 +192,9 @@ function Editor({
                       changed();
                     }}
                   />
-                  Clear the representative link
+                  {representative
+                    ? 'Clear the representative link'
+                    : 'Remove from its Set (standalone Resource)'}
                 </label>
               )}
               {!clear && (
@@ -213,43 +211,21 @@ function Editor({
                   Selected: {choice.title} ({choice.id})
                 </p>
               )}
-              {!representative && choice && (
+              {!representative && choice && !clear && (
                 <p>
                   Source: {source.source_id ?? 'Unassigned'} →{' '}
                   {choice.source_id}. The Resource inherits the selected Set’s
                   Source.
                 </p>
               )}
-              <label htmlFor="association-reason">Reason</label>
-              <TextArea
-                id="association-reason"
-                value={reason}
-                maxLength={1000}
-                required
-                onChange={(event) => {
-                  setReason(event.target.value);
-                  changed();
-                }}
-              />
               <p>
                 {representative
                   ? 'Changes only the representative link.'
-                  : unassigned
-                    ? 'The selected Set will manage this draft. Its Activity will record your name and reason.'
-                    : 'Moves the current association. Descriptive metadata and publication state are preserved; both Sets receive Activity evidence.'}
+                  : 'The Resource ID, descriptive metadata and publication state are preserved. Activity records the change.'}
               </p>
-              <label className={ui.checkbox}>
-                <TextInput
-                  type="checkbox"
-                  checked={confirmed}
-                  disabled={!reason.trim() || (!choice && !clear)}
-                  onChange={(event) => setConfirmed(event.target.checked)}
-                />
-                I confirm this association change.
-              </label>
               <ActionButton
                 className={`${ui.primary} justify-self-start`}
-                disabled={!confirmed || busy}
+                disabled={busy || (!choice && !clear)}
               >
                 {busy
                   ? 'Saving…'
@@ -264,7 +240,6 @@ function Editor({
                 className={ui.secondary}
                 onClick={() => {
                   key.current = null;
-                  setConfirmed(false);
                   setRetry((v) => v + 1);
                 }}
               >
@@ -290,7 +265,7 @@ function SearchChoice({
   useEffect(() => {
     let active = true;
     request<{ items: (Resource | SetRecord)[] }>(
-      `/api/v1/admin/${kind}?q=${encodeURIComponent(q)}&limit=25`
+      `/api/v1/admin/${kind}?q=${encodeURIComponent(q)}${kind === 'sets' ? '&status=all' : ''}&limit=25`
     )
       .then((page) => {
         if (active) {

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildRobotsTxt,
   buildXRobotsTag,
+  importSearchHeaders,
   searchEngineIndexingEnabled,
 } from "../search-engine-indexing.server";
 
@@ -43,6 +44,22 @@ describe("search-engine-indexing.server", () => {
     );
   });
 
+  it("keeps unlisted pages and import searches out of the index even on public sites", () => {
+    vi.stubEnv("SEARCH_ENGINE_INDEXING_ENABLED", "true");
+    expect(buildXRobotsTag("published")).toBeNull();
+    for (const state of ["draft", "unpublished"]) {
+      expect(buildXRobotsTag(state)).toContain("noindex, nofollow");
+    }
+    for (const key of ["include_filters[import_id][]", "fq[import_id][]"]) {
+      expect(
+        importSearchHeaders(new URLSearchParams({ [key]: "42" }))?.[
+          "X-Robots-Tag"
+        ],
+      ).toContain("noindex");
+    }
+    expect(importSearchHeaders(new URLSearchParams("q=42"))).toBeUndefined();
+  });
+
   it("allows indexing and advertises the sitemap when enabled", () => {
     vi.stubEnv("SEARCH_ENGINE_INDEXING_ENABLED", "true");
 
@@ -60,6 +77,8 @@ describe("search-engine-indexing.server", () => {
     vi.stubEnv("SEARCH_ENGINE_INDEXING_ENABLED", "true");
     vi.stubEnv("APPLICATION_URL", "https://geo.example.org/api/v1/");
 
-    expect(buildRobotsTxt()).toContain("Sitemap: https://geo.example.org/sitemap.xml");
+    expect(buildRobotsTxt()).toContain(
+      "Sitemap: https://geo.example.org/sitemap.xml",
+    );
   });
 });

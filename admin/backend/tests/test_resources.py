@@ -213,7 +213,7 @@ async def test_authorization_scope_and_replay_rechecked(api, database_engine):
         await connection.execute(sets.update().values(status="retired"))
     assert (
         await client.post(BASE + "/imports/preview", headers=headers(), json=valid)
-    ).status_code == 409
+    ).status_code == 200
 
 
 async def test_import_rolls_back_when_activity_fails(api, database_engine):
@@ -295,7 +295,7 @@ async def test_create_manual_draft_and_retry_without_import(api, database_engine
     draft = (await client.get(location)).json()
     assert draft["publication_state"] == "draft" and draft["lock_version"] == 1
     assert draft["set_id"] is draft["source_id"] is draft["source_record"] is None
-    assert draft["metadata"]["gbl_mdVersion_s"] == "Aardvark"
+    assert "gbl_mdVersion_s" not in draft["metadata"]
     assert draft["metadata"]["dct_description_sm"] == ["County boundaries"]
     assert draft["editable"]
     for h in [key, headers()]:
@@ -332,7 +332,7 @@ async def test_create_manual_draft_and_retry_without_import(api, database_engine
 async def test_manual_creation_checks_scope_grants_and_input(api, database_engine):
     client, actor = api
     scope = await create(client)
-    payload = {"id": "map/1", "title": "Maps", "set_id": scope["set_id"]}
+    payload = {"id": "map_1", "title": "Maps", "set_id": scope["set_id"]}
     key = headers()
     assert not (await client.get(BASE)).json()["can_create"]
     assert (await client.post(BASE, json=payload, headers=key)).status_code == 403
@@ -345,7 +345,7 @@ async def test_manual_creation_checks_scope_grants_and_input(api, database_engin
     assert (await client.get(BASE)).json()["can_create"]
     assert (await client.post(BASE, json=payload)).status_code == 422
     for changes in (
-        {"title": " "},
+        {"id": "map/1"},
         {"publication_state": "published"},
         {"id": "x\n"},
         {"description": "x\x00"},
@@ -366,7 +366,7 @@ async def test_manual_creation_checks_scope_grants_and_input(api, database_engin
         )
     assert (
         await client.post(BASE, json={**payload, "id": "other"}, headers=headers())
-    ).status_code == 409
+    ).status_code == 201
 
 
 async def test_manual_creation_rolls_back_if_activity_cannot_commit(api, database_engine):

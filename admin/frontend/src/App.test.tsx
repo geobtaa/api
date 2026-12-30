@@ -64,6 +64,9 @@ describe('App', () => {
     await screen.findByRole('option', { name: 'Maps' });
     expect(screen.getByLabelText('Set')).toHaveValue('maps');
     expect(screen.getByLabelText('CSV file')).toBeInTheDocument();
+    const guide = screen.getByRole('link', { name: /CSV field guide/ });
+    expect(guide).toHaveAttribute('href', '/schema?filter=Standard+CSV');
+    expect(guide).toHaveAttribute('target', '_blank');
   });
 
   it('renders the system page', () => {

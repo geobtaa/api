@@ -1,5 +1,12 @@
 import type { LoaderFunctionArgs, MetaFunction } from 'react-router';
-import { useLoaderData, useNavigation } from 'react-router';
+import {
+  data,
+  redirect,
+  useLoaderData,
+  useNavigation,
+  type HeadersFunction,
+} from 'react-router';
+import { importSearchHeaders } from '../lib/search-engine-indexing.server';
 import { SearchPage } from '../../src/pages/SearchPage';
 import { useEffect } from 'react';
 import { useApi } from '../../src/context/ApiContext';
@@ -15,8 +22,28 @@ import { buildSearchPageTitleFromUrl } from '../../src/utils/searchPageTitle';
  * keeps the server-only API key in the BFF while avoiding blocking SSR on
  * facet-heavy API responses.
  */
+export const headers: HeadersFunction = ({ loaderHeaders }) => loaderHeaders;
+
 export async function loader({ request }: LoaderFunctionArgs) {
   const url = new URL(request.url);
+  // Normalize direct import links and legacy GEOMG links before search hydration.
+  const aliases = [
+    'import_id',
+    'f[b1g_geom_import_id_ssi][]',
+    'f[b1g_geom_import_id_ssi]',
+  ];
+  if (aliases.some((key) => url.searchParams.has(key))) {
+    for (const key of aliases) {
+      for (const value of url.searchParams.getAll(key)) {
+        if (value.trim())
+          url.searchParams.append('include_filters[import_id][]', value.trim());
+      }
+      url.searchParams.delete(key);
+    }
+    throw redirect(url.pathname + url.search, {
+      headers: importSearchHeaders(url.searchParams),
+    });
+  }
   const apiParams = new URLSearchParams(url.searchParams);
   const query = url.searchParams.get('q') || '';
 
@@ -40,13 +67,16 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
   // Provide a browser-usable URL for "Last API Request" (same-origin /api/v1).
   const lastApiUrl = `/api/v1${searchPath}`;
-  return {
-    searchResults: null,
-    lastApiUrl,
-    clientSearchEnabled: true,
-    query,
-    currentUrl: url.href,
-  };
+  return data(
+    {
+      searchResults: null,
+      lastApiUrl,
+      clientSearchEnabled: true,
+      query,
+      currentUrl: url.href,
+    },
+    { headers: importSearchHeaders(url.searchParams) }
+  );
 }
 
 export const meta: MetaFunction<typeof loader> = ({ data }) =>

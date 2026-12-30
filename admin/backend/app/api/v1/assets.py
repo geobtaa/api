@@ -2,7 +2,7 @@ import asyncio
 import csv
 import io
 import os
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response
@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from app.api.dependencies import Database, RequestKey, mutation_header
-from app.assets import listing, manifests, schemas, service, storage, verification
+from app.assets import listing, manifests, ranges, schemas, service, storage, verification
 from app.auth import Actor, require_permissions
 from app.csv_exchange import safe_cell
 from app.domain import DomainError
@@ -60,21 +60,18 @@ async def inventory(
 )
 async def options(actor: Staff, database: Database, resource_id: str | None = None):
     service.scope(actor)
-    rollout = service.allowed_sets()
-    allowed = rollout if service.WRITE.issubset(actor.permissions) else set()
-    if actor.set_ids is not None:
-        allowed = allowed.intersection(actor.set_ids)
+    writable = service.WRITE.issubset(actor.permissions)
+    allowed = actor.set_ids if writable else set()
     async with database.connect() as conn:
         result = await conn.execute(
             text("""SELECT set_id,title,deleted_at FROM sets
-            WHERE (deleted_at IS NOT NULL OR status='active')
-            AND set_id=ANY(cast(:allowed AS text[])) ORDER BY title,set_id"""),
-            {"allowed": sorted(allowed)},
+            WHERE :all_sets OR set_id=ANY(cast(:allowed AS text[])) ORDER BY title,set_id"""),
+            {"all_sets": allowed is None, "allowed": sorted(allowed or [])},
         )
         rows = result.mappings().all()
         sets = [row for row in rows if row.deleted_at is None]
         can_attach = False
-        if sets and resource_id is not None:
+        if writable and resource_id is not None:
             try:
                 await service.resource(conn, actor, resource_id)
                 can_attach = True
@@ -83,15 +80,14 @@ async def options(actor: Staff, database: Database, resource_id: str | None = No
                     raise
         return {
             "can_attach": can_attach,
-            "writes_enabled": bool(rollout),
+            "personal_inbox": writable,
+            "writes_enabled": storage.limit() > 0,
             "max_upload_bytes": storage.limit(),
-            "download_results": "jobs:artifacts:read" in actor.permissions,
+            "download_results": writable,
             "sets": sets,
             "deleted_inbox_set_ids": [row.set_id for row in rows if row.deleted_at is not None],
             "types": list(service.TYPES),
-            "manifest": bool(sets)
-            and os.getenv("ASSET_MANIFEST_ENABLED", "").lower() == "true"
-            and manifests.REQUIRED.issubset(actor.permissions),
+            "manifest": writable and os.getenv("ASSET_MANIFEST_ENABLED", "").lower() == "true",
         }
 
 
@@ -108,11 +104,9 @@ async def begin_upload(cmd: Upload, actor: Staff, database: Database, key: Reque
             set_id = parent["set_id"]
             if cmd.set_id is not None and cmd.set_id != set_id:
                 raise DomainError(422, "invalid_set", "The inbox must match the Resource")
-        elif cmd.set_id is not None:
+        else:
             set_id = cmd.set_id
             await service.write_set(conn, actor, set_id)
-        else:
-            raise DomainError(422, "missing_destination", "Choose a Resource or a private inbox")
         if cmd.byte_count > storage.limit():
             raise DomainError(422, "invalid_size", "File exceeds the configured limit")
         subject = await actor_identity(conn, actor)
@@ -182,7 +176,7 @@ async def verify_upload(
     async with database.begin() as conn:
         subject = await actor_identity(conn, actor)
         upload = await verification.reservation(conn, subject, key)
-        await service.write_set(conn, actor, upload["set_id"])
+        service.authorize(actor, upload["set_id"])
         if upload["asset_id"]:
             return service.exposed(await service.get(conn, actor, key))
         if error := upload["verification_error"]:
@@ -280,19 +274,94 @@ async def file(aid: UUID, actor: Staff, database: Database, preview: bool = Fals
     return RedirectResponse(url, headers={"Cache-Control": "private, no-store"})
 
 
+AssetExtension = Literal["pmtiles", "geojson", "parquet", "tif"]
+BINARY_CONTENT = {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}
+
+
+@delivery.head("/asset-files/{version_id}.{extension}", include_in_schema=False)
+async def published_reader_head(version_id: UUID, extension: AssetExtension, database: Database):
+    row = await _published_version(version_id, database)
+    return Response(
+        media_type="application/octet-stream",
+        headers={
+            "Content-Length": str(row.byte_count),
+            "Accept-Ranges": "bytes",
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@delivery.get(
+    "/asset-files/{version_id}.{extension}",
+    summary="Open a published asset in a browser-based data reader",
+    response_class=Response,
+    responses={
+        200: {"content": BINARY_CONTENT},
+        307: {"description": "Redirect to the requested bytes"},
+        416: {"description": "Invalid range"},
+    },
+)
+async def published_reader(
+    version_id: UUID, extension: AssetExtension, database: Database, request: Request
+):
+    row = await _published_version(version_id, database)
+    if "range" in request.headers:
+        return _range_redirect(version_id, row.byte_count, request.headers["range"])
+    # A full read (e.g. GeoJSON) must also be readable cross-origin. The
+    # separate original download route still redirects to signed storage.
+    return await ranges.stream_file(row.object_key, row.filename, row.byte_count)
+
+
+def _range_redirect(version_id: UUID, size: int, header: str):
+    # Carry offsets on the same origin in case the client drops Range.
+    start, end = ranges.byte_range(header, size)
+    return RedirectResponse(
+        f"./{version_id}/bytes/{start}-{end}",
+        headers={"Cache-Control": "no-store", "Accept-Ranges": "bytes", "Vary": "Range"},
+    )
+
+
 @delivery.get(
     "/asset-files/{version_id}",
     status_code=307,
     response_class=RedirectResponse,
     summary="Download an open published asset",
+    responses={416: {"description": "Invalid range"}},
 )
-async def published_file(version_id: UUID, database: Database):
+async def published_file(version_id: UUID, database: Database, request: Request):
+    row = await _published_version(version_id, database)
+    if "range" in request.headers:
+        return _range_redirect(version_id, row.byte_count, request.headers["range"])
+    return RedirectResponse(
+        await asyncio.to_thread(storage.signed_url, row.object_key, False, row.filename),
+        headers={"Cache-Control": "no-store", "Accept-Ranges": "bytes", "Vary": "Range"},
+    )
+
+
+@delivery.get(
+    "/asset-files/{version_id}/bytes/{interval}",
+    status_code=206,
+    response_class=Response,
+    summary="Read a byte range of an open published asset",
+    responses={
+        206: {"content": BINARY_CONTENT},
+        416: {"description": "Invalid range"},
+    },
+)
+async def published_bytes(version_id: UUID, interval: str, database: Database):
+    row = await _published_version(version_id, database)
+    start, end = ranges.byte_range(f"bytes={interval}", row.byte_count)
+    return await ranges.stream_file(row.object_key, row.filename, row.byte_count, (start, end))
+
+
+async def _published_version(version_id: UUID, database: Database):
     async with database.connect() as conn:
         row = (
             await conn.execute(
-                text("""SELECT v.object_key,v.filename FROM asset_versions v JOIN managed_assets a
+                text("""SELECT v.object_key,v.filename,v.byte_count
+            FROM asset_versions v JOIN managed_assets a
             USING(asset_id) JOIN resources r ON r.id=a.resource_id WHERE v.version_id=:id
-            AND NOT a.removed AND r.publication_state='published'
+            AND NOT a.removed AND r.deleted_at IS NULL AND r.publication_state='published'
                 AND NOT coalesce(r.gbl_suppressed_b,false)
             AND lower(r."dct_accessRights_s")='public' AND v.integrity='verified'"""),
                 {"id": version_id},
@@ -300,7 +369,4 @@ async def published_file(version_id: UUID, database: Database):
         ).first()
     if not row or not row.object_key:
         raise DomainError(404, "not_found", "File unavailable")
-    return RedirectResponse(
-        await asyncio.to_thread(storage.signed_url, row.object_key, False, row.filename),
-        headers={"Cache-Control": "no-store"},
-    )
+    return row

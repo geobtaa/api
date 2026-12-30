@@ -16,6 +16,7 @@ export const FACET_LABELS: Record<string, string> = {
   dcat_theme_sm: 'Theme',
   gbl_georeferenced_b: 'Georeferenced',
   b1g_georeferenced_allmaps_b: 'Map Overlay',
+  import_id: 'Import ID',
   // Relationship / collection filters (Active Filters display)
   dct_isPartOf_sm: 'Is part of',
   pcdm_memberOf_sm: 'Collection records',

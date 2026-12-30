@@ -533,7 +533,11 @@ async def get_or_build_resource_representation(
         profile=profile,
         cache_service=cache_service,
     )
-    if resource_id in cached:
+    if resource_id in cached and (
+        "lock_version" not in resource_dict
+        or cached[resource_id].get("meta", {}).get("catalogVersion")
+        == resource_dict["lock_version"]
+    ):
         return cached[resource_id]
 
     resource = await builder(resource_dict)

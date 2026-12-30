@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 
 from app.api.dependencies import Database, RequestKey, mutation_header
 from app.auth import Actor, can_delete_catalog, require_permissions
+from app.resources import group_publication
 from app.sources import activity as source_activity
 from app.sources import service
 from app.sources.schemas import (
@@ -38,6 +39,7 @@ async def contract(actor: Reader):
     """Current staff capabilities and server-owned form constraints; writes reauthorize."""
     service.authorize(actor)
     return {
+        "can_publish": group_publication.allowed(actor),
         "can_delete": can_delete_catalog(actor, "sources"),
         "create": service.CREATE in actor.permissions,
         "update": service.UPDATE in actor.permissions,
@@ -175,4 +177,34 @@ async def record_activity(
     """
     return await source_activity.record(
         database, actor, source_id, command, key, request.app.state.settings.app_version
+    )
+
+
+@router.get(
+    "/{source_id}/publication",
+    response_model=group_publication.PublicationSummary,
+    operation_id="sources_publication_summary",
+    summary="Count Source Resources by publication state",
+)
+async def publication_summary(source_id: SourceID, actor: Reader, database: Database):
+    return await group_publication.preview(database, actor, "sources", source_id)
+
+
+@router.put(
+    "/{source_id}/publication",
+    response_model=group_publication.GroupPublicationResult,
+    dependencies=[Depends(mutation_header)],
+    operation_id="sources_change_publication",
+    summary="Change publication for eligible Resources in a Source",
+)
+async def change_group_publication(
+    source_id: SourceID,
+    command: group_publication.GroupPublicationChange,
+    request: Request,
+    database: Database,
+    key: RequestKey,
+    actor: Reader,
+):
+    return await group_publication.change(
+        database, actor, "sources", source_id, command, key, request.app.state.settings.app_version
     )

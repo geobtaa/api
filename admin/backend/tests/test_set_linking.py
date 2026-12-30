@@ -59,7 +59,7 @@ def manifest(origin=ORIGIN, target=TARGET, origin_code="origin", target_code="ta
     }
 
 
-def test_manifest_needs_explicit_targets_versions_and_reasons():
+def test_manifest_needs_explicit_targets_and_versions():
     plan = manifest()
     mover.validate(plan)
     changes = [
@@ -70,7 +70,7 @@ def test_manifest_needs_explicit_targets_versions_and_reasons():
         lambda p: p["assignments"][0].update(target_set_id="unlisted"),
         lambda p: p["assignments"][0].update(target_set_id=ORIGIN),
         lambda p: p["assignments"][0].update(resource_version=0),
-        lambda p: p["assignments"][0].update(reason=" "),
+        lambda p: p["assignments"][0].update(reason="x" * 1001),
         lambda p: p["assignments"][0].update(source_id=[]),
         lambda p: p["assignments"][0].update(expected_code=[]),
         lambda p: p.update(assignments=[]),
@@ -191,3 +191,58 @@ async def test_changed_source_preflight_and_denied_association_write_nothing(
             )
             == 1
         )
+
+
+@pytest.mark.integration
+async def test_reviewed_standalone_moves_keep_source_and_skip_conflicts(
+    api, database_engine, tmp_path
+):
+    from sqlalchemy import update
+
+    from app.identity.local_schemas import CATALOG_EDITOR_PERMISSIONS
+    from app.sets.models import sets
+
+    client, actors, origin, target, plan, _ = await seed(api)
+    actors[0] = replace(actors[0], permissions=CATALOG_EDITOR_PERMISSIONS)
+    local = LocalApi(client, asyncio.get_running_loop())
+    async with database_engine.begin() as conn:
+        await conn.execute(update(sets).values(status="retired"))
+        await conn.execute(
+            update(resources)
+            .where(resources.c.id == "move-me")
+            .values(publication_state="published")
+        )
+    row = plan["assignments"][0]
+    row.pop("reason")
+    row["target_set_id"] = None
+    plan["assignments"].append({**row, "id": "missing"})
+    result = await asyncio.to_thread(mover.run, local, plan, tmp_path / "detach", apply=True)
+    assert result["counts"] == {"assigned": 1, "missing_or_inaccessible": 1}
+    assert "reason" not in local.writes[0][1] and "confirmed" not in local.writes[0][1]
+    async with database_engine.connect() as conn:
+        assert (
+            await conn.execute(
+                select(resources.c.set_id, resources.c.standalone_source_id).where(
+                    resources.c.id == "move-me"
+                )
+            )
+        ).one() == (None, origin["source_id"])
+    row.update(source_set_id=None, target_set_id=target["set_id"], resource_version=2)
+    plan["assignments"] = [row]
+    dry = await asyncio.to_thread(mover.run, local, plan, tmp_path / "preview")
+    assert dry["counts"] == {"would_assign": 1}
+    body = mover.command(row, mover.validate(plan)[0])
+    stale = await client.put(
+        BASE + "/move-me/set", headers=headers(), json={**body, "target_set_version": 99}
+    )
+    assert stale.status_code == 409
+    result = await asyncio.to_thread(mover.run, local, plan, tmp_path / "assign", apply=True)
+    assert result["counts"] == {"assigned": 1}
+    async with database_engine.connect() as conn:
+        assert (
+            await conn.execute(
+                select(resources.c.set_id, resources.c.publication_state).where(
+                    resources.c.id == "move-me"
+                )
+            )
+        ).one() == (target["set_id"], "published")

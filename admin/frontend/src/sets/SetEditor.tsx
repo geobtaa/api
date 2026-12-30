@@ -1,3 +1,4 @@
+import { GroupPublication } from '../resources/GroupPublication';
 import { showWorkManagement } from '../config/features';
 import { CatalogDeletion } from '../ui/CatalogDeletion';
 import { encodeId, decodeId } from '../urlIds';
@@ -95,7 +96,7 @@ export function SetPage({
                         contract={contract}
                         changed={() => setRevision((value) => value + 1)}
                       />
-                      {contract.update && item.status !== 'retired' && (
+                      {contract.update && (
                         <Link
                           className={ui.secondary}
                           to={`/sets/${encodeId(item.set_id)}/edit?${params}`}
@@ -119,15 +120,14 @@ export function SetPage({
                           Workflows
                         </Link>
                       )}
-                      {contract.representative_update &&
-                        item.status !== 'retired' && (
-                          <Link
-                            className={ui.secondary}
-                            to={`/sets/${encodeId(item.set_id)}/representative`}
-                          >
-                            Choose representative
-                          </Link>
-                        )}
+                      {contract.representative_update && (
+                        <Link
+                          className={ui.secondary}
+                          to={`/sets/${encodeId(item.set_id)}/representative`}
+                        >
+                          Choose representative
+                        </Link>
+                      )}
 
                       {showWorkManagement && (
                         <>
@@ -146,6 +146,19 @@ export function SetPage({
                         </>
                       )}
                     </div>
+                    {contract.can_publish && (
+                      <GroupPublication
+                        key={item.set_id}
+                        scope={`Resources in Set “${item.title}”`}
+                        url={
+                          setBase +
+                          '/' +
+                          encodeURIComponent(item.set_id) +
+                          '/publication'
+                        }
+                        onChanged={() => setActivityRevision((v) => v + 1)}
+                      />
+                    )}
                     <p>
                       Set ID: <code>{item.set_id}</code> · Version{' '}
                       {item.lock_version}
@@ -178,7 +191,7 @@ export function SetPage({
                             'Review interval': item.review_interval,
                             'Harvest interval': item.harvest_interval,
                             Tags: item.tags?.join('\n'),
-                            'Staff-only notes': item.admin_notes,
+                            'Set notes': item.set_notes,
                           }).map(([label, value]) => (
                             <div key={label}>
                               <dt>{label}</dt>
@@ -234,7 +247,7 @@ const labels = {
   review_interval: 'Review interval',
   harvest_interval: 'Harvest interval',
   tags: 'Tags',
-  admin_notes: 'Staff-only notes',
+  set_notes: 'Set notes',
 };
 type Fields = Record<Exclude<keyof typeof labels, 'tags'>, string> & {
   tags: string[];
@@ -253,7 +266,7 @@ function fields(item: SetRecord | null): Fields {
     review_interval: item?.review_interval ?? '',
     harvest_interval: item?.harvest_interval ?? '',
     tags: item?.tags ?? [],
-    admin_notes: item?.admin_notes ?? '',
+    set_notes: item?.set_notes ?? '',
   };
 }
 function SetForm({
@@ -283,7 +296,8 @@ function SetForm({
   const changed = (Object.keys(labels) as (keyof Fields)[]).filter(
     (name) => JSON.stringify(draft[name]) !== JSON.stringify(savedFields[name])
   );
-  const dirty = changed.length > 0 || (!item && source !== null);
+  const sourceChanged = source !== (item?.source_id ?? null);
+  const dirty = changed.length > 0 || sourceChanged;
   const blocker = useBlocker(() => (dirty || busy) && !allow.current);
   useBeforeUnload((event) => {
     if (dirty || busy) {
@@ -300,9 +314,7 @@ function SetForm({
   useEffect(() => {
     if (!dirty && !busy && blocker.state === 'blocked') blocker.proceed();
   }, [dirty, busy, blocker]);
-  const canEdit = item
-    ? contract.update && item.status !== 'retired'
-    : contract.create;
+  const canEdit = item ? contract.update : contract.create;
   async function save(event: React.FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -317,6 +329,7 @@ function SetForm({
       item
         ? {
             ...Object.fromEntries(changed.map((name) => [name, values[name]])),
+            ...(sourceChanged ? { source_id: source } : {}),
             lock_version: item.lock_version,
           }
         : { ...values, source_id: source }
@@ -338,6 +351,7 @@ function SetForm({
       );
       receipt.current = null;
       setItem(result);
+      setSource(result.source_id);
       setDraft(fields(result));
       setLatest(null);
       setConflicted(false);
@@ -379,6 +393,7 @@ function SetForm({
     if (keep)
       for (const name of changed) Object.assign(next, { [name]: draft[name] });
     setDraft(next);
+    if (!keep || !sourceChanged) setSource(latest!.source_id);
     setItem(latest);
     setLatest(null);
     setConflicted(false);
@@ -402,9 +417,7 @@ function SetForm({
       )}
       {!canEdit && (
         <p role="alert">
-          {item?.status === 'retired'
-            ? 'Restore this Set before editing.'
-            : `You do not have permission to ${item ? 'edit' : 'create'} Sets.`}
+          {`You do not have permission to ${item ? 'edit' : 'create'} Sets.`}
         </p>
       )}
       {error && (
@@ -437,6 +450,14 @@ function SetForm({
         <section className={ui.notice} aria-label="Set conflict comparison">
           <h2>Review saved version {latest.lock_version}</h2>
           <dl className={ui.definitionList}>
+            {sourceChanged && (
+              <div>
+                <dt>Source</dt>
+                <dd>
+                  Saved {latest.source_id}, selected {source}
+                </dd>
+              </div>
+            )}
             {changed.map((name) => (
               <div key={name}>
                 <dt>{labels[name]}</dt>
@@ -473,7 +494,7 @@ function SetForm({
             className="grid grid-cols-1 items-start gap-x-5 gap-y-4 md:grid-cols-2"
           >
             <legend className="sr-only">Set fields</legend>
-            {item ? (
+            {item && !contract.change_source ? (
               <p className="m-0 md:col-span-2">
                 Source:{' '}
                 {item.source_deleted ? (
@@ -487,12 +508,13 @@ function SetForm({
             ) : (
               <div id="set-source_id" tabIndex={-1} className="md:col-span-2">
                 <p>
-                  A Source is required. The Source cannot be changed after
-                  creation.
+                  A Source is required.{' '}
+                  {item && <span>Current Source {item.source_title}</span>}
                 </p>
                 <SourcePicker
                   value={source}
-                  saved={null}
+                  saved={item?.source_id ?? null}
+                  required
                   canRead={true}
                   canUse={canEdit}
                   change={setSource}
@@ -503,7 +525,7 @@ function SetForm({
             {!item && <p>Status: Active</p>}
             {(Object.keys(labels) as (keyof Fields)[]).map((name) => (
               <div
-                className={`${ui.field} gap-1 ${['tags', 'endpoint_description', 'admin_notes', 'set_scope', 'endpoint_url'].includes(name) ? 'md:col-span-2' : ''}`}
+                className={`${ui.field} gap-1 ${['tags', 'endpoint_description', 'set_notes', 'set_scope', 'endpoint_url'].includes(name) ? 'md:col-span-2' : ''}`}
                 key={name}
               >
                 {name !== 'tags' && (
@@ -591,7 +613,7 @@ function SetForm({
                     </ActionButton>
                   </fieldset>
                 ) : name === 'endpoint_description' ||
-                  name === 'admin_notes' ||
+                  name === 'set_notes' ||
                   name === 'set_scope' ? (
                   <TextArea
                     id={`set-${name}`}
@@ -602,7 +624,7 @@ function SetForm({
                     }
                     value={draft[name]}
                     maxLength={contract.fields[name]?.maxLength}
-                    rows={name === 'admin_notes' ? 8 : 5}
+                    rows={name === 'set_notes' ? 8 : 5}
                     aria-invalid={
                       error?.fields.some((field) => field.field === name) ||
                       undefined
@@ -645,7 +667,7 @@ function SetForm({
           <div className={ui.actions}>
             <ActionButton
               className={ui.primary}
-              disabled={!canEdit || busy || (!!item && !dirty)}
+              disabled={!canEdit || busy || (!!item && (!dirty || !source))}
             >
               {busy ? 'Saving…' : 'Save Set'}
             </ActionButton>

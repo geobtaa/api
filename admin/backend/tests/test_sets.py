@@ -14,6 +14,7 @@ from app.auth import Actor
 from app.identity.actors import actor_identity
 from app.lifecycles.models import activity, lifecycles
 from app.main import create_app
+from app.resources.models import resources
 from app.sets import service
 from app.sets.models import commands, sets
 from app.sets.schemas import SetCreate
@@ -89,7 +90,7 @@ async def test_independent_set_create_edit_search_and_evidence(api, database_eng
     client, _ = api
     item = await create(
         client,
-        admin_notes="Staff secret",
+        set_notes="Staff secret",
         code="M01",
         tags=[" maps ", "maps", "", "a|b"],
         endpoint_url="https://example.org/browse?collection=maps#results",
@@ -107,7 +108,7 @@ async def test_independent_set_create_edit_search_and_evidence(api, database_eng
             "lock_version": 1,
             "code": "M02",
             "tags": ["x"],
-            "admin_notes": "Staff secret",
+            "set_notes": "Staff secret",
         },
     )
     assert edited.status_code == 200, edited.text
@@ -115,7 +116,7 @@ async def test_independent_set_create_edit_search_and_evidence(api, database_eng
     assert (edited.json()["code"], edited.json()["tags"]) == ("M02", ["x"])
     assert edited.json()["created_at"] == item["created_at"]
     assert edited.json()["updated_at"] >= item["updated_at"]
-    assert edited.json()["admin_notes"] == "Staff secret"
+    assert edited.json()["set_notes"] == "Staff secret"
     assert (await client.get(path)).json() == edited.json()
     await create(client, set_id="Synthetic_B-02", title="Updated portal")
     page = (await client.get(BASE, params={"q": "PORTAL", "limit": 1})).json()
@@ -291,7 +292,8 @@ async def test_permissions_independent_of_lifecycle_and_no_public_routes(api, da
         {"last_harvested": None},
         {"code": "x" * 129},
         {"description": None},
-        {"admin_notes": "x" * 10001},
+        {"set_notes": "x" * 10001},
+        {"admin_notes": "Old name"},
         {"description": "x" * 5001},
         {"endpoint_url": "javascript:alert(1)"},
         {"endpoint_url": "file:///tmp/data"},
@@ -315,7 +317,7 @@ async def test_invalid_create_is_not_persisted(api, database_engine, fields):
 async def test_patch_clears_and_request_validation(api):
     client, _ = api
     item = await create(
-        client, set_scope="Description", admin_notes="Note", endpoint_url="https://example.org"
+        client, set_scope="Description", set_notes="Note", endpoint_url="https://example.org"
     )
     path = BASE + "/" + item["set_id"]
     for patch in [
@@ -323,7 +325,7 @@ async def test_patch_clears_and_request_validation(api):
         {"lock_version": 1, "title": None},
         {"lock_version": "1", "title": "X"},
         {"lock_version": 1, "set_id": "new"},
-        {"lock_version": 1, "admin_notes": None},
+        {"lock_version": 1, "set_notes": None},
         *(
             {"lock_version": 1, field: "2025-10-01"}
             for field in (
@@ -340,12 +342,12 @@ async def test_patch_clears_and_request_validation(api):
     result = await client.patch(
         path,
         headers=headers(),
-        json={"lock_version": 1, "endpoint_url": None, "set_scope": "", "admin_notes": ""},
+        json={"lock_version": 1, "endpoint_url": None, "set_scope": "", "set_notes": ""},
     )
     assert result.status_code == 200
     assert result.json()["title"] == item["title"]
     assert result.json()["endpoint_url"] is None
-    assert result.json()["set_scope"] == result.json()["admin_notes"] == ""
+    assert result.json()["set_scope"] == result.json()["set_notes"] == ""
     for params in [{"limit": 501}, {"limit": 0}, {"offset": -1}, {"q": "x" * 201}]:
         assert (await client.get(BASE, params=params)).status_code == 422
     assert (await client.post(BASE, json={"title": "Unsafe"})).status_code == 422
@@ -460,7 +462,7 @@ async def test_source_owned_sets_shared_codes_and_protected_history(api, databas
     )
     assert missing.status_code == 404
     path = BASE + "/" + first["set_id"]
-    for field in ["set_id", "source_id"]:
+    for field in ["set_id"]:
         assert (
             await client.patch(path, headers=headers(), json={"lock_version": 1, field: "new"})
         ).status_code == 422
@@ -494,3 +496,55 @@ def test_set_create_keeps_distinct_catalog_and_source_ids():
         {"set_id": "example-maps", "source_id": "example-library", "title": "Example maps"}
     )
     assert (item.set_id, item.source_id) == ("example-maps", "example-library")
+
+
+async def test_change_source_keeps_identity_and_requires_source_use(api, database_engine):
+    client, actors = api
+    item = await create(client)
+    path = BASE + "/" + item["set_id"]
+    async with database_engine.begin() as db:
+        actor_id = await actor_identity(db, EDITOR)
+        await db.execute(
+            insert(sources).values(
+                source_id="next",
+                title="Next",
+                created_by_actor_id=actor_id,
+                updated_by_actor_id=actor_id,
+            )
+        )
+        await db.execute(
+            insert(resources).values(
+                id="map",
+                set_id=item["set_id"],
+                publication_state="draft",
+                created_by_actor_id=actor_id,
+            )
+        )
+    key = headers()
+    change = {"lock_version": 1, "source_id": "next"}
+    actors[0] = replace(EDITOR, permissions=EDITOR.permissions - {"sources:use"})
+    assert (await client.patch(path, json=change, headers=key)).status_code == 403
+    actors[0] = EDITOR
+    assert (
+        await client.patch(path, json=change | {"source_id": "missing"}, headers=headers())
+    ).status_code == 404
+    result = await client.patch(path, json=change, headers=key)
+    assert result.status_code == 200, result.text
+    assert (await client.patch(path, json=change, headers=key)).json() == result.json()
+    assert (await client.patch(path, json=change, headers=headers())).status_code == 409
+    saved = (await client.get(path)).json()
+    assert (saved["set_id"], saved["source_id"], saved["source_title"], saved["lock_version"]) == (
+        item["set_id"],
+        "next",
+        "Next",
+        2,
+    )
+    assert (await client.get(BASE, params={"source_id": "parent"})).json()["total"] == 0
+    assert (await client.get(BASE, params={"source_id": "next"})).json()["total"] == 1
+    actors[0] = replace(EDITOR, permissions=EDITOR.permissions | {"resources:read"})
+    resource = (await client.get("/api/v1/admin/resources/map")).json()
+    assert (resource["id"], resource["set_id"], resource["source_id"]) == (
+        "map",
+        item["set_id"],
+        "next",
+    )

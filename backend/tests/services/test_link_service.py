@@ -1166,3 +1166,43 @@ def test_geolibre_raster_project(monkeypatch, kind, query, operation, placeholde
     assert not LinkService(
         {**record, "dct_references_s": {WMS: url + "?token=secret"}}
     ).get_raster_projects()
+
+
+@pytest.mark.parametrize(
+    ("reference", "label", "extension"),
+    [
+        ("https://github.com/protomaps/PMTiles", "Roads.pmtiles", "pmtiles"),
+        ("https://github.com/cogeotiff/cog-spec", "Coverage", "tif"),
+        (GEOJSON_URI, "Boundaries", "geojson"),
+        (DOWNLOAD_URI, "GeoParquet", "parquet"),
+    ],
+)
+def test_geolibre_managed_asset(monkeypatch, reference, label, extension):
+    monkeypatch.setenv("APPLICATION_URL", "https://portal.example/api/v1/")
+    url = "https://portal.example/admin/api/v1/asset-files/cc99b6c1-c3fa-44f4-9900-3233180db75c"
+    resource = {
+        "dct_accessRights_s": "Public",
+        "dct_references_s": {reference: {"label": label, "url": url}},
+    }
+    (link,) = LinkService(resource).get_links()["Open in GeoLibre"]
+    assert parse_qs(urlsplit(link["url"]).query) == {"data": [f"{url}.{extension}"]}
+    assert resource["dct_references_s"][reference]["url"] == url
+    for changes in [{"gbl_suppressed_b": True}, {"dct_accessRights_s": "Restricted"}]:
+        assert "Open in GeoLibre" not in LinkService({**resource, **changes}).get_links()
+
+
+def test_geolibre_managed_asset_requires_canonical_public_url(monkeypatch):
+    monkeypatch.setenv("APPLICATION_URL", "https://portal.example")
+    url = "https://portal.example/admin/api/v1/asset-files/cc99b6c1-c3fa-44f4-9900-3233180db75c"
+    for invalid in [
+        url + "?signature=test",
+        url + "#private",
+        url + "/file",
+        url.replace("portal.example", "portal.example.net"),
+        url.replace("asset-files", "admin/assets"),
+        url.replace("https:", "http:"),
+        url.replace("cc99", "bad"),
+        url.replace("portal.", "user@portal."),
+    ]:
+        resource = {"dct_accessRights_s": "Public", "dct_references_s": {GEOJSON_URI: invalid}}
+        assert "Open in GeoLibre" not in LinkService(resource).get_links()

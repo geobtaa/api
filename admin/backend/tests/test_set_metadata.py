@@ -35,10 +35,10 @@ async def test_set_metadata_migration_preserves_notes_tags_and_inactive(api, dat
         await conn.execute(text("UPDATE sets SET description = 'Solo' WHERE set_id = 'B'"))
         await conn.run_sync(lambda db: command.upgrade(alembic_config(db), "head"))
         rows = (await conn.execute(select(sets).order_by(sets.c.set_id))).mappings().all()
-        assert rows[0]["admin_notes"] == "Former description:\nSolo"
+        assert rows[0]["set_notes"] == "Former description:\nSolo"
         assert rows[0]["tags"] == []
         assert rows[1]["tags"] == ["maps", "county", "local"]
-        assert rows[1]["admin_notes"] == "Notes\n\nFormer description:\nOriginal"
+        assert rows[1]["set_notes"] == "Notes\n\nFormer description:\nOriginal"
         assert (rows[1]["code"], rows[1]["legacy_code"], rows[1]["status"]) == (
             "",
             "05A",
@@ -47,10 +47,13 @@ async def test_set_metadata_migration_preserves_notes_tags_and_inactive(api, dat
         await conn.run_sync(
             lambda db: command.downgrade(alembic_config(db), "catalog_deletions_01")
         )
-        tags, desc = (
-            await conn.execute(text("SELECT tags, description FROM sets WHERE legacy_code='05A'"))
+        tags, desc, notes = (
+            await conn.execute(
+                text("SELECT tags, description, admin_notes FROM sets WHERE legacy_code='05A'")
+            )
         ).one()
         assert (tags, desc) == ("maps|county|local", "")
+        assert notes == "Notes\n\nFormer description:\nOriginal"
         await conn.execute(
             text("UPDATE sets SET admin_notes = repeat('X', 10000), description='y'")
         )
@@ -157,6 +160,37 @@ async def test_dates_filter_sort_pagination_and_scope(api, database_engine):
     assert (await client.get(BASE, params={"direction": "up"})).status_code == 422
 
 
+@pytest.mark.parametrize("method", ["POST", "PATCH"])
+async def test_pre_rename_receipt_returns_saved_notes(api, database_engine, method):
+    client, _ = api
+    key = headers()
+    body = {"code": "M01", "set_notes": "Original notes", "tags": ["maps"]}
+    if method == "POST":
+        path = BASE
+        body.update(title="Original", source_id="parent")
+    else:
+        path = BASE + "/" + (await create(client))["set_id"]
+        body.update(lock_version=1)
+    saved = await client.request(method, path, headers=key, json=body)
+    assert saved.status_code in (200, 201)
+    snapshot = saved.json()
+    snapshot["admin_notes"] = snapshot.pop("set_notes")
+    body["admin_notes"] = body.pop("set_notes")
+    digest = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode())
+    async with database_engine.begin() as conn:
+        await conn.execute(
+            update(commands)
+            .where(commands.c.idempotency_key == key["Idempotency-Key"])
+            .values(response=snapshot, request_hash=digest.hexdigest())
+        )
+        await conn.execute(update(sets).values(set_notes="Later edit"))
+    replay = await client.request(method, path, headers=key, json=body)
+    assert replay.status_code == saved.status_code
+    assert replay.json() == saved.json()
+    fresh = await client.request(method, path, headers=headers(), json=body)
+    assert fresh.status_code == 422
+
+
 @pytest.mark.parametrize("legacy_body", [False, True])
 async def test_pre_metadata_receipt_replays_original_version(api, database_engine, legacy_body):
     client, _ = api
@@ -176,6 +210,7 @@ async def test_pre_metadata_receipt_replays_original_version(api, database_engin
         }
     }
     historic_tag = "x" * 129 if legacy_body else "old"
+    old["admin_notes"] = old.pop("set_notes")
     old.update(tags=f"maps| maps |{historic_tag}", description="Former")
     if legacy_body:
         body.update(description="Former", tags=old["tags"])

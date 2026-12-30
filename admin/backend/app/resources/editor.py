@@ -4,128 +4,49 @@ import asyncio
 from uuid import uuid4
 
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy import ARRAY, Boolean, Integer, func, insert, select, update
+from sqlalchemy import ARRAY, Boolean, Integer, delete, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.activity import activity
 from app.domain import DomainError
 from app.identity.actors import actor_identity
+from app.resources.association_models import resource_licensed_accesses as access
 from app.resources.create import can_create
 from app.resources.distributions import save_links
 from app.resources.models import distributions, projection_requests, resources
-from app.resources.schemas import ResourceDetailResponse
+from app.resources.profile import (
+    CHOICES,
+    EDITABLE,
+    LABELS,
+    MEDIATORS,
+    PROFILE,
+    SECTIONS,
+    derivation_flags,
+)
+from app.resources.relationships import warn_unresolved
+from app.resources.schemas import PublicationChange, ResourceDetailResponse
 from app.resources.search import resource_visible
-from app.resources.service import detail, digest
-from app.resources.validation import DESCRIPTIVE_B1G, SCHEMA, TYPES, VOCABULARY, normalize
+from app.resources.service import (
+    can_change_publication,
+    detail,
+    digest,
+    publication_options,
+    verified_projection,
+)
+from app.resources.validation import (
+    PUBLICATION_REQUIRED,
+    TYPES,
+    VOCABULARY,
+    normalize,
+)
 from app.sets.models import commands, sets
-from app.sets.service import visible
+from app.sets.service import set_scope
 
 GROUPS = {
-    "Description": [
-        "dct_title_s",
-        "dct_alternative_sm",
-        "dct_description_sm",
-        "gbl_resourceClass_sm",
-        "gbl_resourceType_sm",
-        "dct_format_s",
-        "dct_language_sm",
-        "gbl_displayNote_sm",
-        "gbl_mdVersion_s",
-    ],
-    "People & subjects": [
-        "dct_creator_sm",
-        "dct_publisher_sm",
-        "schema_provider_s",
-        "dct_subject_sm",
-        "dcat_theme_sm",
-        "dcat_keyword_sm",
-    ],
-    "Place & time": [
-        "dct_spatial_sm",
-        "locn_geometry",
-        "dcat_bbox",
-        "dcat_centroid",
-        "dct_temporal_sm",
-        "dct_issued_s",
-        "gbl_indexYear_im",
-        "gbl_dateRange_drsim",
-        "gbl_georeferenced_b",
-    ],
-    "Rights": [
-        "dct_accessRights_s",
-        "dct_rights_sm",
-        "dct_rightsHolder_sm",
-        "dct_license_sm",
-    ],
-    "Relationships": [
-        "dct_relation_sm",
-        "pcdm_memberOf_sm",
-        "dct_isPartOf_sm",
-        "dct_source_sm",
-        "dct_isVersionOf_sm",
-        "dct_replaces_sm",
-        "dct_isReplacedBy_sm",
-    ],
-    "Additional metadata": [
-        "dct_identifier_sm",
-        "gbl_fileSize_s",
-        "gbl_wxsIdentifier_s",
-        *sorted(DESCRIPTIVE_B1G),
-    ],
+    section: [name for name, f in PROFILE.items() if f["section"] == section and name in EDITABLE]
+    for section in SECTIONS
 }
-LABELS = {
-    "dct_title_s": "Title",
-    "dct_alternative_sm": "Alternative titles",
-    "dct_description_sm": "Descriptions",
-    "gbl_resourceClass_sm": "Resource classes",
-    "gbl_resourceType_sm": "Resource types",
-    "dct_format_s": "Format",
-    "dct_language_sm": "Languages",
-    "gbl_displayNote_sm": "Display notes",
-    "gbl_mdVersion_s": "Metadata version",
-    "dct_creator_sm": "Creators",
-    "dct_publisher_sm": "Publishers",
-    "schema_provider_s": "Provider",
-    "dct_subject_sm": "Subjects",
-    "dcat_theme_sm": "Themes",
-    "dcat_keyword_sm": "Keywords",
-    "dct_spatial_sm": "Places",
-    "locn_geometry": "Geometry",
-    "dcat_bbox": "Bounding box",
-    "dcat_centroid": "Centroid",
-    "dct_temporal_sm": "Temporal coverage",
-    "dct_issued_s": "Date issued",
-    "gbl_indexYear_im": "Index years",
-    "gbl_dateRange_drsim": "Date ranges",
-    "gbl_georeferenced_b": "Georeferenced",
-    "dct_accessRights_s": "Access rights",
-    "dct_rights_sm": "Rights",
-    "dct_rightsHolder_sm": "Rights holders",
-    "dct_license_sm": "Licenses",
-    "dct_identifier_sm": "Identifiers",
-    "dct_relation_sm": "Related Resources",
-    "pcdm_memberOf_sm": "Member of",
-    "dct_isPartOf_sm": "Part of",
-    "dct_source_sm": "Sources",
-    "dct_isVersionOf_sm": "Version of",
-    "dct_replaces_sm": "Replaces",
-    "dct_isReplacedBy_sm": "Replaced by",
-    "gbl_fileSize_s": "File size",
-    "gbl_wxsIdentifier_s": "Service layer identifier",
-    "b1g_image_ss": "Image URL",
-    "b1g_geonames_sm": "GeoNames URIs",
-    "b1g_language_sm": "Language labels",
-    "b1g_creatorID_sm": "Creator identifiers",
-    "b1g_dct_conformsTo_sm": "Conforms to",
-    "b1g_dcat_spatialResolutionInMeters_sm": "Spatial resolution in meters",
-    "b1g_geodcat_spatialResolutionAsText_sm": "Spatial resolution description",
-    "b1g_dct_provenanceStatement_sm": "Provenance statements",
-    "b1g_dct_provenance_sm": "Provenance",
-    "b1g_dcat_spatialResolutionInMeters_s": "Spatial resolution (legacy scalar)",
-    "b1g_localCollectionLabel_sm": "Local collection labels",
-}
-EDITABLE = {name for names in GROUPS.values() for name in names}
 
 
 def can_update(actor):
@@ -158,20 +79,15 @@ def contract(actor):
                     "label": LABELS[name],
                     "section": section,
                     "kind": kind,
-                    "required": name == "dct_title_s",
-                    "choices": SCHEMA["properties"].get(name, {}).get("enum", []),
-                    "multiline": name
-                    in {
-                        "dct_description_sm",
-                        "gbl_displayNote_sm",
-                        "locn_geometry",
-                        "dct_rights_sm",
-                    },
+                    "required": False,
+                    "control": PROFILE[name]["control"],
+                    "choices": CHOICES.get(name, []),
+                    "multiline": PROFILE[name]["control"] == "Multiline text",
                 }
             )
     return {
         "fields": fields,
-        "sections": [*GROUPS, "Distributions"],
+        "sections": SECTIONS,
         "distribution_types": VOCABULARY,
         "can_update": can_update(actor),
         "can_create": can_create(actor),
@@ -179,6 +95,113 @@ def contract(actor):
         "can_bulk_edit": can_bulk_edit(actor),
         "maximum_values": 1000,
     }
+
+
+async def suggested_contract(engine, actor):
+    from app.resources.profile import LANGUAGE_ROWS
+
+    result = contract(actor)
+    async with engine.connect() as connection:
+        suggestions = {}
+        for field in result["fields"]:
+            if field["control"] != "Autocomplete (free entry)":
+                continue
+            name = field["name"]
+            if name == "b1g_dct_mediator_sm":
+                field["suggestions"] = MEDIATORS
+                continue
+            if name == "dct_language_sm":
+                field["suggestions"] = [
+                    value
+                    for code, alt, label in LANGUAGE_ROWS
+                    for value in (code, alt, label.split("; ")[0])
+                    if value
+                ]
+                continue
+            key = name if name.startswith("b1g_") or name == "schema_provider_s" else "id"
+            if key not in suggestions:
+                col = resources.c[key]
+                value = func.unnest(col) if isinstance(col.type, ARRAY) else col
+                sample = (
+                    select(value.label("suggestion"))
+                    .outerjoin(sets, sets.c.set_id == resources.c.set_id)
+                    .where(resource_visible(actor), col.is_not(None))
+                    .limit(1000)
+                    .subquery()
+                )
+                suggestions[key] = sorted(
+                    {v for v in await connection.scalars(select(sample)) if v}
+                )[:200]
+            field["suggestions"] = suggestions[key]
+    return result
+
+
+def validate_fields(command):
+    unknown = (set(command.values) | set(command.clear_fields)) - EDITABLE
+    if unknown:
+        raise DomainError(
+            422, "invalid_fields", "Fields are not editable: " + ", ".join(sorted(unknown))
+        )
+    if set(command.values) & set(command.clear_fields):
+        raise DomainError(422, "ambiguous_clear", "Do not supply and clear the same field")
+
+
+def normalize_erased_inputs(command):
+    # Erasing a text or date input has the same validation, derivation and
+    # audit semantics as Clear. Keep omitted fields and typed values intact.
+    erased = [
+        name
+        for name, value in command.values.items()
+        if value == "" and PROFILE[name]["data_type"] in {"String", "Date", "Datetime"}
+    ]
+    if not erased:
+        return command
+    return command.model_copy(
+        update={
+            "values": {k: v for k, v in command.values.items() if k not in erased},
+            "clear_fields": [*command.clear_fields, *erased],
+        }
+    )
+
+
+def removed_publication_fields(row, values):
+    """Legacy published records may be incomplete, but edits cannot drop required values."""
+    return sorted(
+        name for name in PUBLICATION_REQUIRED if name in values and row[name] and not values[name]
+    )
+
+
+def publication_problems(row):
+    problems = []
+    for name in sorted(PUBLICATION_REQUIRED):
+        value = row.get(name)
+        entries = value if isinstance(value, list) else [value]
+        if not entries or any(not entry or not entry.strip() for entry in entries):
+            problems.append(LABELS.get(name, name))
+    return problems
+
+
+def prepare_publication(actor, row, command):
+    if row["lock_version"] != command.lock_version:
+        raise DomainError(409, "stale_version", "This Resource changed. Review the latest version.")
+    if command.restore_retired:
+        if row["publication_state"] != "retired":
+            raise DomainError(409, "not_retired", "Only a retired Resource can be restored.")
+        return {"publication_state": "draft", "b1g_publication_state_s": "draft"}
+    targets, blocker = publication_options(actor, row)
+    if command.target not in targets:
+        raise DomainError(
+            409, "read_only", blocker or "This publication transition is unavailable."
+        )
+    if command.target == "published":
+        problems = publication_problems(row)
+        if problems:
+            raise DomainError(
+                422,
+                "publication_incomplete",
+                "Before publishing, complete or correct: " + ", ".join(problems),
+            )
+    return {"publication_state": command.target, "b1g_publication_state_s": command.target}
 
 
 async def edit(
@@ -197,15 +220,16 @@ async def edit(
         raise DomainError(
             403, "permission_denied", "Resource editing requires staff update permission"
         )
-    unknown = (set(command.values) | set(command.clear_fields)) - EDITABLE
-    if unknown:
-        raise DomainError(
-            422, "invalid_fields", "Fields are not editable: " + ", ".join(sorted(unknown))
-        )
-    if set(command.values) & set(command.clear_fields):
-        raise DomainError(422, "ambiguous_clear", "Do not supply and clear the same field")
-    if "dct_title_s" in command.clear_fields:
-        raise DomainError(422, "required_field", "Title cannot be cleared")
+    publication = isinstance(command, PublicationChange)
+    if publication:
+        if not can_change_publication(actor):
+            raise DomainError(
+                403, "permission_denied", "Published Resource editing permission required"
+            )
+        operation = f"resource:publication:{identifier}"
+    else:
+        validate_fields(command)
+        operation = f"{'published-edit' if published else 'resource:update'}:{identifier}"
     payload = command.model_dump(mode="json", exclude_unset=True)
     request_hash = digest(payload)
     async with engine.begin() as connection:
@@ -224,13 +248,13 @@ async def edit(
         if set_id is not None:
             await connection.execute(
                 select(sets.c.set_id)
-                .where(sets.c.set_id == set_id, visible(actor))
+                .where(sets.c.set_id == set_id, set_scope(actor))
                 .with_for_update()
             )
         row = (
             (
                 await connection.execute(
-                    select(resources, sets.c.status.label("set_status"))
+                    select(resources)
                     .outerjoin(sets, resources.c.set_id == sets.c.set_id)
                     .where(
                         resources.c.id == identifier,
@@ -250,14 +274,11 @@ async def edit(
                 raise DomainError(
                     403, "permission_denied", "Published Resource editing permission required"
                 )
-            if (
-                not set_id
-                or row["publication_state"] != "published"
-                or row["gbl_suppressed_b"]
-                or row["set_status"] == "retired"
-            ):
+            if row["publication_state"] != "published":
                 raise DomainError(
-                    409, "read_only", "Choose a visible published Resource in a non-retired Set"
+                    409,
+                    "read_only",
+                    "Choose a published Resource",
                 )
             actor_id = await actor_identity(connection, actor)
             preview_operation = f"published-preview:{identifier}"
@@ -279,8 +300,7 @@ async def edit(
                 actor_id = await actor_identity(connection, actor)
             criteria = (
                 commands.c.actor_id == actor_id,
-                commands.c.operation
-                == f"{'published-edit' if published else 'resource:update'}:{identifier}",
+                commands.c.operation == operation,
                 commands.c.idempotency_key == key,
             )
             receipt = (
@@ -306,30 +326,67 @@ async def edit(
                 raise DomainError(
                     409, "idempotency_conflict", "This request key was used for another Resource"
                 )
-        old = (
-            (
-                await connection.execute(
-                    select(
-                        distributions.c.distribution_type_id,
-                        distributions.c.url,
-                        distributions.c.label,
+        warnings = []
+        if publication:
+            values = prepare_publication(actor, row, command)
+            links = None
+        else:
+            command = normalize_erased_inputs(command)
+            old = (
+                (
+                    await connection.execute(
+                        select(
+                            distributions.c.distribution_type_id,
+                            distributions.c.url,
+                            distributions.c.label,
+                        )
+                        .where(distributions.c.resource_id == identifier)
+                        .order_by(distributions.c.position, distributions.c.id)
                     )
-                    .where(distributions.c.resource_id == identifier)
-                    .order_by(distributions.c.position, distributions.c.id)
                 )
+                .mappings()
+                .all()
             )
-            .mappings()
-            .all()
-        )
-        values, links = prepare_changes(row, command, old, published=published)
+            values, links = prepare_changes(
+                row,
+                command,
+                old,
+                allowed_states=("published",) if published else ("draft", "unpublished"),
+                allow_no_changes=command.access_links is not None,
+                warnings=warnings,
+            )
+            if command.access_links is not None:
+                saved_access = (
+                    (
+                        await connection.execute(
+                            select(access)
+                            .where(access.c.resource_id == identifier)
+                            .order_by(access.c.id)
+                        )
+                    )
+                    .mappings()
+                    .all()
+                )
+                if saved_access:
+                    row = {
+                        **row,
+                        "b1g_access_s": {
+                            a["institution_code"]: a["access_url"] for a in saved_access
+                        },
+                    }
+                supplied = {a.institution_code: a.access_url for a in command.access_links}
+                if supplied != (row["b1g_access_s"] or {}):
+                    values["b1g_access_s"] = supplied
+                elif not values and links is None:
+                    raise DomainError(422, "no_changes", "No changed values to save")
         if published:
-            candidate = {**row, **values}
-            missing = [name for name in SCHEMA["required"] if row[name] and not candidate.get(name)]
+            missing = removed_publication_fields(row, values)
             if missing:
                 raise DomainError(
                     422,
                     "publication_incomplete",
-                    "Edit would remove required publication fields: " + ", ".join(missing),
+                    "Keep the required fields for this published Resource: "
+                    + ", ".join(LABELS[name] for name in missing),
                 )
         if dry_run:
             changes = {
@@ -355,11 +412,32 @@ async def edit(
             .where(resources.c.id == identifier)
             .values(
                 **values,
+                **derivation_flags(values, () if publication else command.values),
                 lock_version=row["lock_version"] + 1,
                 updated_at=func.clock_timestamp(),
                 gbl_mdModified_dt=func.timezone("UTC", func.clock_timestamp()),
             )
         )
+        if "b1g_access_s" in values:
+            # Keep IDs and migration provenance for retained institutions.
+            remaining = dict(values["b1g_access_s"])
+            for existing in saved_access:
+                url = remaining.pop(existing["institution_code"], None)
+                match = access.c.id == existing["id"]
+                if url is None:
+                    await connection.execute(delete(access).where(match))
+                elif url != existing["access_url"]:
+                    await connection.execute(
+                        update(access).where(match).values(access_url=url, updated_at=func.now())
+                    )
+            if remaining:
+                await connection.execute(
+                    insert(access),
+                    [
+                        {"resource_id": identifier, "institution_code": code, "access_url": url}
+                        for code, url in remaining.items()
+                    ],
+                )
         if links is not None:
             await save_links(
                 connection, identifier, [{**link, "position": i} for i, link in enumerate(links)]
@@ -378,23 +456,28 @@ async def edit(
                 details={
                     "resource_id": identifier,
                     "fields": [*sorted(values), *(["distributions"] if links is not None else [])],
-                    "clear_fields": sorted(command.clear_fields),
+                    **(
+                        {"from": row["publication_state"], "to": command.target}
+                        if publication
+                        else {"clear_fields": sorted(command.clear_fields)}
+                    ),
                     "lock_version": row["lock_version"] + 1,
                 },
             )
         )
-        if published:
-            await connection.execute(
-                insert(projection_requests).values(
-                    resource_id=identifier, resource_version=row["lock_version"] + 1
-                )
+        await connection.execute(
+            insert(projection_requests).values(
+                resource_id=identifier, resource_version=row["lock_version"] + 1
             )
+        )
         # Read on the same transaction so success evidence and the saved view agree.
         result = jsonable_encoder(await detail(engine, actor, identifier, connection=connection))
+        await warn_unresolved(connection, actor, [(identifier, values, warnings)])
+        result["quality_warnings"] = warnings
         await connection.execute(
             pg_insert(commands).values(
                 actor_id=actor_id,
-                operation=f"{'published-edit' if published else 'resource:update'}:{identifier}",
+                operation=operation,
                 idempotency_key=key,
                 request_hash=request_hash,
                 response=result,
@@ -425,32 +508,33 @@ async def wait_for_public_read(engine, saved, *, timeout=12):
                 if row is None:
                     return result
                 if row.visible_at is not None:
-                    return result.model_copy(update={"projection_status": "live"})
+                    return result.model_copy(
+                        update={"projection_status": verified_projection(result.publication_state)}
+                    )
                 await asyncio.sleep(0.2)
     except TimeoutError, SQLAlchemyError:
         # The metadata and outbox already committed. The UI can resume polling.
         return result
 
 
-def prepare_changes(row, command, old, *, published=False):
+def prepare_changes(
+    row, command, old, *, allowed_states=("draft",), allow_no_changes=False, warnings=None
+):
     """Validate selective changes against a locked row or preview snapshot."""
-    if "dct_title_s" in command.clear_fields:
-        raise DomainError(422, "required_field", "Title cannot be cleared")
-    if (
-        row["publication_state"] != ("published" if published else "draft")
-        or row["set_status"] == "retired"
-    ):
-        raise DomainError(409, "read_only", "Only drafts in non-retired Sets can be edited")
-    if row["lock_version"] != command.lock_version:
+    if row["publication_state"] not in allowed_states:
+        raise DomainError(409, "read_only", "This Resource is read-only for this operation")
+    if command.lock_version is not None and row["lock_version"] != command.lock_version:
         raise DomainError(
             409,
             "stale_version",
             "This Resource changed. Load the latest version and review your draft before retrying.",
         )
-    values, _, errors, _ = normalize(
-        {"id": row["id"], "dct_title_s": row["dct_title_s"], **command.values}
+    values, _, errors, issues = normalize(
+        {"id": row["id"], **command.values}, old=row, clears=command.clear_fields
     )
-    values = {name: values[name] for name in command.values if name in values}
+    values.pop("id", None)
+    if warnings is not None:
+        warnings.extend(issues)
     for name, value in command.values.items():
         if isinstance(value, str) and value and not value.strip():
             errors.append(f"{LABELS[name]}: whitespace-only text is not an explicit clear")
@@ -460,12 +544,8 @@ def prepare_changes(row, command, old, *, published=False):
             and any(isinstance(item, str) and not item.strip() for item in value)
         ):
             errors.append(f"{LABELS[name]}: remove blank entries; use an empty list for no values")
-        choices = SCHEMA["properties"].get(name, {}).get("enum", [])
-        if choices and value not in choices and value != row[name]:
-            errors.append(f"{LABELS[name]}: choose one of {', '.join(choices)}")
     if errors:
         raise DomainError(422, "validation_error", "; ".join(errors))
-    values.update({name: None for name in command.clear_fields})
     values = {name: value for name, value in values.items() if row[name] != value}
     links = None
     if command.distributions is not None:
@@ -481,6 +561,6 @@ def prepare_changes(row, command, old, *, published=False):
             )
         if [dict(item) for item in old] == links:
             links = None
-    if not values and links is None:
+    if not values and links is None and not allow_no_changes:
         raise DomainError(422, "no_changes", "No changed values to save")
     return values, links

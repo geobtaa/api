@@ -1,4 +1,5 @@
 import { appUrl } from '../api';
+import { DistributionExport } from './DistributionExport';
 import { resourcePath } from '../urlIds';
 import { ApiError } from '../api';
 import { ui } from '../ui/styles';
@@ -29,13 +30,23 @@ type Row = {
   errors: string[];
   warnings: string[];
   clear_fields: string[];
-  changes: Record<string, { before: unknown; after: unknown }>;
+  changes: Record<
+    string,
+    {
+      before: unknown;
+      after: unknown;
+      before_title?: string;
+      before_deleted?: boolean;
+      after_title?: string;
+    }
+  >;
 };
 export type Preview = {
   batch_id?: string;
   preview_hash: string;
   ready: number;
   items: Row[];
+  field_labels?: Record<string, string>;
 };
 
 type Entity = 'resources' | 'distributions' | 'sources' | 'sets';
@@ -106,6 +117,8 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
   const navigate = useNavigate();
   const [managingSet, setSet] = useState(params.get('set_id') ?? '');
   const [sets, setSets] = useState<SetRecord[]>([]);
+  const [setsFailed, setSetsFailed] = useState(false);
+  const [setsAttempt, setSetsAttempt] = useState(0);
   const [mode, setMode] = useState(initialModes[entity]);
   const [source, setSource] = useState('');
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -128,10 +141,10 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
           !controller.signal.aborted &&
           !(err instanceof ApiError && err.code === 'forbidden')
         )
-          setError('Could not load Sets. Reload to retry.');
+          setSetsFailed(true);
       });
     return () => controller.abort();
-  }, [resourceScope]);
+  }, [resourceScope, setsAttempt]);
   function reset() {
     fileRead.current++;
     setPage(0);
@@ -194,6 +207,25 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
     }
   }
   const displayed = result ?? preview;
+  const fieldLabel = (name: string) => displayed?.field_labels?.[name] ?? name;
+  function previewValue(value: unknown) {
+    if (
+      entity === 'resources' &&
+      Array.isArray(value) &&
+      value.every(
+        (item) => typeof item === 'string' || typeof item === 'number'
+      )
+    ) {
+      return value
+        .map((item) =>
+          String(item).includes('|')
+            ? '"' + String(item).replaceAll('"', '""') + '"'
+            : item
+        )
+        .join('|');
+    }
+    return JSON.stringify(value);
+  }
   const heading = useRef<HTMLHeadingElement>(null);
   const alert = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
@@ -213,7 +245,9 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
     const outcomes = new Map<string, number>(),
       scopes = new Map<string, number>(),
       notices = new Map<string, number>();
+    let moves = 0;
     for (const row of displayed?.items ?? []) {
+      if (entity === 'resources' && row.changes.set_id) moves++;
       outcomes.set(row.outcome, (outcomes.get(row.outcome) ?? 0) + 1);
       if (
         row.set_id &&
@@ -223,8 +257,8 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
       for (const warning of row.warnings)
         notices.set(warning, (notices.get(warning) ?? 0) + 1);
     }
-    return { outcomes, scopes, notices };
-  }, [displayed]);
+    return { outcomes, scopes, notices, moves };
+  }, [displayed, entity]);
   return (
     <main id="main-content" className={ui.page}>
       <Link
@@ -240,20 +274,37 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
       <h1>{labels[entity]} CSV import</h1>
       <p className={ui.intro}>
         {links
-          ? 'Upload one link per row. Add links keeps existing links in order. Replace links uses the complete ordered list in your file for each included Resource.'
+          ? 'Upload one link per row. The label column is optional. Add links keeps existing links in order. Replace links uses the complete ordered list in your file for each included Resource.'
           : resourceScope
-            ? 'Use the full Resource CSV template or a complete GBL Admin export. New IDs create drafts. Matching IDs update existing drafts you can edit. On updates, an empty cell clears the field. Choose a Set to place new drafts there and limit updates to that Set. Use pipes between repeatable values under GEOMG headings.'
-            : 'Use stable IDs to create records. To update records, edit a current export and keep its lock_version column.'}
+            ? 'Use field labels such as ID and Title. Include an ID for each Resource. Title and Resource Class are required to publish. Matching IDs update existing Resources. Older files can overwrite newer edits. Omitted columns keep their current values. An empty editable metadata cell clears that field on update. Separate multiple values with a pipe, as in Maps|Datasets or 1898|1899. Use YYYY-YYYY for each Date Range.'
+            : 'Use stable IDs to create records. To update records, include the ID and the fields to change. An optional lock_version checks for edits since export.'}
         {!resourceScope &&
           ' Blank cells preserve stored values. Use a companion __clear column with true to clear a field.'}
       </p>
+      {entity === 'resources' && (
+        <p className={ui.intro}>
+          Choose <strong>All accessible Resources</strong> to update across
+          Sets. For new Resources, enter a Set ID on each row or leave it blank
+          for a standalone Resource. Selecting a Set limits updates and moves to
+          that Set and places new Resources there. To move an existing Resource,
+          enter the destination <strong>Set ID</strong> in the CSV, or{' '}
+          <code>(none)</code> to make it standalone. A blank Set ID keeps the
+          current assignment. Clearing a Set keeps its Source. Enter a
+          standalone Source ID to assign it or (none) to clear it. New Resource
+          IDs may contain letters, digits, hyphens and underscores. Keep
+          existing IDs on update. Use <strong>Publication State</strong> to set
+          draft, published or unpublished. Leave it blank to keep the current
+          state or create a draft. A Set is optional in all three states.
+          Restore retired Resources to draft before publishing.
+        </p>
+      )}
       <div className="mb-4 flex flex-wrap gap-3">
         <a
           className={ui.secondary}
           href={appUrl(
             downloads +
               '/template' +
-              (entity === 'resources' ? '?format=geomg' : '')
+              (entity === 'resources' ? '?format=labels' : '')
           )}
         >
           Download CSV template
@@ -263,6 +314,16 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
             <a className={ui.secondary} href={appUrl(base + '/crosswalk')}>
               Download column crosswalk
             </a>
+            <Link
+              className={ui.secondary}
+              to="/schema?filter=Standard+CSV"
+              target="_blank"
+              rel="noopener"
+            >
+              CSV field guide
+              <span aria-hidden="true">↗</span>
+              <span className="sr-only"> (opens in a new tab)</span>
+            </Link>
             <Link
               className={ui.secondary}
               to={
@@ -276,21 +337,30 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
             </Link>
           </>
         )}
-        {entity !== 'resources' && (
-          <a
-            className={ui.secondary}
-            href={appUrl(
-              downloads +
-                '/export' +
-                (links && managingSet
-                  ? '?set_id=' + encodeURIComponent(managingSet)
-                  : '')
-            )}
-          >
+        {resourceScope ? (
+          <DistributionExport
+            scope={managingSet ? { set_id: managingSet } : {}}
+          />
+        ) : (
+          <a className={ui.secondary} href={appUrl(downloads + '/export')}>
             Export for editing
           </a>
         )}
       </div>
+      {setsFailed && (
+        <div className={ui.notice} role="alert">
+          Could not load Sets.{' '}
+          <ActionButton
+            className={ui.secondary}
+            onClick={() => {
+              setSetsFailed(false);
+              setSetsAttempt((n) => n + 1);
+            }}
+          >
+            Retry loading Sets
+          </ActionButton>
+        </div>
+      )}
       {error && (
         <p className={ui.notice} role="alert" ref={alert} tabIndex={-1}>
           {error}
@@ -313,16 +383,21 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
             >
               <option value="">
                 {entity === 'resources'
-                  ? 'No Set for new drafts'
+                  ? 'All accessible Resources (new Resources have no Set)'
                   : 'All accessible Sets'}
               </option>
-              {sets
-                .filter((item) => item.status !== 'retired')
-                .map((item) => (
-                  <option key={item.set_id} value={item.set_id}>
-                    {item.title}
+              {managingSet &&
+                !sets.some((item) => item.set_id === managingSet) && (
+                  <option value={managingSet} disabled>
+                    Set ID {managingSet}
                   </option>
-                ))}
+                )}
+              {sets.map((item) => (
+                <option key={item.set_id} value={item.set_id}>
+                  {item.title}
+                  {item.status === 'retired' && ' (retired)'}
+                </option>
+              ))}
             </SelectControl>
           </label>
         )}
@@ -442,6 +517,8 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
               onClick={() => void run(true)}
             >
               {`Apply ${displayed.ready} ready ${links ? 'Resource group' : 'row'}${displayed.ready === 1 ? '' : 's'}`}
+              {summary.moves > 0 &&
+                ` and move ${summary.moves} Resource${summary.moves === 1 ? '' : 's'}`}
             </ActionButton>
           )}
           {summary.notices.size > 0 && (
@@ -517,6 +594,32 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
                     </th>
                     <td>{row.outcome}</td>
                     <td>
+                      {entity === 'resources' && row.changes.set_id && (
+                        <p className="font-semibold">
+                          Managing Set{' '}
+                          {row.changes.set_id.before_title ?? 'Unassigned'}
+                          {row.changes.set_id.before_deleted && ' (deleted)'}
+                          {' → '}
+                          {row.changes.set_id.after_title}
+                        </p>
+                      )}
+                      {entity === 'resources' && row.changes.source_id && (
+                        <p>
+                          Source ID{' '}
+                          {String(row.changes.source_id.before ?? 'Unassigned')}
+                          {' → '}
+                          {String(row.changes.source_id.after)}
+                        </p>
+                      )}
+                      {entity === 'resources' &&
+                        row.changes.publication_state && (
+                          <p className="font-semibold">
+                            Publication State{' '}
+                            {row.changes.publication_state.before != null &&
+                              `${row.changes.publication_state.before} → `}
+                            {String(row.changes.publication_state.after)}
+                          </p>
+                        )}
                       {row.errors.map((message, i) => (
                         <p key={i}>{message}</p>
                       ))}
@@ -533,7 +636,7 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
                           {result && row.outcome === 'updated'
                             ? 'Cleared fields'
                             : 'Fields to clear'}
-                          : {row.clear_fields.join(', ')}
+                          : {row.clear_fields.map(fieldLabel).join(', ')}
                         </p>
                       )}
                       {row.link_changes && (
@@ -551,17 +654,19 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
                           </summary>
                           {Object.entries(row.changes).map(([name, change]) => (
                             <dl key={name}>
-                              <dt className="font-semibold">{name}</dt>
+                              <dt className="font-semibold">
+                                {fieldLabel(name)}
+                              </dt>
                               <dd>
                                 Before{' '}
                                 <code className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-                                  {JSON.stringify(change.before)}
+                                  {previewValue(change.before)}
                                 </code>
                               </dd>
                               <dd>
                                 After{' '}
                                 <code className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-                                  {JSON.stringify(change.after)}
+                                  {previewValue(change.after)}
                                 </code>
                               </dd>
                             </dl>

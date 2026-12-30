@@ -1,5 +1,5 @@
 {
-  "version": "0.17.1",
-  "release_date": "2026-12-11",
-  "summary": "The Geoportal results map opens on the selected search area. As you page through results, the map keeps the labeled boundary in view alongside the new pins. Panning and zooming leave the search area and result count unchanged."
+  "version": "0.18.0",
+  "release_date": "2026-12-30",
+  "summary": "GEOMG staff can search and edit Resources, publish in bulk, update metadata by CSV and upload geographic files without assigning a Set. The Geoportal previews labeled files, loads PMTiles in Safari and opens supported public files in GeoLibre."
 }

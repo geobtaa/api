@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import App from '../App';
@@ -6,7 +12,11 @@ import contract from './editor.contract.fixture.json';
 
 const base = '/api/v1/admin/resource-bulk-actions';
 const ok = (data: unknown) => ({ ok: true, json: async () => data });
-function setup(path: string, allowed = true) {
+function setup(
+  path: string,
+  allowed = true,
+  details: Record<string, unknown> = {}
+) {
   const posts: {
     url: string;
     body: unknown;
@@ -23,7 +33,7 @@ function setup(path: string, allowed = true) {
       applied_at: applied.has(id) ? '2026-11-19T15:00:00Z' : null,
       applied_by: applied.has(id) ? 'Staff member' : null,
       field_labels: {
-        dct_publisher_sm: 'Publishers',
+        dct_publisher_sm: 'Publisher',
         schema_provider_s: 'Provider',
       },
     };
@@ -62,12 +72,14 @@ function setup(path: string, allowed = true) {
       return ok({ items: [summary('edit')], total: 1, offset: 0, limit: 25 });
     if (url.startsWith(base + '/')) {
       const id = url.slice(base.length + 1).split('?')[0];
+      if (details[id]) return ok(details[id]);
       const status = applied.has(id) ? 'changed' : 'ready';
       return ok({
         ...summary(id),
         items: [
           {
             resource_id: 'map/1',
+            publication_state: 'published',
             before_version: id === 'undo' ? 2 : 1,
             after_version: applied.has(id) ? 2 : null,
             status,
@@ -121,7 +133,15 @@ it('snapshots the filtered results, previews multiple fields, confirms, and reve
   fireEvent.click(
     await screen.findByRole('checkbox', { name: 'Select map/1' })
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Edit all 30 matches' }));
+  expect(
+    screen.getByRole('link', { name: 'Bulk edit history' })
+  ).toHaveAttribute('href', '/resource-bulk-actions');
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Select all 30 matches' })
+  );
+  await screen.findByText('All 30 selected');
+  fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Edit metadata' }));
   expect(posts[0].body).toEqual({
     q: 'maps',
     set_id: null,
@@ -129,16 +149,16 @@ it('snapshots the filtered results, previews multiple fields, confirms, and reve
   });
   const fields = await screen.findByLabelText('Add a field');
   fireEvent.change(fields, { target: { value: 'dct_publisher_sm' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Add publishers' }));
-  fireEvent.change(screen.getByLabelText('Publishers 1'), {
+  fireEvent.click(screen.getByRole('button', { name: 'Add publisher' }));
+  fireEvent.change(screen.getByLabelText('Publisher 1'), {
     target: { value: 'Library' },
   });
   fireEvent.change(fields, { target: { value: 'schema_provider_s' } });
-  fireEvent.change(screen.getByLabelText('New provider'), {
+  fireEvent.change(screen.getByLabelText('New institutional holdings'), {
     target: { value: 'New provider' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Preview changes' }));
-  expect(await screen.findByRole('alert')).toHaveFocus();
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveFocus());
   fireEvent.click(screen.getByRole('button', { name: 'Preview changes' }));
   expect(
     await screen.findByRole('heading', { name: 'Preview bulk edit' })
@@ -152,6 +172,7 @@ it('snapshots the filtered results, previews multiple fields, confirms, and reve
     },
     clear_fields: [],
   });
+  expect(screen.getByText('Published')).toBeVisible();
   expect(screen.getByText('Before: Not supplied')).toBeVisible();
   expect(screen.getByRole('link', { name: 'map/1' })).toHaveAttribute(
     'href',
@@ -170,7 +191,7 @@ it('snapshots the filtered results, previews multiple fields, confirms, and reve
     })
   );
   expect(await screen.findByText('After: New provider')).toBeVisible();
-  fireEvent.click(screen.getByRole('link', { name: '← My bulk actions' }));
+  fireEvent.click(screen.getByRole('link', { name: '← Bulk edit history' }));
   fireEvent.click(await screen.findByRole('link', { name: /Edit ·/ }));
   fireEvent.click(
     await screen.findByRole('button', { name: 'Preview revert' })
@@ -200,19 +221,19 @@ it('opens a separate bulk edit for exactly the checked rows even after saving al
   );
   fireEvent.click(
     await screen.findByRole('button', {
-      name: 'Select all 30 matching Resources',
+      name: 'Select all 30 matches',
     })
   );
-  await screen.findByRole('link', { name: 'Review saved selection' });
-  expect(
-    screen.queryByRole('button', { name: /Edit .* selected/ })
-  ).not.toBeInTheDocument();
+  await screen.findByText('All 30 selected');
+  expect(screen.getByRole('checkbox', { name: 'Select map/2' })).toBeChecked();
+  fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
   fireEvent.click(
     screen.getByRole('checkbox', { name: 'Select all Resources on this page' })
   );
-  expect(screen.getByRole('button', { name: 'Edit 3 selected' })).toBeVisible();
+  expect(screen.getByText('3 selected')).toBeVisible();
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/2' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Edit 2 selected' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Edit metadata' }));
   expect(
     await screen.findByRole('link', { name: '← Saved selection' })
   ).toHaveAttribute('href', '/resources/selections/checked');
@@ -228,14 +249,16 @@ it('uses a new retry key if the checked IDs change after a failed request', asyn
   const one = await screen.findByRole('checkbox', { name: 'Select map/1' });
   fireEvent.click(one);
   fetch.mockRejectedValueOnce(new Error('offline'));
-  fireEvent.click(screen.getByRole('button', { name: 'Edit 1 selected' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Edit metadata' }));
   await screen.findByRole('alert');
   fireEvent.click(one);
   expect(
-    screen.queryByRole('button', { name: /Edit .* selected/ })
+    screen.queryByRole('button', { name: 'Actions' })
   ).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/2' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Edit 1 selected' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Edit metadata' }));
   await screen.findByRole('heading', { name: 'Bulk edit Resources' });
   const requests = fetch.mock.calls
     .filter(([url]) => url.endsWith('/selections'))
@@ -253,8 +276,10 @@ it('distinguishes clearing a field from replacing it, and protects unfinished ed
   const { posts } = setup('/resources/selections/saved/bulk-edit');
   const fields = await screen.findByLabelText('Add a field');
   fireEvent.change(fields, { target: { value: 'schema_provider_s' } });
-  fireEvent.click(screen.getByLabelText('Clear provider'));
-  expect(screen.queryByLabelText('New provider')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText('Clear institutional holdings'));
+  expect(
+    screen.queryByLabelText('New institutional holdings')
+  ).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('link', { name: '← Saved selection' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }));
   fireEvent.click(screen.getByRole('button', { name: 'Preview changes' }));
@@ -271,4 +296,196 @@ it('denies the editor on a direct visit without bulk permission', async () => {
     await screen.findByText('Bulk edit permission is required.')
   ).toBeVisible();
   expect(screen.queryByLabelText('Add a field')).not.toBeInTheDocument();
+});
+
+it('keeps edit history separate and shows selection commands only for the current scope', async () => {
+  const { posts } = setup('/resources');
+  const history = await screen.findByRole('link', {
+    name: 'Bulk edit history',
+  });
+  const primary = screen.getByRole('checkbox', {
+    name: 'Select all Resources on this page',
+  });
+  const menu = () => screen.queryByRole('button', { name: 'Actions' });
+  expect(menu()).toBeNull();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/1' }));
+  expect(primary).toBePartiallyChecked();
+  expect(screen.getByText('1 selected')).toBeVisible();
+  expect(screen.queryByText('Edit metadata')).toBeNull();
+  fireEvent.click(menu()!);
+  const group = (name: string) => within(screen.getByRole('group', { name }));
+  expect(group('Resource Updates').getByText('Edit metadata')).toBeVisible();
+  expect(
+    group('CSV Exports')
+      .getAllByRole('link')
+      .map((link) => link.textContent)
+  ).toEqual(['Export selected CSV', 'Export selected Distributions CSV']);
+  expect(
+    group('Selection').getByText('Save and review selection')
+  ).toBeVisible();
+  expect(screen.queryByText('Delete selected')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
+  expect(primary).not.toBeChecked();
+  expect(menu()).toBeNull();
+  expect(posts).toHaveLength(0);
+  fireEvent.click(history);
+  expect(
+    await screen.findByRole('heading', { name: 'Bulk edit history' })
+  ).toBeVisible();
+});
+
+it.each([false, true])(
+  'exports the full saved selection across pages (page checked first: %s)',
+  async (selectPage) => {
+    const filters = { source: ['maps'] };
+    const { posts } = setup(
+      '/resources?' + new URLSearchParams({ filters: JSON.stringify(filters) })
+    );
+    const page = await screen.findByRole('checkbox', {
+      name: 'Select all Resources on this page',
+    });
+    if (selectPage) fireEvent.click(page);
+    const all = screen.getByRole('button', { name: 'Select all 30 matches' });
+    expect(
+      all.compareDocumentPosition(page) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    fireEvent.click(all);
+    // A pending select-all must not offer the old page-only download.
+    expect(screen.queryByRole('button', { name: 'Actions' })).toBeNull();
+    await screen.findByText('All 30 selected');
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+    expect(
+      screen.getByRole('link', { name: 'Export selected CSV' })
+    ).toHaveAttribute(
+      'href',
+      '/api/v1/admin/resources/csv/export?format=labels&selection_id=saved'
+    );
+    expect(
+      screen.getByRole('link', { name: 'Export selected Distributions CSV' })
+    ).toHaveAttribute(
+      'href',
+      '/api/v1/admin/resources/csv/distributions/export?selection_id=saved'
+    );
+    expect(posts).toHaveLength(1);
+    expect(posts[0].body).toEqual({ q: '', set_id: null, filters });
+  }
+);
+
+it('discards a delayed select-all response after the user changes the checked rows', async () => {
+  const { fetch } = setup('/resources');
+  const all = await screen.findByRole('button', {
+    name: 'Select all 30 matches',
+  });
+  let resolve!: (response: ReturnType<typeof ok>) => void;
+  const pending = new Promise<ReturnType<typeof ok>>((done) => {
+    resolve = done;
+  });
+  fetch.mockReturnValueOnce(pending);
+  fireEvent.click(all);
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/2' }));
+  resolve(ok({ selection_id: 'late', total: 30 }));
+  await pending;
+  fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+  expect(
+    await screen.findByRole('link', { name: 'Export selected CSV' })
+  ).toHaveAttribute(
+    'href',
+    '/api/v1/admin/resources/csv/export?format=labels&ids=map%2F2'
+  );
+  expect(screen.getByText('1 selected')).toBeVisible();
+});
+
+it('previews distinct operations on multiple list fields and ignores cleared inputs', async () => {
+  const { posts } = setup('/resources/selections/saved/bulk-edit');
+  const fields = await screen.findByLabelText('Add a field');
+  const add = (value: string) =>
+    fireEvent.change(fields, { target: { value } });
+  const choose = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText('Action for ' + label), {
+      target: { value },
+    });
+  const preview = screen.getByRole('button', { name: 'Preview changes' });
+  add('dct_publisher_sm');
+  choose('publisher', 'append');
+  fireEvent.click(screen.getByRole('button', { name: 'Add publisher' }));
+  expect(preview).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Publisher 1'), {
+    target: { value: 'Museum' },
+  });
+  add('gbl_indexYear_im');
+  choose('index year', 'remove');
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Enter a value to remove' })
+  );
+  fireEvent.change(screen.getByLabelText('Index Year 1'), {
+    target: { value: '1999' },
+  });
+  add('dct_subject_sm');
+  choose('subject', 'clear');
+  expect(screen.queryByRole('button', { name: 'Add subject' })).toBeNull();
+  add('dct_format_s');
+  expect(screen.queryByLabelText('Action for format')).toBeNull();
+  fireEvent.change(screen.getByLabelText('New format'), {
+    target: { value: 'CSV' },
+  });
+  fireEvent.click(preview);
+  await screen.findByRole('alert');
+  expect(posts[0].body).toEqual({
+    selection_id: 'saved',
+    values: { dct_format_s: 'CSV' },
+    append_values: { dct_publisher_sm: ['Museum'] },
+    remove_values: { gbl_indexYear_im: [1999] },
+    clear_fields: ['dct_subject_sm'],
+  });
+});
+
+it('explains each skipped Resource and totals the reasons across pages', async () => {
+  const retired =
+    'This Resource is retired. Restore it to Draft, then select it again.';
+  const conflict = 'This Resource or its Set changed after it was selected.';
+  const row = (id: string, status: string, reason: string | null) => ({
+    resource_id: id,
+    publication_state: 'draft',
+    before_version: 1,
+    after_version: null,
+    status,
+    reason,
+    changes: {},
+  });
+  setup('/resource-bulk-actions/skips', true, {
+    skips: {
+      id: 'skips',
+      selection_id: 'saved',
+      reverts: null,
+      actor_name: 'Staff member',
+      created_at: '2026-11-19T14:00:00Z',
+      applied_at: null,
+      applied_by: null,
+      field_labels: {},
+      items: [
+        row('map/1', 'ready', null),
+        row('map/2', 'read_only', retired),
+        row('map/3', 'conflict', conflict),
+      ],
+      totals: { ready: 1, read_only: 40, conflict: 1 },
+      skip_reasons: { [retired]: 40, [conflict]: 1 },
+      total: 42,
+      offset: 0,
+      limit: 25,
+    },
+  });
+  const skipped = await screen.findByRole('region', {
+    name: 'Skipped Resources',
+  });
+  expect(skipped).toHaveTextContent('40 · ' + retired);
+  expect(skipped).toHaveTextContent('1 · ' + conflict);
+  expect(screen.getByRole('row', { name: /map\/2/ })).toHaveTextContent(
+    retired
+  );
+  expect(screen.getByRole('row', { name: /map\/3/ })).toHaveTextContent(
+    conflict
+  );
+  expect(screen.getByRole('row', { name: /map\/1/ })).not.toHaveTextContent(
+    'This Resource'
+  );
 });

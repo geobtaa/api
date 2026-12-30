@@ -56,7 +56,9 @@ export function Uploads({
   rid?: string;
   onChange: () => void;
 }) {
-  const [files, setFiles] = useState<{ file: File; key: string }[]>([]);
+  const [files, setFiles] = useState<
+    { file: File; key: string; error?: string }[]
+  >([]);
   const limitId = useId();
   const maxBytes = options.max_upload_bytes;
   const limitText =
@@ -66,7 +68,9 @@ export function Uploads({
   const picker = useRef<HTMLInputElement>(null);
   const dragDepth = useRef(0);
   const [dragging, setDragging] = useState(false);
-  const [sid, setSid] = useState(options.sets[0]?.set_id ?? '');
+  const [sid, setSid] = useState(
+    options.personal_inbox ? '' : (options.sets[0]?.set_id ?? '')
+  );
   const [kind, setKind] = useState('download');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
@@ -89,60 +93,83 @@ export function Uploads({
     );
   }
 
+  async function uploadOne(file: File, key: string, signal: AbortSignal) {
+    setStatus('Checking ' + file.name);
+    const sum = await checksum(file, signal);
+    const { form } = await mutate<{ form: Form | null }>(
+      '/uploads',
+      {
+        filename: file.name,
+        ...(rid ? { resource_id: rid } : { set_id: sid || null }),
+        byte_count: file.size,
+        sha256: sum,
+      },
+      'POST',
+      key,
+      signal
+    );
+    if (form)
+      await transfer(form, file, signal, (p) =>
+        setStatus(file.name + ' · ' + p + '% uploaded')
+      );
+    setStatus('Verifying ' + file.name);
+    let asset: Asset | null;
+    do {
+      signal.throwIfAborted();
+      asset = await mutate<Asset | null>(
+        '/uploads/' + key + '/verify',
+        {},
+        'POST',
+        undefined,
+        signal
+      );
+      if (!asset) await new Promise((resolve) => setTimeout(resolve, 3000));
+    } while (!asset);
+    if (rid && asset.resource_id !== rid)
+      await mutate(
+        '/' + key,
+        {
+          revision: asset.revision,
+          resource_id: rid,
+          title: asset.title,
+          reference_type: kind,
+        },
+        'PATCH',
+        undefined,
+        signal
+      );
+  }
+
   async function submit() {
+    let failed = 0;
+    setFiles((current) => current.map(({ file, key }) => ({ file, key })));
     const abort = new AbortController();
     controller.current = abort;
     setBusy(true);
     try {
       for (const { file, key } of files) {
-        setStatus('Checking ' + file.name);
-        const sum = await checksum(file, abort.signal);
-        const { form } = await mutate<{ form: Form | null }>(
-          '/uploads',
-          {
-            filename: file.name,
-            ...(rid ? { resource_id: rid } : { set_id: sid }),
-            byte_count: file.size,
-            sha256: sum,
-          },
-          'POST',
-          key,
-          abort.signal
-        );
-        if (form)
-          await transfer(form, file, abort.signal, (p) =>
-            setStatus(file.name + ' · ' + p + '% uploaded')
+        try {
+          await uploadOne(file, key, abort.signal);
+        } catch (error) {
+          if (abort.signal.aborted) throw error;
+          failed++;
+          setFiles((rest) =>
+            rest.map((item) =>
+              item.key === key ? { ...item, error: errorMessage(error) } : item
+            )
           );
-        setStatus('Verifying ' + file.name);
-        let asset: Asset | null;
-        do {
-          abort.signal.throwIfAborted();
-          asset = await mutate<Asset | null>(
-            '/uploads/' + key + '/verify',
-            {},
-            'POST',
-            undefined,
-            abort.signal
-          );
-          if (!asset) await new Promise((resolve) => setTimeout(resolve, 3000));
-        } while (!asset);
-        if (rid && asset.resource_id !== rid)
-          await mutate(
-            '/' + key,
-            {
-              revision: asset.revision,
-              resource_id: rid,
-              title: asset.title,
-              reference_type: kind,
-            },
-            'PATCH',
-            undefined,
-            abort.signal
-          );
+          continue;
+        }
         setFiles((rest) => rest.filter((item) => item.key !== key));
         onChange();
       }
-      setStatus(rid ? 'Files attached.' : 'Files added to the inbox.');
+      setStatus(
+        failed
+          ? `${files.length - failed} of ${files.length} uploaded. Review the remaining files and retry.`
+          : rid
+            ? 'Files attached.'
+            : 'Files added to the inbox.'
+      );
     } catch (e) {
       setStatus(
         abort.signal.aborted
@@ -166,12 +193,15 @@ export function Uploads({
           <p className="asset-upload-destination">
             {rid
               ? 'Files will be attached to this Resource.'
-              : 'Files go to your private inbox. You can attach them to a Resource later.'}
+              : sid && options.personal_inbox
+                ? 'Staff with access to the selected Set can see these files.'
+                : 'Files go to your private inbox. You can attach them to a Resource later.'}
           </p>
-          {!rid && options.sets.length > 1 && (
+          {!rid && options.sets.length > (options.personal_inbox ? 0 : 1) && (
             <label className={ui.field}>
               Private inbox
               <select value={sid} onChange={(e) => setSid(e.target.value)}>
+                {options.personal_inbox && <option value="">My inbox</option>}
                 {options.sets.map((s) => (
                   <option key={s.set_id} value={s.set_id}>
                     {s.title}
@@ -255,9 +285,12 @@ export function Uploads({
           </div>
           {files.length > 0 && (
             <ul className="asset-selection" aria-label="Selected files">
-              {files.map(({ file, key }) => (
+              {files.map(({ file, key, error }) => (
                 <li key={key}>
-                  <span>{file.name}</span>
+                  <span>
+                    {file.name}
+                    {error && <small role="alert"> — {error}</small>}
+                  </span>
                   <small>{fileSize(file.size)}</small>
                   <button
                     type="button"
@@ -292,7 +325,10 @@ export function Uploads({
             </button>
           ) : (
             files.length > 0 && (
-              <button className={ui.primary} disabled={!rid && !sid}>
+              <button
+                className={ui.primary}
+                disabled={!rid && !sid && !options.personal_inbox}
+              >
                 Upload {files.length === 1 ? '1 file' : `${files.length} files`}
               </button>
             )

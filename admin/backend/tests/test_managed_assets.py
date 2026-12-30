@@ -64,7 +64,6 @@ async def test_inbox_manifest_retry_and_same_name_download(
         filename="same.txt", byte_count=len(north), sha256=hashlib.sha256(north).hexdigest()
     )
     for destination, expected in [
-        ({}, 422),
         ({"resource_id": "missing"}, 404),
         ({**resource_destination, "set_id": "wrong"}, 422),
     ]:
@@ -174,9 +173,71 @@ async def test_inbox_manifest_retry_and_same_name_download(
     response = await client.get(public, follow_redirects=False)
     assert response.status_code == 307
     assert requests.get(response.headers["location"], timeout=5).content == north
+    origin = {"Origin": "https://web.geolibre.app"}
+    reader = public + ".pmtiles"
+    preflight = {
+        **origin,
+        "Access-Control-Request-Method": "GET",
+        "Access-Control-Request-Headers": "Range",
+    }
+    assert (await client.options(reader, headers=preflight)).status_code == 200
+    assert (await client.options(BASE, headers=preflight)).status_code == 400
+    head = await client.head(reader, headers=origin)
+    assert head.status_code == 200
+    assert head.headers["content-length"] == str(len(north))
+    assert not head.content
+    for suffix in [".geojson", ".tif", ".parquet", ".pmtiles"]:
+        data = await client.get(public + suffix, headers=origin)
+        assert data.status_code == 200
+        assert data.content == north
+        assert data.headers["access-control-allow-origin"] == origin["Origin"]
+        assert "access-control-allow-credentials" not in data.headers
+    cross = await client.get(
+        reader, headers={**origin, "Range": "bytes=1-4"}, follow_redirects=True
+    )
+    assert cross.status_code == 206
+    assert cross.content == north[1:5]
+    assert [r.status_code for r in cross.history] == [307]
+    for leg in [*cross.history, cross]:
+        assert leg.headers["access-control-allow-origin"] == origin["Origin"]
+        assert "Content-Range" in leg.headers["access-control-expose-headers"]
+    assert (await client.get(public + ".html", headers=origin)).status_code == 422
+    for interval, start, end in [
+        ("0-16383", 0, len(north)),
+        ("1-4", 1, 5),
+        ("5-", 5, len(north)),
+        ("-5", len(north) - 5, len(north)),
+    ]:
+        redirect = await client.get(
+            public, headers={"Range": f"bytes={interval}"}, follow_redirects=False
+        )
+        assert redirect.status_code == 307
+        assert redirect.headers["location"] == f"./{keys[0]}/bytes/{start}-{end - 1}"
+        # Safari can omit the header after a redirect. The target still serves only this slice.
+        target = public + f"/bytes/{start}-{end - 1}"
+        partial = await client.get(target)
+        assert partial.status_code == 206
+        assert partial.content == north[start:end]
+        assert partial.headers["content-length"] == str(end - start)
+        assert partial.headers["accept-ranges"] == "bytes"
+        assert partial.headers["content-range"] == f"bytes {start}-{end - 1}/{len(north)}"
+        assert partial.headers["content-type"] == "application/octet-stream"
+        assert partial.headers["content-disposition"].startswith("attachment")
+    followed = await client.get(public, headers={"Range": "bytes=2-5"}, follow_redirects=True)
+    assert followed.status_code == 206
+    assert followed.content == north[2:6]
+    assert (await client.get(public + "/bytes/100-200")).status_code == 416
+    for invalid in ["bytes=55-", "bytes=-0", "bytes=4-2", "bytes=0-1,4-5", "bytes=-"]:
+        unsatisfied = await client.get(public, headers={"Range": invalid})
+        assert unsatisfied.status_code == 416
+        assert unsatisfied.headers["content-range"] == f"bytes */{len(north)}"
     async with database_engine.begin() as conn:
         await conn.execute(update(resources).values(dct_accessRights_s="Restricted"))
     assert (await client.get(public)).status_code == 404
+    assert (await client.get(public, headers={"Range": "bytes=0-1"})).status_code == 404
+    assert (await client.get(target)).status_code == 404
+    assert (await client.get(reader, headers=origin)).status_code == 404
+    assert (await client.head(reader, headers=origin)).status_code == 404
     async with database_engine.begin() as conn:
         await conn.execute(update(resources).values(dct_accessRights_s="Public"))
     actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
@@ -185,6 +246,10 @@ async def test_inbox_manifest_retry_and_same_name_download(
         await client.patch(BASE + "/" + str(keys[0]), json=cmd, headers=headers())
     ).status_code == 200
     assert (await client.get(public)).status_code == 404
+    assert (await client.get(public, headers={"Range": "bytes=0-1"})).status_code == 404
+    assert (await client.get(target)).status_code == 404
+    assert (await client.get(reader, headers=origin)).status_code == 404
+    assert (await client.head(reader, headers=origin)).status_code == 404
     await cleanup.purge_removed(database_engine, 1)
     assert requests.get(north_url, timeout=5).content == north
     await cleanup.purge_removed(database_engine, 0)
@@ -457,8 +522,10 @@ async def test_manifest_rechecks_versions_and_retries_unsuccessful_rows(
             )
 
     original = header + first + second
-    assert not (await pre(header + first + first))["valid"]
-    assert not (await pre(original.replace(",other,", ",unknown,")))["valid"]
+    duplicate = await pre(header + first + first)
+    assert duplicate["valid"] and duplicate["rows"][1]["errors"]
+    mixed = await pre(original.replace(",other,", ",unknown,"))
+    assert mixed["valid"] and mixed["rows"][1]["errors"]
     plan = await pre(original)
     await change()
     assert (await confirm(original, plan)).status_code == 409
@@ -469,8 +536,9 @@ async def test_manifest_rechecks_versions_and_retries_unsuccessful_rows(
     batch_url = BASE + "/manifests/" + result.json()["batch_id"]
     rows = (await client.get(batch_url)).json()["rows"]
     assert [r["disposition"] for r in rows] == ["applied", "conflicted"]
-    assert (await client.get(batch_url, params={"download": True})).status_code == 404
-    assert not (await pre(original))["valid"]
+    assert (await client.get(batch_url, params={"download": True})).status_code == 200
+    remaining = await pre(original)
+    assert remaining["valid"] and remaining["rows"][0]["errors"]
     retry = header + second
     assert (await confirm(retry, await pre(retry))).status_code == 200
     job = await worker.claim(database_engine)
@@ -590,3 +658,78 @@ async def test_reservation_retry_and_expiry_use_original_prefix(api, database_en
         f"pilot/first/originals/{key}/{checksum}",
         f"pilot/first/previews/{key}/{checksum}.png",
     ]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("destination", ["personal", "standalone", "deleted", "retired"])
+async def test_staff_upload_without_active_set(
+    api, database_engine, monkeypatch, asset_bucket, destination
+):
+    from app.identity.local_schemas import CATALOG_EDITOR_PERMISSIONS
+
+    client, actors, scope, _ = await seed(api)
+    actor = replace(actors[0], permissions=CATALOG_EDITOR_PERMISSIONS)
+    actors[0] = actor
+    monkeypatch.setenv("ASSET_WRITE_SETS", "obsolete")
+    monkeypatch.setenv("ASSET_MAX_BYTES", "65536")
+    monkeypatch.setenv("ASSET_DELIVERY_BASE", "https://example.test/api/v1/asset-files")
+    async with database_engine.begin() as conn:
+        if destination == "retired":
+            await conn.execute(text("UPDATE sets SET status='retired'"))
+        else:
+            await conn.execute(text("UPDATE sets SET deleted_at=now()"))
+        if destination in ("personal", "standalone"):
+            await conn.execute(text("UPDATE resources SET set_id=NULL"))
+        await conn.execute(
+            text("""UPDATE resources SET gbl_suppressed_b=true,
+                                 publication_state='unpublished'""")
+        )
+    rid = {"resource_id": "editor/test"}
+    options = (await client.get(BASE + "/options")).json()
+    assert options["personal_inbox"]
+    assert (await client.get(BASE + "/options", params=rid)).json()["can_attach"]
+    data = b"Verified staff file.\n"
+    key = uuid4()
+    file = dict(filename="test.txt", byte_count=len(data), sha256=hashlib.sha256(data).hexdigest())
+    upload = file if destination == "personal" else file | rid
+    if destination in ("retired", "deleted"):
+        actors[0] = replace(actor, set_ids=frozenset({"other"}))
+        restricted = (await client.get(BASE + "/options", params=rid)).json()
+        assert not restricted["can_attach"]
+        assert not restricted["sets"] and not restricted["deleted_inbox_set_ids"]
+        for target in (rid, {"set_id": scope["set_id"]}):
+            res = await client.post(BASE + "/uploads", headers=headers(), json=file | target)
+            assert res.status_code == 404
+        actors[0] = actor
+    res = await client.post(BASE + "/uploads", json=upload, headers=headers(key))
+    assert res.status_code == 200, res.text
+    form = res.json()["form"]
+    assert (
+        requests.post(
+            form["url"], data=form["fields"], files={"file": ("test.txt", data)}, timeout=5
+        ).status_code
+        == 204
+    )
+    verify = f"{BASE}/uploads/{key}/verify"
+    assert (await client.post(verify, headers=headers())).status_code == 202
+    assert (await client.post(verify, headers=headers())).json()["asset_id"] == str(key)
+    path = f"{BASE}/{key}"
+    if destination in ("personal", "standalone"):
+        actors[0] = replace(actor, actor_id="second-editor")
+        assert (await client.get(BASE)).json()["total"] == 0
+        assert (await client.get(path + "/file")).status_code == 404
+        actors[0] = actor
+    edit = dict(title="New file", revision=1, reference_type="download")
+    res = await client.patch(path, json=edit | rid, headers=headers())
+    assert res.status_code == 200, res.text
+    assert (await client.get(BASE, params=rid)).json()["total"] == 1
+    res = await client.patch(path, json=edit | {"revision": 2}, headers=headers())
+    assert res.status_code == 200, res.text
+    assert (await client.get(BASE, params={"inbox": True})).json()["total"] == 1
+    monkeypatch.delenv("ASSET_WRITE_SETS")
+    options = (await client.get(BASE + "/options", params=rid)).json()
+    assert options["can_attach"] and options["personal_inbox"]
+    actors[0] = replace(actor, permissions=actor.permissions - {"assets:manage"})
+    assert (
+        await client.post(BASE + "/uploads", json=file | rid, headers=headers())
+    ).status_code == 403

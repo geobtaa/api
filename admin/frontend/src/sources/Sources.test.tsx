@@ -276,7 +276,9 @@ it('preserves invalid create fields, focuses the summary and safely retries an u
     return ok({ ...item, title: 'New Source' });
   });
   await screen.findByLabelText('Title (required)');
-  expect(screen.getByRole('heading', { name: 'Create Source' })).toHaveFocus();
+  await waitFor(() =>
+    expect(screen.getByRole('heading', { name: 'Create Source' })).toHaveFocus()
+  );
   expect(screen.queryByLabelText(/Source ID/)).not.toBeInTheDocument();
   expect(screen.getByLabelText('Status (required)')).toHaveValue('active');
   input('BTAA contributor', 'Indiana University');
@@ -284,7 +286,7 @@ it('preserves invalid create fields, focuses the summary and safely retries an u
   input('Geographic scope', 'Madison, WI\nGreat Lakes');
   input('Description', 'Draft description');
   click('Save Source');
-  expect(await screen.findByRole('alert')).toHaveFocus();
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveFocus());
   expect(screen.getByLabelText('Title (required)')).toHaveAttribute(
     'aria-invalid',
     'true'

@@ -7,10 +7,10 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import func, insert, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.exc import IntegrityError
 
 from app.activity import activity
 from app.auth import Actor
+from app.catalog_ids import generate_catalog_id, insert_catalog_record
 from app.domain import DomainError
 from app.identity.actors import actor_identity
 from app.sources.models import commands, sources
@@ -175,24 +175,18 @@ async def mutate(
         if replay is not None:
             return replay
         if previous is None:
-            source_id = (
-                command.source_id if isinstance(command, InventorySourceCreate) else uuid4().hex
+            generated = not isinstance(command, InventorySourceCreate)
+            source_id = await insert_catalog_record(
+                connection,
+                sources.c.source_id,
+                generated=generated,
+                source_id=generate_catalog_id() if generated else command.source_id,
+                **command.model_dump(exclude={"source_id"}),
+                created_by_actor_id=actor_id,
+                updated_by_actor_id=actor_id,
             )
-            try:
-                await connection.execute(
-                    insert(sources).values(
-                        source_id=source_id,
-                        **command.model_dump(exclude={"source_id"}),
-                        created_by_actor_id=actor_id,
-                        updated_by_actor_id=actor_id,
-                    )
-                )
-            except IntegrityError as exc:
-                if getattr(exc.orig, "sqlstate", None) == "23505":
-                    raise SourceError(
-                        409, "duplicate_source_id", "Source ID already exists"
-                    ) from exc
-                raise
+            if source_id is None:
+                raise SourceError(409, "duplicate_source_id", "Source ID already exists")
         else:
             values = dict(payload)
             expected = values.pop("lock_version")

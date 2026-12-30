@@ -42,10 +42,10 @@ async def test_visible_requires_current_detail_search_and_index(monkeypatch):
         transport=httpx.MockTransport(response),
     ) as client:
         es.get.return_value = {"_source": {"lock_version": 2}}
-        assert not await projector.visible(client, "record", 3, published=True, searchable=True)
+        assert not await projector.visible(client, "record", 3, accessible=True, listed=True)
         es.get.return_value = {"_source": {"lock_version": 3}}
-        assert await projector.visible(client, "record", 3, published=True, searchable=True)
-        assert not await projector.visible(client, "record", 4, published=True, searchable=True)
+        assert await projector.visible(client, "record", 3, accessible=True, listed=True)
+        assert not await projector.visible(client, "record", 4, accessible=True, listed=True)
 
 
 @pytest.mark.asyncio

@@ -3,11 +3,16 @@
 The application consumes a source-built prerelease of
 [geobtaa/ogm-viewer](https://github.com/geobtaa/ogm-viewer/tree/feature/viewer-integration),
 based on upstream v1.8.0. The dependency key remains `ogm-viewer`; the tarball
-contains `@geobtaa/ogm-viewer` version `1.8.0-btaa.1`. `package.json` names an
+contains `@geobtaa/ogm-viewer` version `1.8.0-btaa.2`. `package.json` names an
 exact release asset URL and `package-lock.json` pins its integrity.
 `fork-build.json` inside the installed package identifies its source commit,
 upstream baseline, build Node version, and lockfile hash. No upstream PRs have
 been opened for this work.
+
+Feature popups suppress the scroll shadows when the attribute table fits within
+one CSS pixel. This keeps the last row readable at fractional Safari page zoom
+while preserving scroll cues for longer tables. See [viewer PR #8](https://github.com/geobtaa/ogm-viewer/pull/8)
+and [Web Awesome #3158](https://github.com/shoelace-style/webawesome/issues/3158).
 
 The fork retains support for comma-separated resource bounding boxes, fixing the
 initial map extent for records such as `cugir-007910`. The fork includes a WMS
@@ -17,6 +22,12 @@ UW–Madison Image API records use an encoded slash (`%2F`) in the identifier.
 When the publisher's `info.json` expands that slash, the viewer keeps the
 requested encoding for image tiles and Downloads links. See
 [viewer issue #3](https://github.com/geobtaa/ogm-viewer/issues/3) for a live example.
+
+The public Resource page and standalone viewer use the same preview references.
+They accept a URL, a labeled link, or a list of links. The viewer receives
+the first usable URL for each single-link protocol. WMS and WMTS also need
+a layer identifier. Downloads retain their labels and order. The adapter
+leaves the stored record unchanged.
 
 Records with multiple PMTiles archives show one preview tab per archive, in metadata order. See [viewer issue #7](https://github.com/geobtaa/ogm-viewer/issues/7).
 

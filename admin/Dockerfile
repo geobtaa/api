@@ -8,6 +8,7 @@ COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
 ARG VITE_ADMIN_BASE=/
+ARG VITE_GEOPORTAL_BASE_URL
 RUN VITE_ADMIN_BASE="$VITE_ADMIN_BASE" npm run build
 
 FROM python:3.14.7-slim AS python-base

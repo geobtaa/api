@@ -2,17 +2,19 @@ import csv
 import io
 import json
 from dataclasses import replace
+from datetime import datetime
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import func, select, text
-from test_managing_sets import EDITOR, headers
+from test_managing_sets import headers
 from test_resource_editor import seed
 from test_resources import BASE
 from test_resources import api as resource_api
 
-from app.resources import csv_format
+from app.resources.csv_format import spreadsheet_date
 from app.resources.csv_io import CsvRequest, columns, parse
+from app.resources.csv_schema import validate_export
 from app.resources.models import resources
 from app.sets.models import commands
 from app.url_ids import encode_id
@@ -29,41 +31,11 @@ def document(header, *rows):
     return out.getvalue()
 
 
-async def resource_upload(client, source, mode):
-    """Build full CSV fixtures by overlaying test cells on the current export."""
-    reader = csv.reader(io.StringIO(source))
-    header = next(reader)
-    names = [csv_format.field_name(name) for name in header]
-    missing = [name for name in columns(EDITOR) if name not in names]
-    if not missing:
-        return source
-    existing = {}
-    if mode != "create":
-        exported = await client.get(BASE + "/csv/export")
-        assert exported.status_code == 200, exported.text
-        existing = {row["id"]: row for row in csv.DictReader(io.StringIO(exported.text))}
-    out = io.StringIO(newline="")
-    writer = csv.writer(out)
-    writer.writerow([*header, *missing])
-    for cells in reader:
-        supplied = dict(zip(names, cells, strict=True))
-        original = existing.get(supplied["id"], {})
-        appended = [
-            ""
-            if name in {"set_id", "source_id", "lock_version", "_csv_encoding"}
-            or supplied.get(name + "__clear") == "true"
-            else original.get(name, "")
-            for name in missing
-        ]
-        writer.writerow([*cells, *appended])
-    return out.getvalue()
-
-
 async def preview(client, scope, source, mode="update"):
     payload = {
         "set_id": scope["set_id"],
         "mode": mode,
-        "csv": await resource_upload(client, source, mode),
+        "csv": source,
     }
     response = await client.post(BASE + "/csv/preview", headers=headers(), json=payload)
     assert response.status_code == 200, response.text
@@ -79,21 +51,35 @@ async def test_csv_round_trip_selective_updates_and_retry(api, database_engine):
     exported = await client.get(BASE + "/csv/export", params={"set_id": scope["set_id"]})
     assert exported.status_code == 200 and "attachment" in exported.headers["content-disposition"]
     rows = list(csv.DictReader(io.StringIO(exported.text)))
-    assert len(rows) == 1 and rows[0]["id"] == "editor/test"
-    assert rows[0]["dct_description_sm"] == '["One", "Two"]'
+    assert len(rows) == 1 and rows[0]["ID"] == "editor/test"
+    assert rows[0]["Description"] == "One|Two"
+    assert rows[0]["Index Year"] == "1900"
+    assert rows[0]["Title"] == "Original title"
+    assert "dct_title_s" not in rows[0] and "Distributions" not in rows[0]
+    template = await client.get(BASE + "/csv/template")
+    assert validate_export(io.StringIO(template.text)) == 0
+    assert validate_export(io.StringIO(exported.text)) == 1
+    assert next(csv.reader(io.StringIO(template.text))) == list(rows[0])
     body, plan = await preview(client, scope, exported.text)
     assert plan["items"][0]["outcome"] == "unchanged"
+    assert plan["field_labels"]["dct_title_s"] == "Title"
+
+    technical = await client.get(BASE + "/csv/export", params={"format": "technical"})
+    (legacy,) = csv.DictReader(io.StringIO(technical.text))
+    assert legacy["dct_description_sm"] == '["One", "Two"]'
+    _, unchanged = await preview(client, scope, technical.text)
+    assert unchanged["items"][0]["outcome"] == "unchanged"
+
     source = document(
         [
             "id",
-            "lock_version",
             "schema_provider_s",
             "schema_provider_s__clear",
             "dct_description_sm",
             "gbl_indexYear_im",
             "gbl_georeferenced_b",
         ],
-        ["editor/test", "1", "", "true", "[]", "[0]", "false"],
+        ["editor/test", "", "true", "[]", "[0]", "false"],
     )
     body, plan = await preview(client, scope, source)
     assert plan["ready"] == 1
@@ -133,7 +119,12 @@ async def test_csv_round_trip_selective_updates_and_retry(api, database_engine):
         (["dct_description_sm"], ["null"], "invalid"),
         (["dct_description_sm"], ["bad JSON"], "invalid"),
         (["gbl_georeferenced_b"], ["0"], "invalid"),
-        (["dct_title_s__clear"], ["true"], "invalid"),
+        (["gbl_georeferenced_b"], ["TRUE"], "update"),
+        (["gbl_suppressed_b"], ["FALSE"], "update"),
+        (["dct_title_s__clear"], ["TRUE"], "update"),
+        (["b1g_dateAccessioned_dt"], ["12/1/2026"], "update"),
+        (["b1g_dateAccessioned_dt"], ["13/1/2026"], "invalid"),
+        (["dct_title_s__clear"], ["true"], "update"),
         (
             ["distributions"],
             ['[{"distribution_type_id":999,"url":"https://example.org"}]'],
@@ -149,9 +140,7 @@ async def test_csv_round_trip_selective_updates_and_retry(api, database_engine):
 )
 async def test_csv_cell_semantics(api, columns, values, expected):
     client, _, scope, _ = await seed(api)
-    _, plan = await preview(
-        client, scope, document(["id", "lock_version", *columns], ["editor/test", "1", *values])
-    )
+    _, plan = await preview(client, scope, document(["id", *columns], ["editor/test", *values]))
     assert plan["items"][0]["outcome"] == expected, plan
 
 
@@ -160,21 +149,21 @@ async def test_csv_create_validation_export_scope_and_formula_encoding(api):
     source = document(
         ["id", "dct_title_s", "dct_description_sm", "distributions"],
         [
-            "=formula",
+            "-formula",
             "=1+1",
             '["Unicode café, comma\\nline"]',
             '[{"distribution_type_id":7,"url":"https://example.org/file","label":"File"}]',
         ],
         ["editor/test", "Existing", "", ""],
-        ["invalid", "", "", ""],
+        ["invalid", "", "bad array", ""],
     )
     body, plan = await preview(client, scope, source, "create")
     assert [row["outcome"] for row in plan["items"]] == ["create", "skipped", "invalid"]
     response = await client.post(BASE + "/csv/import", headers=headers(), json=body)
     assert response.status_code == 200, response.text
-    exported = await client.get(BASE + "/csv/export", params={"q": "=formula"})
+    exported = await client.get(BASE + "/csv/export", params={"q": "-formula"})
     rows = list(csv.DictReader(io.StringIO(exported.text)))
-    assert rows[0]["id"] == "'=formula" and rows[0]["dct_title_s"] == "'=1+1"
+    assert rows[0]["ID"] == "'-formula" and rows[0]["Title"] == "'=1+1"
     _, plan = await preview(client, scope, exported.text)
     assert plan["items"][0]["outcome"] == "unchanged"
     selected = await client.get(BASE + "/csv/export", params={"ids": "editor/test"})
@@ -244,7 +233,7 @@ async def test_csv_stale_permissions_invalid_structure_and_rollback(api, databas
         await client.post(BASE + "/csv/import", headers=headers(), json=body)
     ).status_code == 409
     _, plan = await preview(client, scope, source)
-    assert plan["items"][0]["outcome"] == "conflict"
+    assert plan["items"][0]["outcome"] == "unchanged"
     for invalid in ["", "id,id\na,a", "id,unknown\na,b", "title\nx", 'id\n"unterminated']:
         result = await client.post(
             BASE + "/csv/preview",
@@ -254,6 +243,57 @@ async def test_csv_stale_permissions_invalid_structure_and_rollback(api, databas
         assert result.status_code == 422
     template = await client.get(BASE + "/csv/template")
     assert "__clear" not in template.text
+    for path in ("template", "export", "crosswalk"):
+        for fmt in ("labels", "technical"):
+            result = await client.get(BASE + "/csv/" + path, params={"format": fmt})
+            assert result.status_code == 200
+            assert "Lock Version" not in result.text and "lock_version" not in result.text
+    for path in ("template", "export"):
+        retired = await client.get(BASE + "/csv/" + path, params={"format": "geomg"})
+        assert retired.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "name,value,stored,expected",
+    [
+        ("b1g_dateAccessioned_dt", "12/1/2026", None, "2026-12-01T00:00:00"),
+        ("b1g_dateRetired_dt", "12/1/26 0:00", None, "2026-12-01T00:00:00"),
+        ("b1g_dateRetired_dt", "2026-12-01", None, "2026-12-01"),
+        (
+            "b1g_dateAccessioned_dt",
+            "12/1/2026 16:05",
+            datetime(2026, 12, 1, 16, 5, 33),
+            "2026-12-01T16:05:33",
+        ),
+        ("dct_issued_s", "3/15/2021", None, "2021-03-15"),
+        ("dct_issued_s", "3/15/2021", "3/15/2021", "3/15/2021"),
+        ("dct_issued_s", "3/15/21", "1921-03-15", "1921-03-15"),
+        ("dct_issued_s", "3/15/21", None, "3/15/21"),
+        ("dct_issued_s", "31/3/2021", None, "31/3/2021"),
+        ("dct_issued_s", "1921", None, "1921"),
+    ],
+)
+def test_spreadsheet_dates(name, value, stored, expected):
+    assert spreadsheet_date(name, value, stored) == expected
+
+
+async def test_spreadsheet_resave_applies_dates_and_booleans_once(api):
+    client, _, scope, _ = await seed(api)
+    names = ["gbl_georeferenced_b", "b1g_dateAccessioned_dt", "dct_issued_s"]
+    source = document(["id", *names], ["editor/test", "TRUE", "12/1/2026 0:00", "3/15/2021"])
+    body, plan = await preview(client, scope, source)
+    assert plan["ready"] == 1, plan
+    response = await client.post(BASE + "/csv/import", headers=headers(uuid4()), json=body)
+    assert response.status_code == 200, response.text
+    exported = await client.get(BASE + "/csv/export", params={"q": "editor/test"})
+    row = next(r for r in csv.DictReader(io.StringIO(exported.text)) if r["ID"] == "editor/test")
+    assert [row[name] for name in ["Georeferenced", "Date Accessioned", "Date Issued"]] == [
+        "true",
+        "2026-12-01 00:00:00",
+        "2021-03-15",
+    ]
+    _, again = await preview(client, scope, source)
+    assert again["items"][0]["outcome"] == "unchanged", again
 
 
 def test_csv_parser_bounds_and_row_failures():
@@ -267,7 +307,7 @@ def test_csv_parser_bounds_and_row_failures():
     header = columns(EDITOR)
 
     def row(identifier, title):
-        values = {"id": identifier, "dct_title_s": title}
+        values = {"ID": identifier, "Title": title}
         return [values.get(name, "") for name in header]
 
     source = document(header, row("a", "x"), row("a", "y"), ["b"], row(" ", "z"))
@@ -338,7 +378,7 @@ async def test_stream_export_crosses_chunks_and_preserves_distribution_order(api
         ).status_code == 200
     exported = await client.get(BASE + "/csv/export", params={"q": "Stream record"})
     rows = list(csv.DictReader(io.StringIO(exported.text)))
-    assert len(rows) == 102 and len({row["id"] for row in rows}) == 102
+    assert len(rows) == 102 and len({row["ID"] for row in rows}) == 102
 
     links = [
         {"distribution_type_id": kind, "url": f"https://example.org/{i}", "label": None}
@@ -403,9 +443,9 @@ async def test_ten_thousand_row_create_update_export(api, database_engine):
 
     # Warm each path, then compare repeated complete exports of identical rows.
     async def collect_copy():
-        return b"".join(
-            [part async for part in csv_io.export(database_engine, original_actor, q="large-")]
-        )
+        async with database_engine.connect() as connection:
+            chunks = await csv_io.export(connection, original_actor, q="large-")
+            return b"".join([part async for part in chunks])
 
     async def collect_legacy():
         return "".join(
@@ -421,14 +461,11 @@ async def test_ten_thousand_row_create_update_export(api, database_engine):
     print("EXPORT_BENCHMARK " + json.dumps(timings))
     exported = await client.get(BASE + "/csv/export", params={"q": "large-"})
     rows = list(csv.DictReader(io.StringIO(exported.text)))
-    assert len(rows) == 10_000 and all(row["lock_version"] == "2" for row in rows)
-    assert all(row["schema_provider_s"] == "Updated provider" for row in rows)
-    friendly = await client.get(BASE + "/csv/export", params={"q": "large-", "format": "geomg"})
-    friendly_rows = list(csv.DictReader(io.StringIO(friendly.text)))
-    assert len(friendly_rows) == 10_000
-    assert all(row["Provider"] == "Updated provider" for row in friendly_rows)
-    _, friendly_plan = await preview(client, scope, friendly.text)
-    assert all(row["outcome"] == "unchanged" for row in friendly_plan["items"])
+    assert validate_export(io.StringIO(exported.text)) == 10_000
+    assert len(rows) == 10_000 and "lock_version" not in rows[0]
+    assert all(row["Institutional Holdings"] == "Updated provider" for row in rows)
+    _, plan = await preview(client, scope, exported.text)
+    assert all(row["outcome"] == "unchanged" for row in plan["items"])
     from app.resources import copy_export
 
     filters = {
@@ -440,7 +477,7 @@ async def test_ten_thousand_row_create_update_export(api, database_engine):
         BASE + "/csv/export", params={"q": "large-", "filters": json.dumps(filters)}
     )
     elapsed_export = time.monotonic() - started_export
-    assert {row["id"] for row in csv.DictReader(io.StringIO(exported.text))} == {
+    assert {row["ID"] for row in csv.DictReader(io.StringIO(exported.text))} == {
         f"large-{i:05}" for i in range(1, 10_000, 2)
     }
     result = (await client.get(BASE, params={"q": "large-", "filters": json.dumps(filters)})).json()
@@ -489,7 +526,9 @@ def test_row_iterator_preserves_csv_rules_without_reading_ahead():
     consumed = []
 
     more_columns = [
-        name for name in columns(EDITOR) if name not in {"id", "lock_version", "dct_title_s"}
+        name
+        for name in columns(EDITOR, "technical")
+        if name not in {"id", "lock_version", "dct_title_s"}
     ]
     empty_cells = "," * len(more_columns)
 

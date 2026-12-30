@@ -121,7 +121,7 @@ async def test_json_assertions_use_set_source_preserve_evidence_and_recheck_acce
 
 
 @pytest.mark.parametrize(
-    "format,source_header", [("technical", "source_id"), ("geomg", "Source ID")]
+    "format,source_header", [("technical", "source_id"), ("labels", "Source ID")]
 )
 async def test_csv_round_trip_assertions_and_invalid_clears(api, format, source_header):
     client, actors, scope, _ = await setup(api)
@@ -198,7 +198,7 @@ async def test_one_source_many_sets_keep_separate_scope_and_shared_source_filter
         page = (await client.get(BASE, params=params)).json()
         assert {row["id"] for row in page["items"]} == expected
         exported = await client.get(BASE + "/csv/export", params=params)
-        assert {row["id"] for row in csv.DictReader(io.StringIO(exported.text))} == expected
+        assert {row["ID"] for row in csv.DictReader(io.StringIO(exported.text))} == expected
         selected = await client.post(
             BASE + "/selections", headers=headers(), json={"filters": filters}
         )
@@ -316,3 +316,39 @@ async def test_legacy_migration_preserves_reviewed_source_evidence(database_engi
     with pytest.raises(DBAPIError, match="Cannot discard Resource Source"):
         async with database_engine.begin() as connection:
             await connection.run_sync(lambda sync: command.downgrade(alembic_config(sync), "0014"))
+
+
+@pytest.mark.parametrize("state", ["published", "unpublished"])
+async def test_reassignment_keeps_publication_refresh_on_current_version(
+    api, database_engine, state
+):
+    from app.resources.models import projection_requests
+
+    client, _, origin, record = await setup(api)
+    target = await create(client, source_id="Source_A")
+    path = BASE + "/" + encode_id(record["id"])
+    async with database_engine.begin() as conn:
+        await conn.execute(update(resources).values(publication_state=state))
+        assert (
+            await conn.scalar(
+                select(projection_requests.c.resource_version).where(
+                    projection_requests.c.resource_id == record["id"]
+                )
+            )
+            == 1
+        )
+    result = await client.put(
+        path + "/set",
+        headers=headers(),
+        json={
+            "source_set_id": origin["set_id"],
+            "target_set_id": target["set_id"],
+            "resource_version": 1,
+            "reason": "Correct managing Set",
+            "confirmed": True,
+        },
+    )
+    assert result.status_code == 200, result.text
+    detail = (await client.get(path)).json()
+    assert detail["publication_state"] == state
+    assert detail["lock_version"] == 2 and detail["projection_status"] == "pending"

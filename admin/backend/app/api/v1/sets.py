@@ -5,11 +5,14 @@ from pydantic import PlainValidator, ValidationError
 
 from app.api.dependencies import Database, RequestKey, mutation_header
 from app.auth import Actor, can_delete_catalog, require_permissions
+from app.resources import group_publication
 from app.sets import membership, service, state
 from app.sets.curation import ActivityType
 from app.sets.schemas import (
     LegacySetCreate,
     LegacySetUpdate,
+    PreRenameSetCreate,
+    PreRenameSetUpdate,
     SetActivityPage,
     SetBrowse,
     SetCreate,
@@ -43,6 +46,7 @@ async def contract(actor: Reader):
     """Current staff capabilities and server-owned form constraints; writes reauthorize."""
     service.authorize(actor)
     return {
+        "can_publish": group_publication.allowed(actor),
         "can_delete": can_delete_catalog(actor, "sets"),
         "create": actor.set_ids is None
         and {service.CREATE, service.SOURCE_USE}.issubset(actor.permissions),
@@ -50,6 +54,7 @@ async def contract(actor: Reader):
         "activity_types": get_args(ActivityType),
         "activity_read": service.HISTORY in actor.permissions,
         "workflow_read": "workflows:read" in actor.permissions,
+        "change_source": {service.UPDATE, service.SOURCE_USE}.issubset(actor.permissions),
         "representative_update": {service.UPDATE, "resources:read"}.issubset(actor.permissions),
         "fields": SetCreate.model_json_schema()["properties"],
         "states": ["active", "inactive"]
@@ -106,7 +111,9 @@ async def change_state(
     key: RequestKey,
     actor: Reader,
 ):
-    """Confirm a versioned change with a reason. Retirement and restoration need separate grants.
+    """Apply a versioned change with an optional note.
+
+    Retirement and restoration need separate grants.
 
     Retirement rejects unfinished Tasks. Restore to inactive, then explicitly activate.
     Activation and recurring Task creation commit atomically with state evidence and a receipt.
@@ -137,23 +144,29 @@ async def representative(
     )
 
 
-def replayable(current, legacy):
+def replayable(current, *legacy):
     """Publish the current write schema. Older bodies can only replay a receipt."""
 
     def parse(value):
         try:
             return current.model_validate(value)
         except ValidationError as original:
-            try:
-                return legacy.model_validate(value)
-            except ValidationError:
-                raise original from None
+            for schema in legacy:
+                try:
+                    return schema.model_validate(value)
+                except ValidationError:
+                    continue
+            raise original from None
 
     return PlainValidator(parse, json_schema_input_type=current)
 
 
-CreateBody = Annotated[SetCreate | LegacySetCreate, replayable(SetCreate, LegacySetCreate)]
-UpdateBody = Annotated[SetUpdate | LegacySetUpdate, replayable(SetUpdate, LegacySetUpdate)]
+CreateBody = Annotated[
+    SetCreate | LegacySetCreate, replayable(SetCreate, PreRenameSetCreate, LegacySetCreate)
+]
+UpdateBody = Annotated[
+    SetUpdate | LegacySetUpdate, replayable(SetUpdate, PreRenameSetUpdate, LegacySetUpdate)
+]
 
 
 @router.post(
@@ -211,7 +224,7 @@ async def edit(
     Null clears endpoint_url or workflow_catalog_id. Empty strings clear optional text.
     An empty array clears tags. Omitted fields are preserved.
     Retry the identical request and Idempotency-Key after an uncertain result.
-    State changes use PUT /{set_id}/state; retired Sets cannot be edited.
+    Editing metadata leaves retired Sets retired. Use PUT /{set_id}/state for transitions.
     """
     return await service.mutate(
         database, actor, command, key, request.app.state.settings.app_version, set_id
@@ -233,3 +246,33 @@ async def history(
 ):
     """Read staff-only Set evidence, ordered by occurrence time and ID descending."""
     return await service.history(database, actor, set_id, offset, limit)
+
+
+@router.get(
+    "/{set_id}/publication",
+    response_model=group_publication.PublicationSummary,
+    operation_id="sets_publication_summary",
+    summary="Count Set Resources by publication state",
+)
+async def publication_summary(set_id: SetID, actor: Reader, database: Database):
+    return await group_publication.preview(database, actor, "sets", set_id)
+
+
+@router.put(
+    "/{set_id}/publication",
+    response_model=group_publication.GroupPublicationResult,
+    dependencies=[Depends(mutation_header)],
+    operation_id="sets_change_publication",
+    summary="Change publication for eligible Resources in a Set",
+)
+async def change_group_publication(
+    set_id: SetID,
+    command: group_publication.GroupPublicationChange,
+    request: Request,
+    database: Database,
+    key: RequestKey,
+    actor: Reader,
+):
+    return await group_publication.change(
+        database, actor, "sets", set_id, command, key, request.app.state.settings.app_version
+    )

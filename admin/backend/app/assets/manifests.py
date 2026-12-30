@@ -1,4 +1,4 @@
-"""Preflight all manifest rows together, then execute Set-scoped durable jobs."""
+"""Preview each attachment and queue eligible rows, grouped by optional managing Set."""
 
 import csv
 import io
@@ -6,14 +6,16 @@ import json
 import os
 from uuid import UUID, uuid4
 
-from sqlalchemy import insert, text, update
+from sqlalchemy import insert, select, text, update
 
 from app.assets import service
 from app.domain import DomainError
 from app.identity.actors import actor_identity
 from app.jobs.models import items, jobs
-from app.jobs.service import REQUIRED
+from app.resources.models import resources
+from app.resources.search import resource_visible
 from app.resources.service import digest
+from app.sets.models import sets
 
 FIELDS = ("file_key", "resource_id", "reference_type", "display_label")
 
@@ -21,19 +23,24 @@ FIELDS = ("file_key", "resource_id", "reference_type", "display_label")
 def parse(content):
     try:
         reader = csv.DictReader(io.StringIO(content.lstrip("\ufeff")), strict=True)
-        if sorted(reader.fieldnames or []) != sorted(FIELDS):
+        if sorted(reader.fieldnames or []) not in (sorted(FIELDS), sorted(FIELDS[:-1])):
             raise ValueError("Expected CSV columns: " + ", ".join(FIELDS))
         rows = list(reader)
-        if not 1 <= len(rows) <= 500 or any(None in r or None in r.values() for r in rows):
-            raise ValueError("Supply 1–500 complete CSV rows")
-        return rows
+        if not 1 <= len(rows) <= 500:
+            raise ValueError("Supply 1–500 CSV rows")
+        parsed = []
+        for row in rows:
+            values = {name: row.get(name) or "" for name in FIELDS}
+            if None in row or None in row.values():
+                values["invalid_columns"] = True
+            parsed.append(values)
+        return parsed
     except (csv.Error, ValueError) as exc:
         raise DomainError(422, "invalid_manifest", str(exc)) from exc
 
 
 def authorize(actor):
-    if not (REQUIRED | service.WRITE).issubset(actor.permissions) or actor.kind != "user":
-        raise DomainError(403, "permission_denied", "Asset upload and job permissions required")
+    service.authorize(actor, None)
     if os.getenv("ASSET_MANIFEST_ENABLED", "").lower() != "true":
         raise DomainError(403, "manifest_disabled", "Manifest application is disabled")
 
@@ -44,11 +51,12 @@ async def preview(conn, actor, rows):
     results = []
     for n, input_row in enumerate(rows, 1):
         row = {**input_row, "row": n, "errors": []}
+        if row.get("invalid_columns"):
+            row["errors"].append("Match the number of cells to the CSV header")
         try:
             key = UUID(row["file_key"])
             if key in seen:
-                row["errors"].append("File key appears more than once")
-            seen.add(key)
+                row["errors"].append("Remove the duplicate file key or choose another file")
             asset = await service.get(conn, actor, key)
             await service.write_set(conn, actor, asset["current_set"], allow_deleted_inbox=True)
             if asset["resource_id"] or asset["integrity"] != "verified":
@@ -56,21 +64,23 @@ async def preview(conn, actor, rows):
             row["inbox_set"] = asset["current_set"]
             row["asset_revision"] = asset["revision"]
         except ValueError, DomainError:
-            row["errors"].append("Unknown or inaccessible inbox file")
+            row["errors"].append("Choose a file key from your accessible inbox")
         try:
             r = await service.resource(conn, actor, row["resource_id"])
             row.update(set_id=r["set_id"], resource_version=r["lock_version"])
         except DomainError:
-            row["errors"].append("Unknown, inaccessible or non-editable Resource")
+            row["errors"].append("Check the ID and choose a Resource you can edit")
         if row["reference_type"] not in service.TYPES:
-            row["errors"].append("Unknown reference type")
+            row["errors"].append("Choose a supported reference type")
         if len(row["display_label"]) > 255:
-            row["errors"].append("Display label exceeds 255 characters")
+            row["errors"].append("Shorten the display label to 255 characters or fewer")
+        if not row["errors"]:
+            seen.add(key)
         results.append(row)
     return {
         "rows": results,
         "preview_hash": digest(results),
-        "valid": all(not r["errors"] for r in results),
+        "valid": any(not r["errors"] for r in results),
     }
 
 
@@ -86,8 +96,13 @@ async def confirm(conn, actor, rows, preview_hash, key, version):
     if prior:
         return prior
     result = await preview(conn, actor, rows)
-    if not result["valid"] or result["preview_hash"] != preview_hash:
-        raise DomainError(409, "stale_preview", "Correct the errors and preview the manifest again")
+    if result["preview_hash"] != preview_hash:
+        raise DomainError(
+            409, "stale_preview", "The manifest or its records changed. Preview again."
+        )
+    ready = [row for row in result["rows"] if not row["errors"]]
+    if not ready:
+        raise DomainError(422, "no_ready_rows", "Correct at least one row and preview again.")
     batch_id = uuid4()
     await conn.execute(
         text(
@@ -96,7 +111,7 @@ async def confirm(conn, actor, rows, preview_hash, key, version):
         ),
         {"id": batch_id, "actor": actor_id, "rows": json.dumps(result["rows"])},
     )
-    for sid in sorted({r["set_id"] for r in result["rows"]}):
+    for sid in dict.fromkeys(r["set_id"] for r in ready):
         job_id = uuid4()
         await conn.execute(
             insert(jobs).values(
@@ -124,7 +139,7 @@ async def confirm(conn, actor, rows, preview_hash, key, version):
                     file_key=UUID(r["file_key"]),
                     details={k: v for k, v in r.items() if k != "inbox_set"},
                 )
-                for r in result["rows"]
+                for r in ready
                 if r["set_id"] == sid
             ],
         )
@@ -166,7 +181,7 @@ async def apply_item(conn, actor, job, item):
 
 
 async def report(conn, actor, batch_id, download=False):
-    authorize_read = service.scope(actor)
+    service.authorize(actor, None)
     batch = (
         (
             await conn.execute(
@@ -178,11 +193,7 @@ async def report(conn, actor, batch_id, download=False):
         .mappings()
         .first()
     )
-    if (
-        not batch
-        or "jobs:read" not in actor.permissions
-        or (download and "jobs:artifacts:read" not in actor.permissions)
-    ):
+    if not batch:
         raise DomainError(404, "not_found", "Batch unavailable")
     rows = (
         (
@@ -196,18 +207,36 @@ async def report(conn, actor, batch_id, download=False):
         .mappings()
         .all()
     )
-    if any(not authorize_read["global"] and r["set_id"] not in actor.set_ids for r in rows):
+    # A report belongs to its submitter. Recheck both ends of queued transfers
+    # against current access, including Resources reassigned after execution.
+    manifest = batch["manifest"]
+    queued = {item["position"]: item for item in rows}
+    targets = set()
+    for row in manifest:
+        if row["row"] not in queued:
+            continue
+        targets.add(row["resource_id"])
+        for sid in (row.get("inbox_set"), row.get("set_id")):
+            if sid is not None and actor.set_ids is not None and sid not in actor.set_ids:
+                raise DomainError(404, "not_found", "Batch unavailable")
+    visible = await conn.scalars(
+        select(resources.c.id)
+        .outerjoin(sets, sets.c.set_id == resources.c.set_id)
+        .where(resources.c.id.in_(targets), resource_visible(actor))
+    )
+    if targets != set(visible):
         raise DomainError(404, "not_found", "Batch unavailable")
-    # Source inbox permissions can change independently of target Set permissions.
-    for row in batch["manifest"]:
-        if actor.set_ids is not None and row.get("inbox_set") not in actor.set_ids:
-            raise DomainError(404, "not_found", "Batch unavailable")
-    return [
-        {
-            "row": item["position"],
-            **{f: batch["manifest"][item["position"] - 1][f] for f in FIELDS},
-            "disposition": item["disposition"],
-            "error": item["details"].get("error") or item["details"].get("code", ""),
-        }
-        for item in rows
-    ]
+    results = []
+    for row in manifest:
+        item = queued.get(row["row"])
+        results.append(
+            {
+                "row": row["row"],
+                **{f: row[f] for f in FIELDS},
+                "disposition": item["disposition"] if item else "excluded",
+                "error": (item["details"].get("error") or item["details"].get("code", ""))
+                if item
+                else "; ".join(row["errors"]),
+            }
+        )
+    return results

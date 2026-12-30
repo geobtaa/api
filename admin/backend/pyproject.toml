@@ -10,9 +10,11 @@ dependencies = [
     "boto3>=1.44.19",
     "fastapi==0.141.1",
     "greenlet==3.5.5",
+    "nanoid>=2.0.0",
     "pillow>=13.0.0",
     "pydantic==2.13.4",
     "python-dotenv==1.2.3",
+    "shapely>=2.1",
     "SQLAlchemy==2.0.52",
     "starlette==1.6.0",
     "uvicorn==0.52.4",
@@ -27,6 +29,9 @@ dev = [
     "pytest-cov==7.1.0",
     "requests>=2.32,<3",
     "ruff==0.16.4",
+]
+e2e = [
+    "playwright>=1.66.1",
 ]
 
 [build-system]

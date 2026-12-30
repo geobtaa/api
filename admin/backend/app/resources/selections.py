@@ -13,8 +13,9 @@ from app.identity.actors import actor_identity
 from app.persistence import actors
 from app.resources.editor import can_bulk_edit
 from app.resources.models import resources
-from app.resources.search import parse_filters, predicate, resource_visible
+from app.resources.search import check_fields, parse_filters, predicate, resource_visible
 from app.resources.selection_models import selection_items, selections
+from app.resources.service import publication_options
 from app.sets.models import sets
 from app.sets.schemas import SetID
 from app.sets.service import set_scope
@@ -94,6 +95,16 @@ async def readable(connection, actor, selection_id):
     return selection
 
 
+def require_current(rows):
+    """Check saved versions and assignments before changing any selected Resource."""
+    if any(
+        r["resource_version"] != r["lock_version"] or r["original_set"] != r["set_id"] for r in rows
+    ):
+        raise DomainError(
+            409, "stale_selection", "Resources changed. Select the search results again."
+        )
+
+
 async def summary(connection, selection_id):
     count = await connection.scalar(
         select(func.count())
@@ -139,6 +150,7 @@ async def create(engine, actor, command, key):
             raise DomainError(409, "idempotency_conflict", "Selection key already used")
         selection_id = row["selection_id"]
         if created:
+            await check_fields(connection, filters)
             query = (
                 select(
                     literal(selection_id),
@@ -178,6 +190,7 @@ class SelectionItem(BaseModel):
     set_id: SetID | None
     resource_version: int
     current_version: int
+    publication_blocker: str | None
 
 
 class SelectionPage(BaseModel):
@@ -198,7 +211,11 @@ async def page(engine, actor, selection_id, offset, limit):
             rows = (
                 (
                     await connection.execute(
-                        select(selection_items, resources.c.lock_version.label("current_version"))
+                        select(
+                            selection_items,
+                            resources.c.lock_version.label("current_version"),
+                            resources.c.publication_state,
+                        )
                         .join(resources, resources.c.id == selection_items.c.resource_id)
                         .where(selection_items.c.selection_id == selection_id)
                         .order_by(selection_items.c.resource_id)
@@ -226,8 +243,12 @@ async def page(engine, actor, selection_id, offset, limit):
             validation_scope = (
                 scopes[0] if len(scopes) == 1 and REQUIRED.issubset(actor.permissions) else None
             )
+            items = []
+            for row in rows:
+                _, blocker = publication_options(actor, row)
+                items.append({**row, "publication_blocker": blocker})
             return {
-                "items": rows,
+                "items": items,
                 "total": result["total"],
                 "offset": offset,
                 "limit": limit,

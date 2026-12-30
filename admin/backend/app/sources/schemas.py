@@ -119,6 +119,7 @@ class SourcePage(BaseModel):
 
 
 class SourceEditorContract(BaseModel):
+    can_publish: bool = False
     can_delete: bool = False
     create: bool
     update: bool

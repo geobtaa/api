@@ -224,7 +224,11 @@ class CrossOriginHeadersMiddleware(BaseHTTPMiddleware):
         if "Cross-Origin-Opener-Policy" not in response.headers:
             response.headers["Cross-Origin-Opener-Policy"] = "unsafe-none"
 
-        robots_tag = build_x_robots_tag()
+        robots_tag = (
+            build_x_robots_tag(indexing_enabled=False)
+            if getattr(request.state, "noindex", False)
+            else build_x_robots_tag()
+        )
         if robots_tag:
             response.headers["X-Robots-Tag"] = robots_tag
 
@@ -360,7 +364,7 @@ async def sitemap_xml() -> Response:
         xml_content = result.documents[SITEMAP_ROOT_NAME]
 
     response = Response(content=xml_content, media_type="application/xml")
-    response.headers["Cache-Control"] = "public, max-age=3600"
+    response.headers["Cache-Control"] = "no-cache" if geomg_v2_enabled() else "public, max-age=3600"
     return response
 
 
@@ -378,7 +382,7 @@ async def sitemap_part_xml(filename: str) -> Response:
             raise HTTPException(status_code=404, detail="Sitemap part not found")
 
     response = Response(content=xml_content, media_type="application/xml")
-    response.headers["Cache-Control"] = "public, max-age=3600"
+    response.headers["Cache-Control"] = "no-cache" if geomg_v2_enabled() else "public, max-age=3600"
     return response
 
 

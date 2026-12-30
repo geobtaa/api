@@ -18,6 +18,7 @@ from app.persistence import actors
 from app.resources import csv_io, service
 from app.resources.intake_models import batches, drafts, events
 from app.resources.models import resources
+from app.resources.projection import queue_projections
 from app.sets.membership import complete_intake_assignments
 from app.sets.models import commands
 from app.sets.schemas import SetID
@@ -123,13 +124,13 @@ async def save_batch(connection, actor, actor_id, command, report, key, software
         saved = []
         for row in group:
             cells = next(reader)
-            if row["outcome"] == "created":
+            if row["outcome"] == "created" and not row.get("set_id"):
                 saved.append(
                     dict(
                         batch_id=batch_id,
                         row_number=row["row"],
                         resource_id=row["resource_id"],
-                        title=row["values"]["dct_title_s"],
+                        title=row["values"].get("dct_title_s") or "Untitled",
                         cells=cells,
                         catalog_id=row["resource_id"],
                     )
@@ -142,7 +143,11 @@ async def save_batch(connection, actor, actor_id, command, report, key, software
         batch_id,
         actor_id,
         "saved",
-        {"count": sum(row["outcome"] == "created" for row in report["items"])},
+        {
+            "count": sum(
+                row["outcome"] == "created" and not row.get("set_id") for row in report["items"]
+            )
+        },
     )
 
 
@@ -208,6 +213,7 @@ async def import_pending_batches(connection):
                 uuid4(),
                 "intake_02",
                 intake_batch_id=upload["id"],
+                enqueue=False,  # intake_02 predates the projection queue.
             )
             numbers = [r["row"] for r in report["items"] if r["outcome"] == "created"]
             if numbers:
@@ -316,7 +322,7 @@ async def edit(engine, actor, batch_id, number, command, key):
                         version=command.version + 1,
                         cells=next(reader),
                         resource_id=row["resource_id"],
-                        title=row["values"]["dct_title_s"],
+                        title=row["values"].get("dct_title_s") or "Untitled",
                     ).returning(drafts)
                 )
             )
@@ -344,8 +350,6 @@ async def assign(engine, actor, batch_id, command, key=None, software_version=No
             await connection.execute(text("SELECT pg_advisory_xact_lock(718443802)"))
         batch = await batch_for(connection, actor, batch_id, lock=bool(key))
         scope = await get_set(connection, actor, command.set_id, lock=bool(key))
-        if scope.status == "retired":
-            raise DomainError(409, "retired", "Choose a non-retired Set")
         if key:
             actor_id = await actor_identity(connection, actor)
             criteria, replay = await command_receipt(
@@ -441,10 +445,12 @@ async def assign(engine, actor, batch_id, command, key=None, software_version=No
                 .where(resources.c.id.in_(identifiers), resources.c.set_id.is_(None))
                 .values(
                     set_id=scope.set_id,
+                    standalone_source_id=None,
                     lock_version=resources.c.lock_version + 1,
                     updated_at=func.clock_timestamp(),
                 )
             )
+            await queue_projections(connection, identifiers)
             await complete_intake_assignments(connection, identifiers)
             for item in group:
                 item["outcome"] = "assigned"

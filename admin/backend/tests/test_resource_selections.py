@@ -1,4 +1,6 @@
 import asyncio
+import csv
+import io
 from dataclasses import replace
 from uuid import UUID, uuid4
 
@@ -9,12 +11,124 @@ from test_jobs import MANAGER, setup
 from test_managing_sets import api as set_api
 from test_managing_sets import headers
 
-from app.resources.models import resources
+from app.resources.csv_schema import validate_export
+from app.resources.distribution_csv import COLUMNS, TYPE_IDS
+from app.resources.models import distributions, resources
 from app.resources.selection_models import selection_items, selections
 
 api = set_api
 pytestmark = pytest.mark.integration
 BASE = "/api/v1/admin/resources/selections"
+EXPORT = "/api/v1/admin/resources/csv/export"
+DISTRIBUTIONS = "/api/v1/admin/resources/csv/distributions/export"
+
+
+async def test_distribution_export_matches_search_and_selection_scope(api, database_engine):
+    client, actor = api
+    body, _ = await setup(api, database_engine, 3)
+    async with database_engine.begin() as connection:
+        await connection.execute(
+            update(resources).where(resources.c.id != "resource-2").values(schema_provider_s="Maps")
+        )
+        await connection.execute(
+            insert(distributions),
+            [
+                dict(
+                    resource_id=f"resource-{n}",
+                    distribution_type_id=TYPE_IDS["download"],
+                    url=f"https://example.org/{n}/{position}",
+                    label=f"=Link {position}",
+                    position=position,
+                )
+                for n, position in [(0, 0), (1, 1), (1, 0)]
+            ],
+        )
+
+    async def rows(**params):
+        response = await client.get(DISTRIBUTIONS, params=params)
+        assert response.status_code == 200, response.text
+        assert 'filename="distributions.csv"' in response.headers["content-disposition"]
+        reader = csv.DictReader(io.StringIO(response.text))
+        assert reader.fieldnames == [*COLUMNS, "_csv_encoding"]
+        return list(reader)
+
+    filters = '{"provider":["Maps"]}'
+    matches = await rows(q="Resource 1", filters=filters, set_id=body["set_id"])
+    assert [(r["friendlier_id"], r["reference_type"], r["label"]) for r in matches] == [
+        ("resource-1", "download", "'=Link 0"),
+        ("resource-1", "download", "'=Link 1"),
+    ]
+    assert await rows(filters='{"provider":["Other"]}') == []
+    assert await rows(set_id="another-set") == []
+    assert await rows(ids=["resource-1", "resource-2"]) == matches
+    saved = await client.post(BASE, headers=headers(), json={"ids": ["resource-1"]})
+    selection = {"selection_id": saved.json()["selection_id"]}
+    assert await rows(**selection) == matches
+    assert (await client.get(DISTRIBUTIONS, params=selection | {"q": "other"})).status_code == 422
+    actor[0] = replace(MANAGER, set_ids=frozenset())
+    assert await rows(ids=["resource-1"]) == []
+    assert (await client.get(DISTRIBUTIONS, params=selection)).status_code == 404
+
+
+async def test_csv_exports_all_saved_members_with_current_values(api, database_engine):
+    client, _ = api
+    await setup(api, database_engine, 113)
+    async with database_engine.begin() as conn:
+        await conn.execute(
+            update(resources)
+            .where(resources.c.id != "resource-112")
+            .values(schema_provider_s="Maps")
+        )
+    saved = await client.post(BASE, headers=headers(), json={"filters": {"provider": ["Maps"]}})
+    assert saved.json()["total"] == 112
+    # Re-running the filter after this swap would give the right count but wrong IDs.
+    async with database_engine.begin() as conn:
+        await conn.execute(
+            update(resources)
+            .where(resources.c.id == "resource-0")
+            .values(schema_provider_s="Changed", lock_version=2)
+        )
+        await conn.execute(
+            update(resources)
+            .where(resources.c.id == "resource-112")
+            .values(schema_provider_s="Maps")
+        )
+    params = {"selection_id": saved.json()["selection_id"]}
+    response = await client.get(EXPORT, params=params)
+    assert response.status_code == 200
+    rows = list(csv.DictReader(io.StringIO(response.text)))
+    assert len(rows) == 112
+    assert {row["ID"] for row in rows} == {f"resource-{n}" for n in range(112)}
+    assert rows[0]["Institutional Holdings"] == "Changed"
+
+    empty = await client.post(BASE, headers=headers(), json={"q": "no matches"})
+    response = await client.get(EXPORT, params={"selection_id": empty.json()["selection_id"]})
+    assert response.status_code == 200
+    reader = csv.DictReader(io.StringIO(response.text))
+    assert "ID" in reader.fieldnames
+    assert list(reader) == []
+
+
+async def test_csv_selection_rechecks_access_and_rejects_mixed_scopes(api, database_engine):
+    client, actor = api
+    body, _ = await setup(api, database_engine)
+    saved = await client.post(BASE, headers=headers(), json={"ids": ["resource-1"]})
+    params = {"selection_id": saved.json()["selection_id"]}
+    response = await client.get(EXPORT, params=params)
+    assert validate_export(io.StringIO(response.text)) == 1
+    assert [r["ID"] for r in csv.DictReader(io.StringIO(response.text))] == ["resource-1"]
+    for extra in [
+        {"q": "other"},
+        {"ids": "resource-0"},
+        {"set_id": body["set_id"]},
+        {"filters": '{"publication":["draft"]}'},
+    ]:
+        assert (await client.get(EXPORT, params=params | extra)).status_code == 422
+    assert (await client.get(EXPORT, params={"selection_id": str(uuid4())})).status_code == 404
+    actor[0] = replace(MANAGER, actor_id="another-user")
+    assert (await client.get(EXPORT, params=params)).status_code == 404
+    actor[0] = replace(MANAGER, set_ids=frozenset())
+    assert (await client.get(EXPORT, params=params)).status_code == 404
 
 
 async def test_all_matching_selection_is_set_based_paginated_immutable_and_replayable(

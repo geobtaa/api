@@ -3,12 +3,14 @@
 import csv
 import io
 import json
+import re
 import sys
 from collections import Counter, defaultdict
 from itertools import chain
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 from uuid import UUID, uuid4, uuid5
 
+from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import bindparam, delete, func, insert, select, text, update
 
@@ -18,19 +20,54 @@ from app.domain import DomainError
 from app.identity.actors import actor_identity
 from app.resources import csv_format, distribution_csv, editor, service, source_membership
 from app.resources.models import distributions, evidence, imports, resources
-from app.resources.schemas import DistributionEdit, ResourceUpdate
+from app.resources.profile import (
+    DERIVED_FLAGS,
+    EDITABLE,
+    LABELS,
+    PROFILE,
+    derivation_flags,
+    stored_value,
+)
+from app.resources.projection import queue_projections
+from app.resources.relationships import warn_unresolved
+from app.resources.schemas import (
+    RESOURCE_ID_PATTERN,
+    DistributionEdit,
+    PublicationState,
+    ResourceUpdate,
+)
 from app.resources.search import resource_visible
-from app.resources.validation import SCHEMA, TYPES, normalize
+from app.resources.validation import TYPES, normalize
+from app.sets import membership
 from app.sets.models import commands, sets
 from app.sets.schemas import SetID
 from app.sets.service import authorize as authorize_sets
-from app.sets.service import get_set
+from app.sets.service import get_set, set_scope, visible
+from app.sources.models import sources as source_table
+
+# Existing retired rows can be read back from an export, never newly retired.
+CSV_STATES = (*get_args(PublicationState), "retired")
+# Set ID sentinel that makes an existing Resource standalone. A blank Set ID keeps the
+# current Set. Parentheses are not valid in Set IDs, so this never names a real Set.
+CLEAR_SET = "(none)"
+STANDALONE = {
+    "set_id": None,
+    "title": None,
+    "source_id": None,
+    "lock_version": None,
+    "status": None,
+}
+
+
+def wanted_set(requested):
+    """Map a requested Set ID cell to its destination; None means standalone."""
+    return None if requested == CLEAR_SET else requested
 
 
 class CsvRequest(CsvInput):
     set_id: SetID | None = Field(
         default=None,
-        description="Create in this Set or omit to import Resources without a Set. Scopes updates.",
+        description="Set for new Resources. Scopes updates and explicit moves into this Set.",
     )
     mode: Literal["upsert", "create", "update", "add_links", "replace_links"] = "upsert"
 
@@ -67,6 +104,13 @@ class CsvPreview(BaseModel):
     preview_hash: str
     ready: int
     items: list[CsvRow]
+    field_labels: dict[str, str] = Field(
+        default_factory=lambda: {
+            **LABELS,
+            "publication_state": "Publication State",
+            "distributions": "Distributions",
+        }
+    )
 
 
 def fields(actor):
@@ -80,23 +124,26 @@ def parse_rows(source, command, actor, *, saved_upload=False):
     """Yield parsed CSV rows without retaining the whole file; duplicate checks are separate."""
     csv.field_size_limit(sys.maxsize)
     definitions = fields(actor)
-    allowed = {"id", "lock_version", "set_id", "distributions", "_csv_encoding", *definitions}
+    template = columns(actor, "technical")
+    allowed = set(template) | {
+        "lock_version",  # Accept and ignore this column from older Resource exports.
+        "publication_state",
+        "distributions",
+        "gbl_mdVersion_s",
+        "b1g_language_sm",
+    }
     allowed |= {name + "__clear" for name in [*definitions, "distributions"]}
     try:
         lines = iter(source)
         reader = csv.reader(chain([next(lines).lstrip("\ufeff")], lines), strict=True)
         original_header = next(reader)
-        friendly_fields = {
-            csv_format.field_name(name) for name in original_header if name in csv_format.ALIASES
-        }
         header = [csv_format.field_name(name) for name in original_header]
+        headings = dict(zip(header, original_header, strict=True))
         allowed |= csv_format.EVIDENCE
-        if not saved_upload:
-            csv_format.validate_header(header, columns(actor), friendly=bool(friendly_fields))
-        elif "id" not in header:
+        if "id" not in header:
             raise ValueError("Missing Resource ID column")
         if len(header) != len(set(header)) or set(header) - allowed:
-            raise ValueError("Use unique supported column names, including id")
+            raise ValueError("Use unique supported column names, including ID")
         editable_columns = set(definitions) - {"source_id"} | {"distributions"}
         blank_candidates = [name for name in header if name in editable_columns]
         found = False
@@ -112,35 +159,49 @@ def parse_rows(source, command, actor, *, saved_upload=False):
                 name: value for name, value in raw.items() if name in csv_format.EVIDENCE and value
             }
             encoding = raw.get("_csv_encoding", "")
-            if encoding not in {"", "apostrophe-v1", "geomg-v1"}:
+            if encoding and encoding not in csv_format.ENCODINGS.values():
                 row["errors"].append("Unsupported CSV encoding")
-            if encoding in {"apostrophe-v1", "geomg-v1"}:
-                raw = {
-                    name: value[1:] if value.startswith("'") else value
-                    for name, value in raw.items()
-                }
+            elif encoding:
+                raw = {name: csv_format.decode_cell(value) for name, value in raw.items()}
             if command.mode in {"update", "upsert"}:
                 row["blank_fields"] = [name for name in blank_candidates if raw[name] == ""]
             row["resource_id"] = raw.get("id", "")
-            row["lock_version"] = raw.get("lock_version", "")
+            if saved_upload:
+                row["historical_upload"] = True
+            # Historical intake files stored this column as evidence, never as a request to publish.
+            if saved_upload and raw.get("publication_state"):
+                row["legacy_source"]["Publication State"] = raw["publication_state"]
+            elif state := raw.get("publication_state", "").strip().lower():
+                if state not in CSV_STATES:
+                    row["errors"].append(
+                        "Publication State must be draft, published or unpublished."
+                    )
+                else:
+                    row["publication_state"] = state
             if not row["resource_id"].strip() or len(row["resource_id"]) > 512:
                 row["errors"].append("Supply a Resource ID of at most 512 characters")
             if raw.get("set_id"):
-                row["asserted_set"] = raw["set_id"]
+                requested = raw["set_id"].strip()
+                row["requested_set"] = CLEAR_SET if requested.lower() == CLEAR_SET else requested
             if command.set_id and raw.get("set_id") and raw["set_id"] != command.set_id:
-                row["errors"].append("Set column must match the selected Set")
+                row["errors"].append(
+                    "Set ID differs from the selected Set. Select the matching Set or "
+                    "choose All accessible Resources to update across Sets."
+                )
             for name in [*definitions, "distributions"]:
-                value, clear = raw.get(name, ""), raw.get(name + "__clear", "")
+                value, clear = raw.get(name, ""), raw.get(name + "__clear", "").lower()
                 if clear not in {"", "true", "false"}:
-                    row["errors"].append(f"{name}__clear: use true or false")
+                    row["errors"].append(f"{headings[name + '__clear']}: use true or false")
                 if name == "source_id" and clear == "true":
-                    row["errors"].append(
-                        "source_id is derived from the managing Set and cannot be cleared"
-                    )
+                    if value:
+                        row["errors"].append("Cannot both clear and set Source")
+                    row["source_id"] = None
                     continue
                 if clear == "true":
                     if value != "":
-                        row["errors"].append(f"{name}: cannot supply a value and clear it")
+                        row["errors"].append(
+                            f"{headings[name]}: cannot supply a value and clear it"
+                        )
                     if name == "distributions":
                         row["distributions"] = []
                     else:
@@ -152,21 +213,9 @@ def parse_rows(source, command, actor, *, saved_upload=False):
                         raise ValueError("whitespace-only cells are ambiguous")
                     kind = definitions.get(name, {}).get("kind")
                     if kind in {"list", "integer_list"} or name == "distributions":
-                        if (
-                            name in friendly_fields
-                            and name != "distributions"
-                            and not (encoding == "geomg-v1" and value.startswith("["))
-                        ):
-                            value = value.split("|")
-                            if any(not part.strip() for part in value):
-                                raise ValueError("empty pipe-separated values are ambiguous")
-                            if kind == "integer_list":
-                                value = [int(part) for part in value]
-                        else:
-                            value = json.loads(value)
-                        if not isinstance(value, list):
-                            raise ValueError("use a JSON array")
+                        value = csv_format.list_cell(value, name, headings[name], encoding, kind)
                     elif kind == "boolean":
+                        value = value.lower()  # Excel and Google Sheets save TRUE and FALSE.
                         if value not in {"true", "false"}:
                             raise ValueError("use true or false")
                         value = value == "true"
@@ -184,11 +233,11 @@ def parse_rows(source, command, actor, *, saved_upload=False):
                             raise ValueError("duplicate Distribution type/URL")
                         row[name] = links
                     elif name == "source_id":
-                        row["source_id"] = value
+                        row["source_id"] = wanted_set(value)
                     else:
                         row["values"][name] = value
                 except (ValueError, TypeError) as exc:
-                    row["errors"].append(f"{name}: {exc}")
+                    row["errors"].append(f"{headings[name]}: {exc}")
             yield row
         if not found:
             raise ValueError("Supply at least one data row")
@@ -213,8 +262,11 @@ def create_record(row):
     record = {"id": row["resource_id"], **row["values"]}
     if "source_id" in row:
         record["source_id"] = row["source_id"]
-    if row.get("legacy_source"):
-        record["geomg_v1_source"] = row["legacy_source"]
+    legacy = dict(row.get("legacy_source", {}))
+    if "b1g_code_s" in row["values"]:
+        legacy["Code"] = row["values"]["b1g_code_s"]
+    if legacy:
+        record["geomg_v1_source"] = legacy
     if "distributions" in row:
         references = {}
         uris = {value: key for key, value in TYPES.items()}
@@ -231,14 +283,8 @@ def create_record(row):
 
 
 def update_command(row):
-    version = row["lock_version"]
-    if not version.isascii() or not version.isdigit() or int(version) < 1:
-        raise ValueError(
-            "Export the current Resources, keep the Lock Version column, "
-            "and copy your edits into that file."
-        )
     return ResourceUpdate(
-        lock_version=int(version),
+        lock_version=row["lock_version"],
         values=row["values"],
         clear_fields=row["clear_fields"],
         **({"distributions": row["distributions"]} if "distributions" in row else {}),
@@ -257,14 +303,103 @@ def authorize_csv(actor, command):
         authorize_sets(actor)
 
 
+def update_restriction(actor, command, record, requested_set):
+    """Explain restrictions only for Resources the actor can see."""
+    if record["set_id"] and not {"sets:read", "sources:read"}.issubset(actor.permissions):
+        return (
+            "Ask an administrator for Set and Source read permissions to update assigned Resources."
+        )
+    if command.set_id and (requested_set or record["set_id"]) != command.set_id:
+        reason = "belongs to a different Set" if record["set_id"] else "has no managing Set"
+        return f"This Resource {reason}. Choose All accessible Resources and preview again."
+    if (
+        record["publication_state"] == "published"
+        and "resources:edit-published" not in actor.permissions
+    ):
+        return "Ask an administrator for permission to edit published Resources."
+    return None
+
+
+def validate_publication(actor, state, record, values):
+    """Validate the final metadata, including edits made in the same spreadsheet row."""
+    if not service.can_change_publication(actor):
+        raise ValueError("You need published-edit permission to change publication.")
+    if state == "published":
+        problems = editor.publication_problems({**record, **values})
+        if problems:
+            raise ValueError("Before publishing, complete or correct " + ", ".join(problems) + ".")
+
+
+async def destination_sets(connection, actor, identifiers):
+    destinations = {}
+    if {"sets:read", "sources:read"}.issubset(actor.permissions):
+        for group in chunks(sorted(identifiers)):
+            query = select(
+                sets.c.set_id, sets.c.title, sets.c.source_id, sets.c.lock_version, sets.c.status
+            ).where(sets.c.set_id.in_(group), visible(actor))
+            for dest in (await connection.execute(query)).mappings():
+                destinations[dest["set_id"]] = dest
+    return destinations
+
+
+async def move_destinations(connection, actor, rows, existing):
+    """Resolve only explicit moves of visible records. A selected Set alone is a filter."""
+    moves = {
+        row["resource_id"]: wanted_set(row["requested_set"])
+        for row in rows
+        if row.get("requested_set")
+        and row["resource_id"] in existing
+        and wanted_set(row["requested_set"]) != existing[row["resource_id"]]["set_id"]
+        and not row["errors"]
+    }
+    if not moves:
+        return {}
+    destinations = {None: STANDALONE}
+    actor_id = (
+        await membership.existing_actor_id(connection, actor) if None in moves.values() else None
+    )
+    busy = set()
+    allowed = membership.has_permission(actor, "resources:associate")
+    if allowed:
+        destinations.update(await destination_sets(connection, actor, set(moves.values()) - {None}))
+        for group in chunks(list(moves)):
+            busy.update(await membership.busy_resources(connection, group))
+    resolved = {}
+    for row in rows:
+        rid = row["resource_id"]
+        if rid not in moves:
+            continue
+        dest = destinations.get(moves[rid])
+        if not allowed:
+            row["errors"].append(
+                "Changing the managing Set requires Resource association permission."
+            )
+        elif not dest:
+            row["errors"].append(
+                f"Choose an accessible destination Set that is not deleted, or {CLEAR_SET} "
+                "to make the Resource standalone."
+            )
+        elif rid in busy:
+            row["errors"].append(
+                "An attachment is pending. Wait for the upload to finish and preview again."
+            )
+        elif dest is STANDALONE and not membership.keeps_standalone_access(
+            actor, actor_id, existing[rid]["created_by_actor_id"]
+        ):
+            row["errors"].append(membership.STANDALONE_ACCESS)
+        else:
+            resolved[rid] = dest
+    return resolved
+
+
 async def plan_rows(connection, actor, command, rows):
     """Validate each row against its target and bind the result to the preview."""
     authorize_csv(actor, command)
     scope = await get_set(connection, actor, command.set_id) if command.set_id else None
-    if scope and scope.status == "retired":
-        raise DomainError(409, "retired", "Choose a non-retired Set")
     occupied = set()
+    metadata_import = command.mode in {"upsert", "update"}
     existing = {}
+    restrictions = {}
     saved_links = defaultdict(list)
     next_position = {}
     for chunk in chunks(rows):
@@ -279,24 +414,29 @@ async def plan_rows(connection, actor, command, rows):
             query = (
                 select(
                     resources,
-                    sets.c.status.label("set_status"),
-                    sets.c.source_id,
+                    sets.c.title.label("set_title"),
+                    sets.c.deleted_at.is_not(None).label("set_deleted"),
+                    func.coalesce(sets.c.source_id, resources.c.standalone_source_id).label(
+                        "source_id"
+                    ),
                     sets.c.lock_version.label("set_version"),
                 )
                 .outerjoin(sets, sets.c.set_id == resources.c.set_id)
                 .where(resources.c.id.in_(identifiers), resource_visible(actor))
             )
-            if command.mode == "upsert" and not {"sets:read", "sources:read"}.issubset(
-                actor.permissions
-            ):
-                query = query.where(resources.c.set_id.is_(None))
-            if scope:
-                query = query.where(resources.c.set_id == scope.set_id)
-            elif "sets:retired-read" not in actor.permissions:
-                query = query.where(sets.c.status.is_distinct_from("retired"))
-            records = (await connection.execute(query)).mappings().all()
-            existing.update({record["id"]: record for record in records})
-            identifiers = [record["id"] for record in records]
+            requested = {row["resource_id"]: row.get("requested_set") for row in chunk}
+            identifiers = []
+            for record in (await connection.execute(query)).mappings():
+                # Distribution files cannot move Resources. Keep out-of-scope IDs private.
+                if not metadata_import and scope and record["set_id"] != scope.set_id:
+                    continue
+                if reason := update_restriction(actor, command, record, requested[record["id"]]):
+                    restrictions[record["id"]] = reason
+                    continue
+                existing[record["id"]] = record
+                identifiers.append(record["id"])
+            if not identifiers:
+                continue
             links = (
                 (
                     await connection.execute(
@@ -313,34 +453,112 @@ async def plan_rows(connection, actor, command, rows):
                 saved_links[link["resource_id"]].append(
                     {name: link[name] for name in ["distribution_type_id", "url", "label"]}
                 )
+    moves = await move_destinations(connection, actor, rows, existing) if metadata_import else {}
+    new_sets = {}
+    if command.mode == "upsert" and not scope:
+        requested = {
+            row["requested_set"]
+            for row in rows
+            if row.get("requested_set")
+            and wanted_set(row["requested_set"])
+            and row["resource_id"] not in occupied
+        }
+        new_sets = await destination_sets(connection, actor, requested)
+    requested_sources = {r["source_id"] for r in rows if r.get("source_id")}
+    available = set()
+    if requested_sources and "sources:read" in actor.permissions:
+        for group in chunks(sorted(requested_sources)):
+            available.update(
+                await connection.scalars(
+                    select(source_table.c.source_id).where(
+                        source_table.c.source_id.in_(group), source_table.c.deleted_at.is_(None)
+                    )
+                )
+            )
+    source_changes = [
+        rid
+        for row in rows
+        if (rid := row["resource_id"]) in existing
+        and "source_id" in row
+        and existing[rid]["source_id"] != row["source_id"]
+    ]
+    busy_sources = set()
+    for group in chunks(source_changes):
+        busy_sources.update(await membership.busy_resources(connection, group))
     for row in rows:
+        destination = moves.get(row["resource_id"])
         blank_fields = row.pop("blank_fields", [])
         target = existing.get(row["resource_id"])
         creating = command.mode == "create" or (
             command.mode == "upsert" and row["resource_id"] not in occupied
         )
+        for name in csv_format.DATE_COLUMNS:
+            if name in row["values"]:
+                row["values"][name] = csv_format.spreadsheet_date(
+                    name, row["values"][name], target[name] if target is not None else None
+                )
+        change_source = False
+        if (
+            creating
+            and row["resource_id"] not in occupied
+            and not row.pop("historical_upload", False)
+            and not re.fullmatch(RESOURCE_ID_PATTERN, row["resource_id"])
+        ):
+            row["errors"].append(
+                "Use letters, digits, hyphens and underscores for new Resource IDs."
+            )
+        if row.get("publication_state") == "retired" and (
+            creating or not target or target["publication_state"] != "retired"
+        ):
+            row["errors"].append("Publication State must be draft, published or unpublished.")
         if creating and scope:
             row["errors"].extend(source_membership.assertion_errors(row, scope.source_id))
             row["set_id"] = scope.set_id
+        elif creating:
+            # Historical create-only intake treats Set cells as assertions for later assignment.
+            requested = row.get("requested_set")
+            if command.mode == "upsert" and requested and wanted_set(requested):
+                if dest := new_sets.get(requested):
+                    row["errors"].extend(source_membership.assertion_errors(row, dest["source_id"]))
+                    row.update(set_id=requested, set_version=dest["lock_version"])
+                else:
+                    row["errors"].append(
+                        "Choose an accessible Set ID or leave it blank for a standalone Resource."
+                    )
+            elif row.get("source_id") and row["source_id"] not in available:
+                row["errors"].append("Choose an accessible Source")
         elif not creating and target is not None:
-            # The same blank cell is absent on create and clears a stored value on update.
+            # Blank clears populated metadata. Preserve NULL and [] since both export blank.
             for name in blank_fields:
                 if name == "distributions":
                     row["distributions"] = []
-                elif name not in row["clear_fields"] and (
-                    target[name] is not None or name == "dct_title_s"
-                ):
+                elif name not in row["clear_fields"] and target[name] not in (None, []):
                     row["clear_fields"].append(name)
+            # Pin the reviewed snapshot in the preview hash for every update mode.
+            row["lock_version"] = target["lock_version"]
             if command.mode == "upsert":
                 row["matched_version"] = target["lock_version"]
-                if not row["lock_version"]:
-                    row["lock_version"] = str(target["lock_version"])
             row["set_id"] = target["set_id"]
             row["set_version"] = target["set_version"]
-            row["errors"].extend(source_membership.assertion_errors(row, target["source_id"]))
-            if row.get("asserted_set", target["set_id"]) != target["set_id"]:
-                row["errors"].append("Set ID must match the current managing Set")
-
+            if destination is STANDALONE:
+                destination = {**destination, "source_id": target["source_id"]}
+            if (destination or target)["set_id"]:
+                row["errors"].extend(
+                    source_membership.assertion_errors(row, (destination or target)["source_id"])
+                )
+            elif "source_id" in row and row["source_id"] != target["source_id"]:
+                if not membership.has_permission(actor, "resources:associate"):
+                    row["errors"].append("Changing Source requires association permission")
+                elif row["resource_id"] in busy_sources:
+                    row["errors"].append(
+                        "An attachment is pending. Wait for the upload to finish and preview again."
+                    )
+                elif row["source_id"] and row["source_id"] not in available:
+                    row["errors"].append("Choose an accessible Source")
+                elif destination:
+                    destination["source_id"] = row["source_id"]
+                else:
+                    change_source = True
         row.update(
             outcome="invalid",
             changes={},
@@ -350,6 +568,7 @@ async def plan_rows(connection, actor, command, rows):
             ],
             supplied_fields=[
                 *row["values"],
+                *(["publication_state"] if "publication_state" in row else []),
                 *(["distributions"] if "distributions" in row else []),
             ],
         )
@@ -359,16 +578,10 @@ async def plan_rows(connection, actor, command, rows):
             if creating:
                 if row["clear_fields"]:
                     raise ValueError("Clear columns apply only to updates")
-                if "gbl_mdVersion_s" not in row["values"]:
-                    row["values"]["gbl_mdVersion_s"] = "Aardvark"
-                    row["warnings"].append("Metadata Version defaults to Aardvark for new drafts.")
                 record = create_record(row)
                 record.pop("geomg_v1_source", None)
-                _, _, errors, warnings = normalize(
-                    record,
-                    publication_required=set(SCHEMA["required"])
-                    - csv_format.LEGACY_PUBLICATION_FIELDS.keys(),
-                    publication_labels=csv_format.LABELS,
+                values, _, errors, warnings = normalize(
+                    record, publication_labels=csv_format.LABELS
                 )
                 if errors:
                     outcome = "invalid"
@@ -376,40 +589,106 @@ async def plan_rows(connection, actor, command, rows):
                     outcome = "skipped"
                 else:
                     outcome = "create"
+                state = row.get("publication_state", "draft")
+                if outcome == "create" and state != "draft":
+                    validate_publication(actor, state, {}, values)
                 if outcome == "skipped":
                     warnings.append("ID already exists; no existing Resource will be changed")
                 row.update(outcome=outcome, errors=errors, warnings=row["warnings"] + warnings)
                 row["changes"] = {
                     name: {"before": None, "after": value} for name, value in row["values"].items()
                 }
+                if outcome == "create":
+                    row["changes"].update(
+                        {
+                            k: {"before": None, "after": v}
+                            for k, v in values.items()
+                            if k not in {"id"}
+                        }
+                    )
+                    row["changes"]["publication_state"] = {"before": None, "after": state}
                 if "distributions" in row:
                     row["changes"]["distributions"] = {"before": [], "after": row["distributions"]}
             else:
                 if target is None:
+                    if row["resource_id"] in restrictions:
+                        raise ValueError(restrictions[row["resource_id"]])
                     if command.mode == "update":
                         raise ValueError(
                             "No matching Resource in your selected scope. For a new record, "
                             "use the Resource CSV import page."
                         )
                     if command.mode == "upsert":
+                        if not editor.can_update(actor):
+                            raise ValueError(
+                                "This ID already exists. Ask an administrator for Resource "
+                                "update permission."
+                            )
                         raise ValueError(
-                            "This ID is unavailable for editing in your selected scope."
+                            "This ID is reserved. Ask an administrator to check whether the "
+                            "Resource was deleted or you need access to its Set or intake batch."
                         )
                     raise ValueError("Resource missing or unavailable in your selected scope")
                 if command.mode in {"add_links", "replace_links"}:
                     row["next_position"] = next_position.get(row["resource_id"], 0)
-                    row["lock_version"] = str(target["lock_version"])
                     row["distributions"] = distribution_csv.desired_links(
                         command.mode, row["distributions"], saved_links[row["resource_id"]]
                     )
+                current = target["publication_state"]
+                state = row.get("publication_state", current)
+                if current == "retired" and state not in ("retired", "draft"):
+                    raise ValueError("Restore the retired Resource to draft before publishing.")
+                # A full CSV export echoes calculated values. Only changed cells override them.
+                for name, flag in DERIVED_FLAGS.items():
+                    if target[flag] and row["values"].get(name) == target[name]:
+                        row["values"].pop(name, None)
+                effective = target
+                if destination:
+                    effective = {**target, "set_id": destination["set_id"]}
                 values, links = editor.prepare_changes(
-                    target,
+                    effective,
                     update_command(row),
                     saved_links[row["resource_id"]],
+                    allowed_states=CSV_STATES if metadata_import else get_args(PublicationState),
+                    allow_no_changes=state != current or destination is not None or change_source,
+                    warnings=row["warnings"],
                 )
+                if state != current:
+                    validate_publication(actor, state, effective, values)
+                    values["publication_state"] = state
+                elif state == "published":
+                    missing = editor.removed_publication_fields(target, values)
+                    if missing:
+                        labels = ", ".join(csv_format.LABELS.get(name, name) for name in missing)
+                        raise ValueError(
+                            f"Keep the required fields for this published Resource: {labels}."
+                        )
+                    row["warnings"].append("This Resource is published. Changes will be public.")
                 changes = {
                     name: {"before": target[name], "after": value} for name, value in values.items()
                 }
+                if change_source:
+                    changes["source_id"] = {
+                        "before": target["source_id"],
+                        "after": row["source_id"],
+                    }
+                if destination:
+                    row["set_id"] = destination["set_id"]
+                    row["destination_version"] = destination["lock_version"]
+                    row["previous_source_id"] = target["source_id"]
+                    row["destination_source_id"] = destination["source_id"]
+                    changes["set_id"] = {
+                        "before": target["set_id"],
+                        "after": destination["set_id"],
+                        "before_title": target["set_title"],
+                        "before_deleted": target["set_deleted"],
+                        "after_title": destination["title"],
+                    }
+                    if target["source_id"] != destination["source_id"]:
+                        changes["source_id"] = {
+                            "before": target["source_id"],
+                            "after": destination["source_id"],
+                        }
                 if links is not None:
                     if "distributions" in blank_fields and not links:
                         row["clear_fields"].append("distributions")
@@ -431,17 +710,23 @@ async def plan_rows(connection, actor, command, rows):
                 else "invalid"
             )
             if exc.code != "no_changes":
-                row["errors"].append(
-                    "Lock Version is stale. Export the current Resource and reapply your edits."
-                    if exc.code == "stale_version"
-                    else exc.message
-                )
+                row["errors"].append(exc.message)
         except (ValueError, ValidationError) as exc:
             row["errors"].append(str(exc))
+    await warn_unresolved(
+        connection,
+        actor,
+        (
+            (r["resource_id"], r["values"], r["warnings"])
+            for r in rows
+            if r["outcome"] in {"create", "update"}
+        ),
+    )
     result = {
         "items": rows,
         "ready": sum(row["outcome"] in {"create", "update"} for row in rows),
     }
+    result = jsonable_encoder(result)
     result["preview_hash"] = service.digest(
         {
             "request": command.model_dump(mode="json", exclude={"preview_hash", "confirmed"}),
@@ -469,8 +754,6 @@ async def current_owners(connection, actor, rows):
             .outerjoin(sets, resources.c.set_id == sets.c.set_id)
             .where(resource_visible(actor), resources.c.id.in_([r["resource_id"] for r in group]))
         )
-        if "sets:retired-read" not in actor.permissions:
-            query = query.where(sets.c.status.is_distinct_from("retired"))
         owners.update((await connection.execute(query)).tuples().all())
     return owners
 
@@ -480,12 +763,30 @@ async def authorize_report(connection, actor, report, command=None):
     matched = [row for row in report["items"] if "matched_version" in row]
     if matched and not editor.can_update(actor):
         raise DomainError(403, "permission_denied", "Resource update permission required")
-    if any(row.get("set_id") for row in matched):
+    assigned = [row for row in report["items"] if row["outcome"] == "created" and row.get("set_id")]
+    if actor.set_ids is not None and any(row["set_id"] not in actor.set_ids for row in assigned):
+        raise DomainError(
+            403, "permission_denied", "Import report is no longer available in this scope"
+        )
+    if assigned or any(row.get("set_id") for row in matched):
         authorize_sets(actor)
-    exposed = list(matched)
+    for row in report["items"]:
+        move = row["changes"].get("set_id")
+        if "source_id" in row["changes"] and not membership.has_permission(
+            actor, "resources:associate"
+        ):
+            raise DomainError(403, "permission_denied", "Source reassignment report unavailable")
+        if move and (
+            not membership.has_permission(actor, "resources:associate")
+            or (
+                move["before"] and actor.set_ids is not None and move["before"] not in actor.set_ids
+            )
+        ):
+            raise DomainError(403, "permission_denied", "Set reassignment report unavailable")
+    exposed = list(matched) + assigned
     if command is not None:
         for row in report["items"]:
-            if "matched_version" in row:
+            if "matched_version" in row or (row["outcome"] == "created" and row.get("set_id")):
                 continue
             if row["outcome"] == "created" or (
                 command.mode not in {"create", "upsert"}
@@ -510,9 +811,6 @@ async def commit(engine, actor, command, key, software_version):
     async with engine.begin() as connection:
         await connection.execute(text("SELECT pg_advisory_xact_lock(718443802)"))
         locked = set()
-        if command.set_id:
-            await get_set(connection, actor, command.set_id, lock=True)
-            locked = {command.set_id}
         actor_id = await actor_identity(connection, actor)
         criteria = (
             commands.c.actor_id == actor_id,
@@ -527,17 +825,39 @@ async def commit(engine, actor, command, key, software_version):
             )
         # A committed upload already has validated rows, including historical file layouts.
         parsed = previous["response"]["items"] if previous else parse(command, actor)
-        if not command.set_id and command.mode != "create":
-            # Use the same sorted Set lock order as membership reassignment.
+        # Lock both ends of a move in the same order as individual reassignment.
+        owners = {}
+        if command.set_id:
+            locked.add(command.set_id)
+        if command.mode != "create":
             owners = await current_owners(connection, actor, parsed)
-            locked = {owner for owner in owners.values() if owner is not None}
-            for group in chunks(sorted(locked)):
-                await connection.execute(
-                    select(sets.c.set_id)
-                    .where(sets.c.set_id.in_(group))
-                    .order_by(sets.c.set_id)
-                    .with_for_update()
+            locked.update(owner for owner in owners.values() if owner is not None)
+            if not command.set_id and command.mode == "upsert":
+                locked.update(
+                    row["requested_set"]
+                    for row in parsed
+                    if row.get("requested_set")
+                    and wanted_set(row["requested_set"])
+                    and row["resource_id"] not in owners
                 )
+            if membership.has_permission(actor, "resources:associate"):
+                locked.update(
+                    wanted_set(row["requested_set"])
+                    for row in parsed
+                    if row.get("requested_set")
+                    and wanted_set(row["requested_set"])
+                    and row["resource_id"] in owners
+                )
+        for group in chunks(sorted(locked)):
+            await connection.execute(
+                select(sets.c.set_id)
+                .where(sets.c.set_id.in_(group), set_scope(actor))
+                .order_by(sets.c.set_id)
+                .with_for_update()
+            )
+        if command.set_id:
+            await get_set(connection, actor, command.set_id)
+        if owners:
             unassigned = sorted(identifier for identifier, owner in owners.items() if owner is None)
             for group in chunks(unassigned):
                 await connection.execute(
@@ -577,27 +897,61 @@ async def commit(engine, actor, command, key, software_version):
         return result
 
 
-def columns(actor, format="technical"):
-    names = list(fields(actor))
-    if format == "geomg":
-        ordered = [name for name in csv_format.PRIMARY.values() if name in names or name == "id"]
-        ordered += [name for name in names if name not in ordered]
-        ordered += ["set_id", "lock_version", "distributions", "_csv_encoding"]
-        return [csv_format.LABELS[name] for name in ordered]
-    return ["_csv_encoding", "id", "set_id", "lock_version", *names, "distributions"]
+def columns(actor, format: csv_format.Format = "labels"):
+    return [
+        name if format == "technical" else LABELS[name]
+        for name in PROFILE
+        if name in EDITABLE or name in {"id", "set_id", "source_id", "b1g_publication_state_s"}
+    ] + ["_csv_encoding" if format == "technical" else "CSV Encoding"]
 
 
-async def export(engine, actor, q="", set_id=None, ids=None, filters=None, format="technical"):
-    from app.resources.copy_export import query, stream
+async def export(
+    connection,
+    actor,
+    q="",
+    set_id=None,
+    ids=None,
+    filters=None,
+    format: csv_format.Format | Literal["distributions"] = "labels",
+    *,
+    selection_id=None,
+):
+    from app.resources import copy_export, search, selections
+    from app.resources.selection_models import selection_items
 
-    async for chunk in stream(
-        engine, query(actor, columns(actor, format), q, set_id, filters, ids)
-    ):
-        yield chunk
+    await search.check_fields(connection, filters)
+    if format == "distributions":
+        statement = distribution_csv.query(actor, q, set_id, filters, ids)
+        stream = distribution_csv.stream
+    else:
+        statement = copy_export.query(
+            actor, columns(actor, format), q, set_id, filters, ids, format=format
+        )
+        stream = copy_export.stream
+    if selection_id is not None:
+        if q or set_id or ids is not None or filters:
+            raise DomainError(
+                422, "ambiguous_selection", "Use a saved selection or search criteria, not both"
+            )
+        await selections.readable(connection, actor, selection_id)
+        members = select(selection_items.c.resource_id).where(
+            selection_items.c.selection_id == selection_id
+        )
+        statement = statement.where(resources.c.id.in_(members))
+    return stream(connection, statement)
 
 
 async def apply_rows(
-    connection, actor, actor_id, command, result, key, software_version, *, intake_batch_id=None
+    connection,
+    actor,
+    actor_id,
+    command,
+    result,
+    key,
+    software_version,
+    *,
+    intake_batch_id=None,
+    enqueue=True,
 ):
     """Execute database batches without a query/receipt per Resource."""
     ready = [row for row in result["items"] if row["outcome"] in {"create", "update"}]
@@ -615,6 +969,7 @@ async def apply_rows(
         )
     for chunk in chunks(ready):
         records, sources, links, events = [], [], [], []
+        associations, assigned = [], []
         updates = defaultdict(list)
         replace_links = []
         replacements = {}
@@ -624,18 +979,27 @@ async def apply_rows(
             if row["outcome"] == "create":
                 record = create_record(row)
                 values, normalized_links, _, _ = normalize(record)
+                state = row["changes"]["publication_state"]["after"]
                 records.append(
                     {
                         **values,
-                        "set_id": command.set_id,
+                        **derivation_flags(values, record),
+                        "set_id": row.get("set_id"),
+                        **(
+                            {"standalone_source_id": row["source_id"]}
+                            if not row.get("set_id") and row.get("source_id")
+                            else {}
+                        ),
                         "created_by_actor_id": actor_id,
-                        "publication_state": "draft",
-                        "b1g_publication_state_s": "draft",
+                        "publication_state": state,
+                        "b1g_publication_state_s": state,
                         "import_id": str(key),
                     }
                 )
                 if "gbl_mdVersion_s" not in row["supplied_fields"]:
                     record.pop("gbl_mdVersion_s", None)
+                if "publication_state" in row:
+                    record["publication_state"] = state
                 sources.append(
                     {
                         "resource_id": identifier,
@@ -652,14 +1016,24 @@ async def apply_rows(
                     "skipped": 0,
                     "invalid": 0,
                     "resource_ids": [identifier],
+                    "publication_state": state,
                 }
                 action = "resources.imported"
             else:
                 values = {
-                    name: change["after"]
+                    name: stored_value(name, change["after"])
                     for name, change in row["changes"].items()
-                    if name != "distributions"
+                    if name not in {"distributions", "source_id"}
                 }
+                values.update(derivation_flags(values, row["values"]))
+                if "set_id" in values:
+                    values["standalone_source_id"] = (
+                        None if values["set_id"] else row["destination_source_id"]
+                    )
+                elif "source_id" in row["changes"]:
+                    values["standalone_source_id"] = row["source_id"]
+                if "publication_state" in values:
+                    values["b1g_publication_state_s"] = values["publication_state"]
                 names = tuple(sorted(values))
                 updates[names].append(
                     {"target_id": identifier, **{"value_" + name: values[name] for name in names}}
@@ -681,8 +1055,31 @@ async def apply_rows(
                     "resource_id": identifier,
                     "fields": sorted(row["changes"]),
                     "clear_fields": row["clear_fields"],
-                    "lock_version": int(row["lock_version"]) + 1,
+                    "lock_version": row["lock_version"] + 1,
                 }
+                if move := row["changes"].get("set_id"):
+                    associations.extend(
+                        membership.association_events(
+                            actor,
+                            actor_id,
+                            {
+                                "resource_id": identifier,
+                                "set_id": move["after"],
+                                "source_id": row["destination_source_id"],
+                                "lock_version": details["lock_version"],
+                            },
+                            move["before"],
+                            row["previous_source_id"],
+                            f"Set ID changed in Resource CSV row {row['row']}",
+                            uuid5(key, str(row["row"])),
+                            key,
+                            software_version,
+                        )
+                    )
+                    if move["before"] is None and move["after"] is not None:
+                        assigned.append(identifier)
+                if transition := row["changes"].get("publication_state"):
+                    details.update({"from": transition["before"], "to": transition["after"]})
             if desired_links:
                 links.extend(
                     {
@@ -715,6 +1112,8 @@ async def apply_rows(
             grouped[tuple(sorted(record))].append(record)
         for group in grouped.values():
             await connection.execute(insert(resources), group)
+        if enqueue:
+            await queue_projections(connection, [record["id"] for record in records])
         if sources:
             await connection.execute(insert(evidence), sources)
         for names, group in updates.items():
@@ -729,6 +1128,12 @@ async def apply_rows(
                 ),
                 group,
             )
+            if enqueue:
+                await queue_projections(connection, [item["target_id"] for item in group])
+        if assigned:
+            await membership.complete_intake_assignments(connection, assigned)
+        if associations:
+            await connection.execute(insert(activity), associations)
         if replace_links:
             await connection.execute(
                 delete(distributions).where(distributions.c.resource_id.in_(replace_links))

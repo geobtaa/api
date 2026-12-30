@@ -1,5 +1,6 @@
 import type { LoaderFunctionArgs, MetaFunction } from 'react-router';
-import { useLoaderData } from 'react-router';
+import { data, useLoaderData, type HeadersFunction } from 'react-router';
+import { buildXRobotsTag } from '../lib/search-engine-indexing.server';
 import { ResourceView } from '../../src/pages/ResourceView';
 import { serverFetchJson } from '../lib/server-api';
 import type { GeoDocumentDetails } from '../../src/types/api';
@@ -14,6 +15,8 @@ import { isGeoportalErrorStatus } from '../../src/pages/errorPageContent';
  * For now, ResourceView fetches its own data, but we can pre-fetch here
  * and pass it as props in the future.
  */
+export const headers: HeadersFunction = ({ loaderHeaders }) => loaderHeaders;
+
 export async function loader({ params, request }: LoaderFunctionArgs) {
   const { id } = params;
 
@@ -35,12 +38,19 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
     ]);
 
     const lastApiUrl = `/api/v1/resources/${id}?format=json`;
-    return {
-      resource: resourceRes.data,
-      jsonLd: jsonLdRes,
-      lastApiUrl,
-      currentUrl,
-    };
+    const fields = resourceRes.data.attributes?.b1g;
+    const robots = buildXRobotsTag(
+      fields?.publication_state || fields?.b1g_publication_state_s
+    );
+    return data(
+      {
+        resource: resourceRes.data,
+        jsonLd: jsonLdRes,
+        lastApiUrl,
+        currentUrl,
+      },
+      { headers: robots ? { 'X-Robots-Tag': robots } : undefined }
+    );
   } catch (error) {
     console.error('Resource loader error:', error);
     if (error instanceof Response && isGeoportalErrorStatus(error.status)) {

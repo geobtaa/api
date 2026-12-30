@@ -97,7 +97,7 @@ async def test_selective_edit_explicit_clears_and_receipts(api, database_engine)
     contract = (await client.get("/api/v1/admin/contracts/resources")).json()
     assert contract["can_update"] and len(contract["fields"]) > 40
     assert len(contract["distribution_types"]) == 27
-    assert not {"id", "publication_state", "b1g_adminNote_sm"} & {
+    assert not {"id", "publication_state", "gbl_mdVersion_s"} & {
         field["name"] for field in contract["fields"]
     }
     body = {
@@ -120,7 +120,7 @@ async def test_selective_edit_explicit_clears_and_receipts(api, database_engine)
     assert result["metadata"]["gbl_georeferenced_b"] is False
     assert result["metadata"]["gbl_indexYear_im"] == [0]
     assert "schema_provider_s" not in result["metadata"]
-    assert result["metadata"]["gbl_mdVersion_s"] == "1.0"
+    assert "gbl_mdVersion_s" not in result["metadata"]
     assert result["source_record"] == record
     assert result["distributions"][0]["url"] == "https://example.org/original"
     assert (await patch(client, body, key)).json() == result
@@ -141,6 +141,33 @@ async def test_selective_edit_explicit_clears_and_receipts(api, database_engine)
     assert (await client.get("/api/v1/admin/sets/" + scope["set_id"] + "/activity")).json()[
         "total"
     ] == 3
+
+
+async def test_erasing_scalar_inputs_clears_saved_values_and_calculated_centroid(
+    api, database_engine
+):
+    client, _, _, _ = await seed(api)
+    fields = {
+        "b1g_dateAccessioned_dt": "2025-01-01",
+        "b1g_dateRetired_dt": "2026-01-01",
+        "dcat_bbox": "-97,43,-89,49",
+    }
+    saved = await patch(client, {"values": fields})
+    assert saved.json()["metadata"]["dcat_centroid"] == "46,-93"
+    erased = [*fields, "dct_title_s"]
+    key = uuid4()
+    result = await patch(
+        client, {"values": {**dict.fromkeys(erased, ""), "b1g_code_s": "001"}}, key
+    )
+    assert result.status_code == 200, result.text
+    metadata = result.json()["metadata"]
+    assert set(erased + ["dcat_centroid"]).isdisjoint(metadata)
+    assert metadata["b1g_code_s"] == "001" and metadata["schema_provider_s"] == "Provider"
+    async with database_engine.connect() as db:
+        details = await db.scalar(
+            select(activity.c.details).where(activity.c.idempotency_key == key)
+        )
+        assert details["clear_fields"] == sorted(erased)
 
 
 async def test_structured_distributions_order_and_clear(api, database_engine):
@@ -182,14 +209,14 @@ async def test_structured_distributions_order_and_clear(api, database_engine):
     "changes",
     [
         {"values": {"id": "new-id"}},
-        {"values": {"b1g_adminNote_sm": ["operational"]}},
+        {"values": {"b1g_harvestWorkflow_s": "removed"}},
         {"values": {"schema_provider_s": "X"}, "clear_fields": ["schema_provider_s"]},
-        {"clear_fields": ["dct_title_s"]},
+        {"clear_fields": ["gbl_mdVersion_s"]},
         {"values": {"dct_title_s": " "}},
         {"values": {"schema_provider_s": "  "}},
         {"values": {"dct_description_sm": ["  "]}},
         {"values": {"dct_description_sm": None}},
-        {"values": {"dct_accessRights_s": "Unknown"}},
+        {"values": {"dct_accessRights_s": 123}},
         {"values": {"dct_description_sm": "not an array"}},
         {"distributions": None},
         {"distributions": [{"distribution_type_id": 999, "url": "https://example.org"}]},
@@ -226,10 +253,29 @@ async def test_edit_access_scope_and_read_only_states(api, database_engine):
     async with database_engine.begin() as connection:
         await connection.execute(update(resources).values(publication_state="draft"))
         await connection.execute(update(sets).values(status="retired"))
-    assert (await patch(client, body)).status_code == 409
-    assert not (await client.get(BASE + "/" + encode_id("editor/test"), params={})).json()[
-        "editable"
-    ]
+    # A retired Set does not stop staff from editing its Resources.
+    assert (await client.get(BASE + "/" + encode_id("editor/test"), params={})).json()["editable"]
+    assert (await patch(client, body)).status_code == 200
+
+
+@pytest.mark.parametrize("state", ["draft", "unpublished"])
+async def test_ordinary_saves_merge_fields_and_last_edit_wins(api, database_engine, state):
+    client, _, _, _ = await seed(api)
+    async with database_engine.begin() as db:
+        await db.execute(update(resources).values(publication_state=state))
+    first, second = await asyncio.gather(
+        patch(client, {"values": {"dct_title_s": "First title"}}),
+        patch(client, {"values": {"schema_provider_s": "Another institution"}}),
+    )
+    assert first.status_code == second.status_code == 200
+    latest = max((first.json(), second.json()), key=lambda item: item["lock_version"])
+    assert latest["metadata"]["dct_title_s"] == "First title"
+    assert latest["metadata"]["schema_provider_s"] == "Another institution"
+    final = await patch(client, {"values": {"dct_title_s": "Last title"}})
+    assert final.status_code == 200
+    assert final.json()["metadata"]["dct_title_s"] == "Last title"
+    assert final.json()["metadata"]["schema_provider_s"] == "Another institution"
+    assert final.json()["lock_version"] == 4
 
 
 async def test_concurrent_edit_and_atomic_activity_rollback(api, database_engine):
@@ -300,7 +346,6 @@ def test_editor_contract_separates_rights_and_relationships():
     }
     assert "Rights & relationships" not in groups
     assert groups["Rights"] == {
-        "dct_accessRights_s",
         "dct_rights_sm",
         "dct_rightsHolder_sm",
         "dct_license_sm",
@@ -312,11 +357,9 @@ def test_editor_contract_separates_rights_and_relationships():
         "dct_source_sm",
         "dct_isVersionOf_sm",
         "dct_replaces_sm",
-        "dct_isReplacedBy_sm",
     }
-    assert {"dct_identifier_sm", "gbl_fileSize_s", "gbl_wxsIdentifier_s"} <= groups[
-        "Additional metadata"
-    ]
+    assert "dct_identifier_sm" in groups["Description"]
+    assert {"gbl_fileSize_s", "gbl_wxsIdentifier_s"} <= groups["Distributions"]
 
 
 @pytest.mark.parametrize("legacy_gaps", [False, True])
@@ -337,26 +380,34 @@ async def test_published_preview_confirmation_and_pending_projection(
             .values(
                 publication_state="published",
                 b1g_publication_state_s="published",
-                dct_language_sm=["English"],
+                dct_language_sm=None if legacy_gaps else ["eng"],
                 dct_accessRights_s="Public",
                 dct_license_sm=["license"],
                 b1g_code_s="test",
                 b1g_dct_accrualMethod_s="Manual",
                 b1g_dateAccessioned_s=date.today(),
-                b1g_language_sm=None if legacy_gaps else ["English"],
+                b1g_language_sm=["English"],
             )
         )
     body = {"lock_version": 1, "values": {"dct_title_s": "Published edit"}}
+    assert (
+        await client.post(
+            path + "/published-edits/preview", headers=headers(), json={"values": body["values"]}
+        )
+    ).status_code == 422
     assert (
         await client.post(path + "/published-edits/preview", headers=headers(), json=body)
     ).status_code == 403
     actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
     assert (await client.patch(path, headers=headers(), json=body)).status_code == 409
-    removed = {**body, "clear_fields": ["dct_license_sm"]}
+    removed = {**body, "clear_fields": ["gbl_resourceClass_sm"]}
     rejected = await client.post(path + "/published-edits/preview", headers=headers(), json=removed)
     assert rejected.status_code == 422
+    erased = {**body, "values": {"dct_title_s": ""}}
+    blocked = await client.post(path + "/published-edits/preview", headers=headers(), json=erased)
+    assert blocked.status_code == 422 and "Title" in blocked.text
     if legacy_gaps:
-        repaired = {**body, "values": {"b1g_language_sm": ["English"]}}
+        repaired = {**body, "values": {"dct_language_sm": ["eng"]}}
         improved = await client.post(
             path + "/published-edits/preview", headers=headers(), json=repaired
         )
@@ -376,7 +427,7 @@ async def test_published_preview_confirmation_and_pending_projection(
         assert saved.json()["lock_version"] == 2
         assert saved.json()["projection_status"] == "pending"
     async with database_engine.begin() as conn:
-        assert await conn.scalar(select(func.count()).select_from(projection_requests)) == 1
+        assert await conn.scalar(select(func.count()).select_from(projection_requests)) == 2
     result = await wait_for_public_read(database_engine, saved.json(), timeout=0.1)
     assert result.projection_status == "pending"
     async with database_engine.begin() as conn:
@@ -389,3 +440,210 @@ async def test_published_preview_confirmation_and_pending_projection(
     assert (
         await client.post(path + "/published-edits", headers=key, json=confirm)
     ).status_code == 404
+
+
+async def test_publication_round_trip_and_receipts(api, database_engine):
+    from app.resources.models import projection_requests
+
+    client, actors, _, record = await seed(api)
+    path = BASE + "/" + encode_id(record["id"])
+    url = path + "/publication"
+    publish = {"lock_version": 1, "target": "published"}
+    assert (await client.get(path)).json()["publication_targets"] == []
+    assert (await client.put(url, headers=headers(), json=publish)).status_code == 403
+    actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
+    assert (await client.get(path)).json()["publication_targets"] == ["published", "unpublished"]
+    for invalid in ({"confirmed": False}, {"target": "retired"}, {"values": {}}):
+        response = await client.put(url, headers=headers(), json={**publish, **invalid})
+        assert response.status_code == 422
+    async with database_engine.begin() as db:
+        await db.execute(update(resources).values(gbl_resourceClass_sm=None))
+    incomplete = await client.put(url, headers=headers(), json=publish)
+    assert incomplete.status_code == 422
+    assert incomplete.json()["detail"]["code"] == "publication_incomplete"
+    assert "Resource Class" in incomplete.text and "Metadata version" not in incomplete.text
+    assert "Licenses" not in incomplete.text and "Language labels" not in incomplete.text
+    complete = {
+        "gbl_resourceClass_sm": ["Maps"],
+        "dct_language_sm": ["eng"],
+        "dct_accessRights_s": "Restricted",
+    }
+    draft = await patch(client, {"lock_version": 1, "values": complete})
+    assert draft.status_code == 200, draft.text
+    stale = await client.put(url, headers=headers(), json=publish)
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "stale_version"
+    publish["lock_version"] = 2
+    key = headers()
+    for _ in range(2):
+        result = await client.put(url, headers=key, json=publish)
+        assert result.status_code == 200, result.text
+        item = result.json()
+        assert item["lock_version"] == 3
+        assert (
+            item["publication_state"] == item["metadata"]["b1g_publication_state_s"] == "published"
+        )
+        assert item["publication_targets"] == ["draft", "unpublished"]
+        assert item["projection_status"] == "pending"
+        assert item["distributions"] == draft.json()["distributions"]
+    unpublish = {"lock_version": 3, "target": "unpublished"}
+    assert (await client.put(url, headers=key, json=unpublish)).status_code == 409
+    result = await client.put(url, headers=headers(), json=unpublish)
+    assert result.status_code == 200, result.text
+    item = result.json()
+    assert item["publication_state"] == item["metadata"]["b1g_publication_state_s"] == "unpublished"
+    assert item["projection_status"] == "pending"
+    assert item["editable"] and item["publication_targets"] == ["draft", "published"]
+    edited = await patch(client, {"lock_version": 4, "values": {"dct_title_s": "Revised"}})
+    assert edited.json()["publication_state"] == "unpublished"
+    assert edited.json()["projection_status"] == "pending"
+    again = await client.put(url, headers=headers(), json={**publish, "lock_version": 5})
+    assert again.json()["metadata"]["dct_title_s"] == "Revised"
+    assert again.json()["publication_state"] == "published"
+    async with database_engine.connect() as conn:
+        assert (
+            await conn.scalars(
+                select(projection_requests.c.resource_version).order_by(
+                    projection_requests.c.resource_version
+                )
+            )
+        ).all() == [1, 2, 3, 4, 5, 6]
+        events = await conn.scalars(
+            select(activity.c.details)
+            .where(activity.c.action == "resource.updated")
+            .order_by(activity.c.occurred_at)
+        )
+        assert [(e["from"], e["to"]) for e in events if "from" in e] == [
+            ("draft", "published"),
+            ("published", "unpublished"),
+            ("unpublished", "published"),
+        ]
+    actors[0] = replace(actors[0], set_ids=frozenset())
+    assert (await client.put(url, headers=key, json=publish)).status_code == 404
+
+
+async def test_withdraw_incomplete_legacy_record_and_enforce_scope(api, database_engine):
+    client, actors, _, record = await seed(api)
+    path = BASE + "/" + encode_id(record["id"])
+    url = path + "/publication"
+    unpublish = {"lock_version": 1, "target": "unpublished"}
+    staff = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
+    async with database_engine.begin() as conn:
+        await conn.execute(
+            update(resources).values(publication_state="published", gbl_resourceClass_sm=None)
+        )
+    for actor in (
+        replace(staff, kind="service_account"),
+        replace(staff, permissions=staff.permissions - {"resources:update"}),
+    ):
+        actors[0] = actor
+        assert (await client.put(url, headers=headers(), json=unpublish)).status_code == 403
+    actors[0] = staff
+    async with database_engine.begin() as conn:
+        await conn.execute(update(sets).values(status="retired"))
+    assert "unpublished" in (await client.get(path)).json()["publication_targets"]
+    result = await client.put(url, headers=headers(), json=unpublish)
+    assert result.status_code == 200, result.text
+    from app.resources.editor import wait_for_public_read
+    from app.resources.models import projection_requests
+
+    async with database_engine.begin() as conn:
+        await conn.execute(update(projection_requests).values(visible_at=func.now()))
+    assert (
+        await wait_for_public_read(database_engine, result.json())
+    ).projection_status == "unlisted"
+    assert (await client.get(path)).json()["projection_status"] == "unlisted"
+    publish = {**unpublish, "lock_version": 2, "target": "published"}
+    assert (await client.put(url, headers=headers(), json=publish)).status_code == 422
+    async with database_engine.begin() as conn:
+        await conn.execute(update(resources).values(gbl_suppressed_b=True))
+    assert "published" in (await client.get(path)).json()["publication_targets"]
+    assert (await client.put(url, headers=headers(), json=publish)).status_code == 422
+    async with database_engine.begin() as conn:
+        await conn.execute(update(resources).values(gbl_suppressed_b=False, set_id=None))
+    assert "published" in (await client.get(path)).json()["publication_targets"]
+    assert (await client.put(url, headers=headers(), json=publish)).status_code == 422
+    draft = await client.put(url, headers=headers(), json={**publish, "target": "draft"})
+    assert draft.status_code == 200, draft.text
+    assert draft.json()["set_id"] is None
+
+
+async def test_suppressed_resource_in_deleted_set_can_change_publication(api, database_engine):
+    client, actors, scope, record = await seed(api)
+    actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
+    path = BASE + "/" + encode_id(record["id"])
+    async with database_engine.begin() as conn:
+        await conn.execute(update(sets).values(deleted_at=func.now()))
+        await conn.execute(
+            update(resources).values(
+                gbl_suppressed_b=True,
+                gbl_mdVersion_s="Aardvark",
+                dct_language_sm=["eng"],
+                dct_accessRights_s="Public",
+            )
+        )
+    for version, state in enumerate(("published", "unpublished", "draft"), 1):
+        item = (await client.get(path)).json()
+        assert state in item["publication_targets"]
+        result = await client.put(
+            path + "/publication",
+            headers=headers(),
+            json={"target": state, "lock_version": version},
+        )
+        assert result.status_code == 200, result.text
+        saved = result.json()
+        assert saved["publication_state"] == saved["metadata"]["b1g_publication_state_s"] == state
+        assert saved["metadata"]["gbl_suppressed_b"] is True
+        assert saved["set_deleted"] and saved["set_id"] == scope["set_id"]
+
+
+async def test_published_standalone_metadata_edit_requires_review_and_permission(
+    api, database_engine
+):
+    client, actors, _, record = await seed(api)
+    path = BASE + "/" + encode_id(record["id"])
+    async with database_engine.begin() as conn:
+        await conn.execute(update(resources).values(set_id=None, publication_state="published"))
+    assert not (await client.get(path)).json()["editable"]
+    actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
+    assert (await client.get(path)).json()["editable"]
+    body = {"lock_version": 1, "values": {"dct_title_s": "Standalone edit"}}
+    preview = await client.post(path + "/published-edits/preview", headers=headers(), json=body)
+    assert preview.status_code == 200, preview.text
+    result = await client.post(
+        path + "/published-edits",
+        headers=headers(),
+        json={"edit": body, "confirmed": True, "preview_id": preview.json()["preview_id"]},
+    )
+    assert result.status_code == 200, result.text
+    assert result.json()["set_id"] is None and result.json()["publication_state"] == "published"
+
+
+async def test_search_result_publication_uses_individual_permissions_and_current_version(
+    api, database_engine
+):
+    client, actors, _, record = await seed(api)
+    url = BASE + "/" + encode_id(record["id"]) + "/publication"
+
+    async def result():
+        page = (await client.get(BASE, params={"q": "Original"})).json()
+        assert not page["can_publish"]  # No bulk-update grant
+        (item,) = page["items"]
+        assert "set_status" not in item["metadata"]
+        return item
+
+    assert (await result())["publication_targets"] == []
+    actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
+    item = await result()
+    assert item["publication_targets"] == ["published", "unpublished"]
+    command = {"lock_version": item["lock_version"], "target": "unpublished"}
+    assert (await client.put(url, headers=headers(), json=command)).status_code == 200
+    assert (await client.put(url, headers=headers(), json=command)).status_code == 409
+    saved = await result()
+    assert saved["publication_state"] == "unpublished"
+    assert saved["publication_targets"] == ["draft", "published"]
+    assert saved["lock_version"] == item["lock_version"] + 1
+    async with database_engine.begin() as conn:
+        await conn.execute(update(sets).values(status="retired"))
+    retired_set = await result()
+    assert retired_set["publication_targets"] == ["draft", "published"]
+    assert retired_set["publication_blocker"] is None

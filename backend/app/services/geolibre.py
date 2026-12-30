@@ -1,9 +1,11 @@
 """Build GeoLibre launch links from public, browser-readable distributions."""
 
+import os
 import re
 from collections import Counter
 from pathlib import PurePosixPath
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
+from uuid import UUID
 
 # Public file collections checked in the hosted viewer. Keep these scoped to
 # dataset paths on providers that serve other kinds of content on the same host.
@@ -26,6 +28,30 @@ FILE_SUFFIXES = {
 }
 DOWNLOAD_FORMATS = {name.casefold(): name for name in FILE_SUFFIXES}
 DOWNLOAD_FORMATS["cloud optimized geotiff"] = "COG"
+
+
+# The format is explicit in the distribution. Give external readers an
+# extension without forwarding storage URLs or changing the catalog record.
+ASSET_EXTENSIONS = {
+    "PMTiles": "pmtiles",
+    "GeoJSON": "geojson",
+    "GeoParquet": "parquet",
+    "COG": "tif",
+}
+
+
+def _managed_file(url: str, format_name: str) -> str | None:
+    base = os.getenv("APPLICATION_URL", "").rstrip("/").removesuffix("/api/v1")
+    prefix = f"{base}/admin/api/v1/asset-files/"
+    if not base.startswith("https://") or not url.startswith(prefix):
+        return None
+    version = url.removeprefix(prefix)
+    try:
+        if str(UUID(version)) != version:
+            return None
+    except ValueError:
+        return None
+    return f"{url}.{ASSET_EXTENSIONS[format_name]}"
 
 
 def _eligible_file(url: str, format_name: str) -> bool:
@@ -162,7 +188,10 @@ def geolibre_links(references: dict, identifier: str | None = None) -> list[dict
             format_name = FORMAT_BY_URI.get(uri)
             if uri == "http://schema.org/downloadUrl":
                 format_name = DOWNLOAD_FORMATS.get(label.casefold())
-            if format_name and isinstance(url, str) and _eligible_file(url, format_name):
+            if not format_name or not isinstance(url, str):
+                continue
+            managed = _managed_file(url, format_name)
+            if managed or _eligible_file(url, format_name):
                 # Prefer a layer label over a generic format label for the same URL.
                 layer = "" if label.casefold() in DOWNLOAD_FORMATS else label
                 candidates.add((format_name, layer, url))
@@ -189,7 +218,8 @@ def geolibre_links(references: dict, identifier: str | None = None) -> list[dict
             label = f"PMTiles {archive_numbers[url]}"
         if layer:
             label += f" — {layer}"
+        target = _managed_file(url, fmt) or url
         links.append(
-            {"label": label, "url": f"https://web.geolibre.app/?data={quote(url, safe='')}"}
+            {"label": label, "url": f"https://web.geolibre.app/?data={quote(target, safe='')}"}
         )
     return links

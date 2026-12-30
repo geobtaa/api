@@ -36,7 +36,7 @@ it('shows adopted file details, the encoded parent link and read-only inventory'
       new Response(
         JSON.stringify(
           url.endsWith('/options')
-            ? { sets: [], types: [], manifest: false }
+            ? { writes_enabled: true, sets: [], types: [], manifest: false }
             : { items: [item], total: 1, limit: 25, offset: 0 }
         )
       )
@@ -96,6 +96,7 @@ it('shows a bridge original without offering file edits in a pilot Set', async (
           JSON.stringify(
             url.endsWith('/options')
               ? {
+                  writes_enabled: true,
                   sets: [{ set_id: 'pilot', title: 'Pilot' }],
                   types: [],
                   manifest: false,
@@ -141,7 +142,7 @@ it('previews small originals and recovers from unavailable images', async () => 
         new Response(
           JSON.stringify(
             url.endsWith('/options')
-              ? { sets: [], types: [], manifest: false }
+              ? { writes_enabled: true, sets: [], types: [], manifest: false }
               : { items: [item], total: 1, limit: 25, offset: 0 }
           )
         )
@@ -168,7 +169,7 @@ it('previews small originals and recovers from unavailable images', async () => 
   ).toBeVisible();
 });
 
-it('announces manifest errors and withholds confirmation until every row is valid', async () => {
+it('announces manifest errors and withholds confirmation when no rows are ready', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(
@@ -177,6 +178,7 @@ it('announces manifest errors and withholds confirmation until every row is vali
           JSON.stringify(
             url.endsWith('/options')
               ? {
+                  writes_enabled: true,
                   sets: [],
                   types: ['download'],
                   manifest: true,
@@ -213,7 +215,7 @@ it('announces manifest errors and withholds confirmation until every row is vali
   });
   fireEvent.click(screen.getByRole('button', { name: 'Preview manifest' }));
   expect(await screen.findByText('Unknown Resource')).toBeVisible();
-  expect(screen.getByText('1 rows. 1 with errors.')).toHaveAttribute(
+  expect(screen.getByText('1 row. 0 ready, 1 excluded.')).toHaveAttribute(
     'role',
     'status'
   );
@@ -232,10 +234,9 @@ it('offers upload from a Resource link using only its ID', async () => {
             url.includes('/options?resource_id=maps%2Flake')
               ? {
                   can_attach: true,
-                  sets: [
-                    { set_id: 'pilot', title: 'Pilot' },
-                    { set_id: 'other', title: 'Other' },
-                  ],
+                  writes_enabled: true,
+                  sets: [],
+                  deleted_inbox_set_ids: ['old-set'],
                   types: ['download'],
                 }
               : { items: [], total: 0, offset: 0, limit: 25 }
@@ -272,6 +273,7 @@ it.each([false, true])(
           JSON.stringify(
             url.endsWith('/options')
               ? {
+                  writes_enabled: true,
                   sets: [
                     { set_id: deleted ? 'other' : 'pilot', title: 'Pilot' },
                   ],
@@ -314,6 +316,7 @@ it('collects chosen and dropped files for review before upload', async () => {
         JSON.stringify(
           url.endsWith('/options')
             ? {
+                writes_enabled: true,
                 sets: [{ set_id: 'pilot', title: 'Pilot' }],
                 types: ['download'],
                 max_upload_bytes: 8,
@@ -365,4 +368,85 @@ it('collects chosen and dropped files for review before upload', async () => {
   expect(fetch.mock.calls.some(([url]) => url.endsWith('/uploads'))).toBe(
     false
   );
+});
+
+it('allows uploads to My inbox even when there are no Set inboxes', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      async (url: string) =>
+        new Response(
+          JSON.stringify(
+            url.endsWith('/options')
+              ? {
+                  personal_inbox: true,
+                  writes_enabled: true,
+                  sets: [],
+                  types: ['download'],
+                  max_upload_bytes: 1024,
+                }
+              : { items: [], total: 0, offset: 0, limit: 25 }
+          )
+        )
+    )
+  );
+  render(
+    <MemoryRouter>
+      <AssetsPage />
+    </MemoryRouter>
+  );
+  fireEvent.click(await screen.findByText('Add asset'));
+  fireEvent.change(screen.getByLabelText('Files'), {
+    target: { files: [new File(['test'], 'map.txt')] },
+  });
+  expect(screen.getByRole('button', { name: 'Upload 1 file' })).toBeEnabled();
+});
+
+it('continues a selection after one failed upload and retries only the failed file', async () => {
+  const uploads: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/options'))
+        return Response.json({
+          writes_enabled: true,
+          personal_inbox: true,
+          sets: [],
+          types: ['download'],
+          max_upload_bytes: 1024,
+        });
+      if (url.endsWith('/uploads')) {
+        uploads.push(JSON.parse(String(init?.body)).filename);
+        if (uploads.length === 1)
+          return Response.json(
+            {
+              detail: {
+                code: 'scan_unavailable',
+                message: 'Retry verification.',
+              },
+            },
+            { status: 503 }
+          );
+        return Response.json({ form: null });
+      }
+      if (url.endsWith('/verify')) return Response.json({ revision: 1 });
+      return Response.json({ items: [], total: 0, limit: 25, offset: 0 });
+    })
+  );
+  render(
+    <MemoryRouter>
+      <AssetsPage />
+    </MemoryRouter>
+  );
+  fireEvent.click(await screen.findByText('Add asset'));
+  const files = ['first.gpkg', 'second.pmtiles'].map(
+    (name) => new File(['asset'], name)
+  );
+  fireEvent.change(screen.getByLabelText('Files'), { target: { files } });
+  fireEvent.click(screen.getByRole('button', { name: 'Upload 2 files' }));
+  expect(await screen.findByText(/1 of 2 uploaded/)).toBeVisible();
+  expect(screen.getByRole('alert')).toHaveTextContent('Retry verification.');
+  fireEvent.click(screen.getByRole('button', { name: 'Upload 1 file' }));
+  expect(await screen.findByText('Files added to the inbox.')).toBeVisible();
+  expect(uploads).toEqual(['first.gpkg', 'second.pmtiles', 'first.gpkg']);
 });

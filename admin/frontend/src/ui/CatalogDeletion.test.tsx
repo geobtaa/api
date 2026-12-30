@@ -106,7 +106,7 @@ it('requires a fresh preview when the children change', async () => {
   expect(done).not.toHaveBeenCalled();
 });
 
-it('shows which Sets have open Tasks and disables confirmation for the affected mode', async () => {
+it('shows which Sets have open Tasks while allowing confirmed deletion', async () => {
   const { fetch } = setup();
   await screen.findByRole('checkbox', { name: /Also delete/ });
   fetch.mockResolvedValueOnce(
@@ -116,7 +116,7 @@ it('shows which Sets have open Tasks and disables confirmation for the affected 
   expect(await screen.findByRole('alert')).toHaveTextContent('County maps');
   expect(
     screen.getByRole('button', { name: 'Delete 10 records' })
-  ).toBeDisabled();
+  ).toBeEnabled();
   fireEvent.click(screen.getByRole('checkbox', { name: /Also delete/ }));
   await waitFor(() =>
     expect(screen.getByRole('button', { name: 'Delete Source' })).toBeEnabled()

@@ -19,22 +19,43 @@ def public_catalog_query(*columns):
     """Legacy catalogs retain their existing reads. Unified catalogs also contain staff drafts."""
     query = select(*columns)
     if GEOMG_V2_ENABLED:
-        query = query.where(resources.c.publication_state == "published")
+        query = query.where(
+            resources.c.publication_state == "published", resources.c.deleted_at.is_(None)
+        )
     return query
 
 
-async def require_published_resource(request: Request):
+def direct_catalog_query(*columns):
+    """Direct links may show unlisted records. Collection listings stay published-only."""
+    query = select(*columns)
+    if GEOMG_V2_ENABLED:
+        query = query.where(
+            resources.c.deleted_at.is_(None),
+            (resources.c.publication_state == "published")
+            | (
+                resources.c.publication_state.in_(("draft", "unpublished"))
+                & resources.c.gbl_suppressed_b.is_not(True)
+            ),
+        )
+    return query
+
+
+async def require_visible_resource(request: Request):
     identifier = request.path_params.get("id")
     if identifier is not None and GEOMG_V2_ENABLED:
         async with get_async_session() as session:
-            query = public_catalog_query(resources.c.id).where(resources.c.id == identifier)
-            if await session.scalar(query) is None:
+            query = direct_catalog_query(resources.c.publication_state).where(
+                resources.c.id == identifier
+            )
+            state = await session.scalar(query)
+            if state is None:
                 raise HTTPException(404, "Resource not found")
+            request.state.noindex = state != "published"
 
 
 router = APIRouter(
     responses=PUBLIC_ERROR_RESPONSES,
-    dependencies=[Depends(require_published_resource)],
+    dependencies=[Depends(require_visible_resource)],
 )
 
 # Logger

@@ -3,9 +3,9 @@
 from uuid import uuid4
 
 from sqlalchemy import insert, text, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.activity import activity
+from app.catalog_ids import generate_catalog_id, insert_catalog_record
 from app.domain import DomainError
 from app.identity.actors import actor_identity
 from app.resources.models import resources
@@ -15,6 +15,7 @@ from app.resources.service import resource_query
 from app.resources.validation import normalize
 from app.sets.models import commands
 from app.sets.service import command_receipt, get_set
+from app.sources.service import get_source
 
 
 def can_create(actor):
@@ -26,7 +27,9 @@ def can_create(actor):
 async def create_draft(engine, actor, command, key, software_version):
     if not can_create(actor):
         raise DomainError(403, "permission_denied", "Staff Resource creation permission required")
-    record = {"id": command.id, "dct_title_s": command.title, "gbl_mdVersion_s": "Aardvark"}
+    record = {"id": command.id or generate_catalog_id()}
+    if command.title.strip():
+        record["dct_title_s"] = command.title
     if command.description and command.description.strip():
         record["dct_description_sm"] = [command.description]
     values, _, errors, _ = normalize(record)
@@ -38,6 +41,10 @@ async def create_draft(engine, actor, command, key, software_version):
         scope = (
             await get_set(connection, actor, command.set_id, lock=True) if command.set_id else None
         )
+        if command.source_id:
+            await get_source(connection, actor, command.source_id)
+            if scope and scope.source_id != command.source_id:
+                raise DomainError(422, "source_mismatch", "Source differs from the Set parent")
         actor_id = await actor_identity(connection, actor)
         criteria, prior = await command_receipt(
             connection, actor_id, "resource:create", key, command.model_dump(), CreatedResource
@@ -51,19 +58,16 @@ async def create_draft(engine, actor, command, key, software_version):
             if visible is None:
                 raise DomainError(404, "not_found", "Resource not found")
             return prior
-        if scope and scope.status == "retired":
-            raise DomainError(409, "retired", "Choose a non-retired Set")
-        identifier = await connection.scalar(
-            pg_insert(resources)
-            .values(
-                **values,
-                set_id=command.set_id,
-                created_by_actor_id=actor_id,
-                publication_state="draft",
-                b1g_publication_state_s="draft",
-            )
-            .on_conflict_do_nothing(index_elements=[resources.c.id])
-            .returning(resources.c.id)
+        identifier = await insert_catalog_record(
+            connection,
+            resources.c.id,
+            generated=not command.id,
+            **values,
+            set_id=command.set_id,
+            standalone_source_id=None if scope else command.source_id,
+            created_by_actor_id=actor_id,
+            publication_state="draft",
+            b1g_publication_state_s="draft",
         )
         if identifier is None:
             raise DomainError(

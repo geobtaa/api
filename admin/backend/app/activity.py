@@ -76,7 +76,13 @@ activity = Table(
         + MANAGED_SUBJECT
         + " OR (set_id IS NULL AND source_id IS NULL AND lifecycle_id IS NULL "
         "AND resource_id IS NOT NULL AND workflow_id IS NULL AND job_id IS NULL "
-        "AND action IN ('resources.imported','resource.updated')) END",
+        "AND action IN ('resources.imported','resource.updated')) "
+        "OR (action = 'asset.updated' AND set_id IS NULL AND source_id IS NULL "
+        "AND lifecycle_id IS NULL AND resource_id IS NULL AND workflow_id IS NULL "
+        "AND workflow_version_id IS NULL AND job_id IS NULL AND details ? 'asset_id') "
+        "OR (action = 'assets.completed' AND set_id IS NULL AND source_id IS NULL "
+        "AND lifecycle_id IS NULL AND resource_id IS NULL AND workflow_id IS NULL "
+        "AND workflow_version_id IS NULL AND job_id IS NOT NULL) END",
         name="activity_subject",
     ),
     UniqueConstraint(

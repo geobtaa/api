@@ -28,7 +28,7 @@ export type SetRecord = {
   review_interval: string;
   harvest_interval: string;
   tags: string[];
-  admin_notes: string;
+  set_notes: string;
 };
 export const activityDateLabels = {
   last_activity: 'Last activity',
@@ -37,7 +37,9 @@ export const activityDateLabels = {
 } as const;
 
 export type SetContract = {
+  change_source?: boolean;
   can_delete?: boolean;
+  can_publish?: boolean;
   create: boolean;
   update: boolean;
   activity_read: boolean;
@@ -79,12 +81,12 @@ export async function loadImportSets(signal: AbortSignal) {
   while (sets.length < total) {
     const offset = sets.length ? '&offset=' + sets.length : '';
     const page = await request<Page<SetRecord>>(
-      setBase + '?limit=500' + offset,
+      setBase + '?limit=500&status=all' + offset,
       { signal }
     );
     sets.push(...page.items);
     total = page.total;
     if (!page.items.length) break;
   }
-  return sets.filter((set) => set.status !== 'retired');
+  return sets;
 }

@@ -22,7 +22,8 @@ async def test_staff_projection_precedes_bulk_and_honors_retry_lease():
                 next_attempt_at timestamptz, created_at timestamptz DEFAULT now()
             );
             CREATE TEMP TABLE resources (
-                id text, lock_version int, publication_state text, gbl_suppressed_b boolean
+                id text, lock_version int, publication_state text, gbl_suppressed_b boolean,
+                deleted_at timestamptz
             );
             CREATE TEMP TABLE alpha_bridge_state (resource_id text, resource_version int);
             INSERT INTO resources VALUES

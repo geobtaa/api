@@ -30,7 +30,7 @@ const item: SetRecord = {
   created_at: '2026-09-18T12:00:00Z',
   title: 'State Maps',
   endpoint_url: 'https://example.org/maps',
-  admin_notes: 'Staff context',
+  set_notes: 'Staff context',
   lock_version: 1,
   updated_at: '2026-09-21T12:00:00Z',
 };
@@ -46,7 +46,7 @@ const contract = {
     title: { maxLength: 250 },
     code: { maxLength: 128 },
     endpoint_url: {},
-    admin_notes: { maxLength: 10000 },
+    set_notes: { maxLength: 10000 },
   },
 };
 const ok = (data: unknown) => ({ ok: true, json: async () => data });
@@ -255,7 +255,8 @@ it('compares stale edits, preserves only edited fields on rebase, and clears opt
   click('Add tag');
   input('Tag 1', 'district|maps');
   input('Endpoint URL', '');
-  input('Staff-only notes', '');
+  expect(screen.getByLabelText('Set notes')).toHaveValue(item.set_notes);
+  input('Set notes', '');
   click('Save Set');
   await screen.findByText('Set changed');
   click('Load latest for comparison');
@@ -272,7 +273,7 @@ it('compares stale edits, preserves only edited fields on rebase, and clears opt
     code: 'EDIT',
     tags: ['district|maps'],
     endpoint_url: null,
-    admin_notes: '',
+    set_notes: '',
     lock_version: 2,
   });
   expect(screen.queryByLabelText('Set ID (optional)')).not.toBeInTheDocument();
@@ -365,6 +366,7 @@ it('preserves the parent Source filter through searching, paging, and creation',
   await waitFor(() =>
     expect(router.state.location.search).toContain('offset=25')
   );
+  expect(await screen.findByText('26–26 of 30')).toBeVisible();
   expect(router.state.location.search).toContain('source_id=parent');
   const params = new URLSearchParams(router.state.location.search);
   expect(Object.fromEntries(params)).toMatchObject({
@@ -422,6 +424,7 @@ it('shows the parent and protected Set history, including empty and restricted s
   expect(screen.getByText('Last reviewed')).toBeVisible();
   expect(screen.getByText('2026-09-20')).toBeVisible();
   expect(screen.queryByRole('textbox', { name: 'Last reviewed' })).toBeNull();
+  expect(screen.getByText('Set notes')).toBeVisible();
   expect(screen.getByText('Staff context')).toBeInTheDocument();
   expect(screen.getByText('py_umedia')).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Edit Set' })).toHaveAttribute(
@@ -523,4 +526,56 @@ it('refreshes the displayed Activity Log dates after saving a historical review'
       );
     }
   });
+});
+
+it('allows publication and metadata changes on a retired Set', async () => {
+  setup('/sets/State_Maps', (url) => {
+    if (url.includes('/admin/contracts/'))
+      return ok({ ...contract, can_publish: true });
+    if (url.endsWith('/publication'))
+      return ok({ counts: { draft: 2 }, excluded: 0, revision: 'reviewed' });
+    if (url.includes('/activity')) return ok(page([]));
+    return ok({ ...item, status: 'retired' });
+  });
+  expect(
+    await screen.findByRole('combobox', { name: 'New publication state' })
+  ).toBeEnabled();
+  expect(screen.getByRole('option', { name: 'Published' })).toBeEnabled();
+  expect(screen.getByRole('link', { name: 'Edit Set' })).toBeVisible();
+});
+
+it('moves the existing Set to a new Source and reloads its detail and editor (#616)', async () => {
+  let saved = item;
+  const { router } = setup('/sets/State_Maps/edit', (url, options) => {
+    if (url.includes('/admin/contracts/'))
+      return ok({ ...contract, change_source: true });
+    if (url.startsWith('/api/v1/admin/sources?'))
+      return ok(page([{ source_id: 'other', title: 'Other portal' }]));
+    if (options?.method === 'PATCH') {
+      expect(JSON.parse(String(options.body))).toEqual({
+        lock_version: 1,
+        source_id: 'other',
+      });
+      saved = {
+        ...item,
+        source_id: 'other',
+        source_title: 'Other portal',
+        lock_version: 2,
+      };
+    }
+    return ok(saved);
+  });
+  await screen.findByText('Current Source Parent portal');
+  click('Choose Source');
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Other portal — other' })
+  );
+  click('Save Set');
+  await waitFor(() => expect(saved.source_id).toBe('other'));
+  await act(() => router.navigate('/sets/State_Maps'));
+  expect(
+    await screen.findByRole('link', { name: /Other portal/ })
+  ).toHaveAttribute('href', '/sources/other');
+  await act(() => router.navigate('/sets/State_Maps/edit'));
+  expect(await screen.findByText('Current Source Other portal')).toBeVisible();
 });

@@ -1,4 +1,4 @@
-"""Read the four-column GEOMG Distribution exchange, grouped in file order."""
+"""Read the GEOMG Distribution exchange, grouped in file order."""
 
 import csv
 import io
@@ -10,7 +10,7 @@ from app.csv_exchange import chunks, csv_line, safe_cell
 from app.domain import DomainError
 from app.resources.models import distributions, resources
 from app.resources.schemas import DistributionEdit
-from app.resources.search import resource_visible
+from app.resources.search import predicate
 from app.resources.validation import VOCABULARY
 from app.sets.models import sets
 
@@ -24,18 +24,19 @@ def parse(source):
     groups = {}
     try:
         names = reader.fieldnames or []
-        if sorted(names) not in [sorted(COLUMNS), sorted((*COLUMNS, "_csv_encoding"))]:
+        if len(names) != len(set(names)) or not set(COLUMNS[:3]) <= set(names) <= {
+            *COLUMNS,
+            "_csv_encoding",
+        }:
             raise ValueError("Use the Distribution template: " + ", ".join(COLUMNS))
         for number, cells in enumerate(reader, 1):
             if cells.get("_csv_encoding") == "apostrophe-v1":
                 cells = {
                     k: v.removeprefix("'") if isinstance(v, str) else v for k, v in cells.items()
                 }
-            identifier = cells["friendlier_id"]
-            if not identifier or not identifier.strip():
-                raise ValueError(f"Row {number}: supply a Resource ID before previewing this file")
+            identifier = cells["friendlier_id"] or ""
             row = groups.setdefault(
-                identifier,
+                identifier if identifier.strip() else number,
                 dict(
                     row=number,
                     resource_id=identifier,
@@ -48,7 +49,9 @@ def parse(source):
             )
             row["input_rows"].append(number)
             type_id = TYPE_IDS.get(cells["reference_type"])
-            if None in cells or None in cells.values():
+            if not identifier.strip():
+                row["errors"].append(f"Row {number}: supply a Resource ID in friendlier_id")
+            elif None in cells or None in cells.values():
                 row["errors"].append(f"Row {number}: cell count does not match the template")
             elif cells.get("_csv_encoding", "") not in {"", "apostrophe-v1"}:
                 row["errors"].append(f"Row {number}: unsupported CSV encoding")
@@ -59,7 +62,7 @@ def parse(source):
                     link = DistributionEdit(
                         distribution_type_id=type_id,
                         url=cells["distribution_url"],
-                        label=cells["label"] or None,
+                        label=cells.get("label") or None,
                     )
                     row["distributions"].append(link.model_dump())
                 except ValueError as exc:
@@ -130,20 +133,20 @@ async def replace_groups(connection, replacements, key):
         await connection.execute(insert(distributions), group)
 
 
-async def export(engine, actor, set_id):
-    names = {v: k for k, v in TYPE_IDS.items()}
-    query = (
+def query(actor, q, set_id, filters, ids):
+    return (
         select(distributions)
         .join(resources, resources.c.id == distributions.c.resource_id)
         .outerjoin(sets, sets.c.set_id == resources.c.set_id)
-        .where(resource_visible(actor))
+        .where(predicate(actor, q, set_id, filters, ids))
         .order_by(distributions.c.resource_id, distributions.c.position, distributions.c.id)
     )
-    if set_id:
-        query = query.where(resources.c.set_id == set_id)
+
+
+async def stream(connection, statement):
+    names = {v: k for k, v in TYPE_IDS.items()}
     yield csv_line([*COLUMNS, "_csv_encoding"])
-    async with engine.connect() as connection:
-        rows = await connection.stream(query.execution_options(yield_per=500))
+    async with connection.stream(statement.execution_options(yield_per=500)) as rows:
         async for row in rows.mappings():
             yield csv_line(
                 [

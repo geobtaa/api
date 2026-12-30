@@ -7,10 +7,10 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import func, insert, or_, select, true, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.exc import IntegrityError
 
 from app.activity import activity
 from app.auth import Actor
+from app.catalog_ids import insert_catalog_record
 from app.domain import DomainError
 from app.identity.actors import actor_identity
 from app.resources.models import resources
@@ -18,6 +18,8 @@ from app.sets.models import commands, set_activities, sets
 from app.sets.schemas import (
     LegacySetCreate,
     LegacySetUpdate,
+    PreRenameSetCreate,
+    PreRenameSetUpdate,
     SetBrowse,
     SetCreate,
     SetResponse,
@@ -163,6 +165,9 @@ async def list_sets(engine, actor, filters: SetBrowse):
 
 async def replay_set(connection, snapshot):
     """Adapt an old receipt without substituting later Set edits or activity."""
+    if "admin_notes" in snapshot:
+        snapshot = dict(snapshot)
+        snapshot["set_notes"] = snapshot.pop("admin_notes")
     if "source_title" in snapshot:
         return SetResponse.model_validate(snapshot)
     title = await connection.scalar(
@@ -263,10 +268,15 @@ async def mutate(
     if set_id is None and actor.set_ids is not None:
         raise SetError(403, "permission_denied", "Creating a Set requires unrestricted Set scope")
     # Excluding the generated ID makes retries of an omitted-ID create replayable.
-    payload = command.model_dump(mode="json", exclude_unset=True)
+    # Hash historical requests with their original field names.
+    payload = command.model_dump(mode="json", exclude_unset=True, by_alias=True)
+    if "source_id" in payload:
+        authorize(actor, SOURCE_USE)
     operation = "create" if set_id is None else f"update:{set_id}"
     # CSV batches supply their outer transaction so all rows and evidence commit together.
     async with engine.begin() if connection is None else nullcontext(connection) as connection:
+        if set_id is not None and "source_id" in payload:
+            await get_source(connection, actor, command.source_id, lock=True)
         previous = None if set_id is None else await get_set(connection, actor, set_id, lock=True)
         if previous is None:
             await get_source(connection, actor, command.source_id, lock=True)
@@ -276,28 +286,25 @@ async def mutate(
         )
         if replay is not None:
             return replay
-        if isinstance(command, (LegacySetCreate, LegacySetUpdate)):
+        if isinstance(
+            command, (LegacySetCreate, LegacySetUpdate, PreRenameSetCreate, PreRenameSetUpdate)
+        ):
             raise SetError(422, "validation_error", "Use the current editable Set fields")
         if "workflow_catalog_id" in payload:
             await require_catalog(connection, payload["workflow_catalog_id"])
         if previous is None:
             changed_fields = set(payload) - {"set_id"}
-            set_id = command.set_id
-            try:
-                await connection.execute(
-                    insert(sets).values(
-                        **command.model_dump(),
-                        created_by_actor_id=actor_id,
-                        updated_by_actor_id=actor_id,
-                    )
-                )
-            except IntegrityError as exc:
-                if getattr(exc.orig, "sqlstate", None) == "23505":
-                    raise SetError(409, "duplicate_set_id", "Set ID already exists") from exc
-                raise
+            set_id = await insert_catalog_record(
+                connection,
+                sets.c.set_id,
+                generated="set_id" not in payload,
+                **command.model_dump(),
+                created_by_actor_id=actor_id,
+                updated_by_actor_id=actor_id,
+            )
+            if set_id is None:
+                raise SetError(409, "duplicate_set_id", "Set ID already exists")
         else:
-            if previous.status == "retired":
-                raise SetError(409, "retired", "Restore this Set before editing")
             values = dict(payload)
             expected = values.pop("lock_version")
             changed_fields = {k for k, v in values.items() if getattr(previous, k) != v}
@@ -325,6 +332,11 @@ async def mutate(
             action="set.created" if previous is None else "set.updated",
             details={
                 "fields": sorted(changed_fields),
+                **(
+                    {"previous_source_id": previous.source_id, "source_id": result.source_id}
+                    if previous and "source_id" in changed_fields
+                    else {}
+                ),
                 "previous_version": previous.lock_version if previous else None,
                 "lock_version": result.lock_version,
             },

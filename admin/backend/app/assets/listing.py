@@ -43,8 +43,9 @@ BRIDGE_VISIBLE = """
 async def page(conn, actor, q, rid, inbox, offset, limit):
     access = service.scope(actor)
     where = ["(a.resource_id IS NULL OR r.id IS NOT NULL)", "r.deleted_at IS NULL"]
+    where.append(service.INBOX_OWNER)
     # A global reader with intake access can see both assigned and unassigned
-    # Resources. In this case only parent existence is needed to exclude orphans.
+    # Resources. Personal inbox files still require an owner match.
     if not (access["global"] and access["intake"]):
         where.append(service.SCOPE)
     params = {**access, "limit": limit, "offset": offset}
@@ -74,13 +75,14 @@ async def page(conn, actor, q, rid, inbox, offset, limit):
         WITH visible AS MATERIALIZED (
           SELECT a.asset_id,a.attachment_id,a.created_at,a.position
           FROM (
-            SELECT a.asset_id,a.attachment_id,a.created_at,a.position,a.resource_id,a.set_id
+            SELECT a.asset_id,a.attachment_id,a.created_at,a.position,a.resource_id,a.set_id,
+                   a.inbox_owner_id
                    {managed_search}
               FROM managed_assets a JOIN asset_versions v ON v.asset_id=a.asset_id
                AND v.version_number=1 WHERE NOT a.removed
             UNION ALL
             SELECT NULL::uuid,b.id,b.created_at AT TIME ZONE 'UTC',b.position,
-                   b.resource_id,NULL::text
+                   b.resource_id,NULL::text,NULL::uuid
                    {bridge_search}
             {BRIDGE_VISIBLE}
           ) a LEFT JOIN resources r ON r.id=a.resource_id

@@ -68,7 +68,7 @@ class Catalog:
 
     @property
     def editable(self):
-        return [k for k in self.edit.model_fields if k != "lock_version"]
+        return [k for k in self.edit.model_fields if k not in {"lock_version", "source_id"}]
 
     def columns(self):
         ids = [self.id_field, "source_id"] if self.name == "sets" else [self.id_field]
@@ -83,7 +83,7 @@ class Catalog:
     def query(self, actor):
         query = select(self.table).where(self.table.c.deleted_at.is_(None))
         if self.name == "sets":
-            query = query.where(set_service.visible(actor), sets.c.status != "retired")
+            query = query.where(set_service.visible(actor))
         return query
 
     def authorize(self, actor, mode=None):
@@ -137,7 +137,7 @@ async def export(connection, spec, actor):
     async for row in rows.mappings():
         cells = dict(row)
         for name in array_fields:
-            cells[name] = json.dumps(cells[name], ensure_ascii=False)
+            cells[name] = json.dumps(cells[name], ensure_ascii=False) if cells[name] else ""
         yield csv_line(
             [
                 "apostrophe-v1" if k == "_csv_encoding" else safe_cell(str(cells.get(k) or ""))
@@ -221,10 +221,12 @@ async def plan(connection, spec, actor, command, *, lock=False):
                 if not old:
                     raise ValueError("Record missing or unavailable")
                 if spec == SETS and raw.get("source_id") and raw["source_id"] != old["source_id"]:
-                    raise ValueError("A Set's Source ID is immutable")
-                version = raw.get("lock_version") or ""
+                    set_service.authorize(actor, set_service.SOURCE_USE)
+                    await source_service.get_source(connection, actor, raw["source_id"])
+                    fields["source_id"] = raw["source_id"]
+                version = raw.get("lock_version") or str(old["lock_version"])
                 if not version.isascii() or not version.isdigit() or int(version) < 1:
-                    raise ValueError("Export the catalog and keep its lock_version column")
+                    raise ValueError("Use a positive lock_version or leave it out")
                 if int(version) != old["lock_version"]:
                     row.outcome = "conflict"
                     raise ValueError(

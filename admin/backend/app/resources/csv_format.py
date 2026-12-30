@@ -1,7 +1,19 @@
 """GEOMGv1 primary column names, in the supplied export's order.
 
-Administrative columns are accepted as source evidence, never Resource mutations.
+Code and Publication State are editable. Other legacy administration stays in evidence.
 """
+
+import csv
+import json
+import re
+from datetime import datetime
+from typing import Literal
+
+from app.resources.profile import LABELS as PROFILE_LABELS
+
+Format = Literal["labels", "technical"]
+# Continue to recognize geomg-v1 when importing existing spreadsheets.
+ENCODINGS = {"labels": "geomg-v2", "geomg": "geomg-v1", "technical": "apostrophe-v1"}
 
 PRIMARY = {
     "Title": "dct_title_s",
@@ -31,7 +43,6 @@ PRIMARY = {
     "GeoNames": "b1g_geonames_sm",
     "Coordinate Reference System": "b1g_dct_conformsTo_sm",
     "Spatial Resolution in Meters": "b1g_dcat_spatialResolutionInMeters_sm",
-    "Spatial Resolution as Text": "b1g_geodcat_spatialResolutionAsText_sm",
     "Georeferenced": "gbl_georeferenced_b",
     "Provenance": "b1g_dct_provenance_sm",
     "Format": "dct_format_s",
@@ -53,7 +64,6 @@ PRIMARY = {
     "WxS Identifier": "gbl_wxsIdentifier_s",
 }
 EVIDENCE = {
-    "Publication State",
     "Website Platform",
     "Endpoint URL",
     "Endpoint Description",
@@ -70,11 +80,12 @@ EVIDENCE = {
     "Deprioritized",
     "Mediator",
     "Access",
-    "Code",
     "Tags",
     "Admin Note",
 }
 EXTRA = {
+    "Code": "b1g_code_s",
+    "Publication State": "publication_state",
     "Source ID": "source_id",
     "Metadata Version": "gbl_mdVersion_s",
     "Provenance Statement": "b1g_dct_provenanceStatement_sm",
@@ -84,17 +95,30 @@ EXTRA = {
     "Distributions": "distributions",
     "CSV Encoding": "_csv_encoding",
 }
-ALIASES = PRIMARY | EXTRA
+ALIASES = (
+    {
+        label: name
+        for name, label in PROFILE_LABELS.items()
+        if name not in {"b1g_publication_state_s", "dct_references_s", "b1g_access_s"}
+    }
+    | PRIMARY
+    | EXTRA
+)
+EVIDENCE -= ALIASES.keys()
 LABELS = {name: label for label, name in ALIASES.items()}
 
 
 def field_name(label):
+    if label == "b1g_publication_state_s":
+        return "publication_state"
     if label.endswith("__clear"):
         return ALIASES.get(label[:-7], label[:-7]) + "__clear"
+    if label in LABELS:
+        return label
     return ALIASES.get(label, LEGACY_PUBLICATION_FIELDS.get(label, label))
 
 
-# These GEOMGv1 columns describe administration at the time of export.
+# Legacy schema fields excluded from descriptive publication requirements.
 LEGACY_PUBLICATION_FIELDS = {
     "b1g_code_s": "Code",
     "b1g_dateAccessioned_s": "Date Accessioned",
@@ -103,31 +127,109 @@ LEGACY_PUBLICATION_FIELDS = {
 }
 
 
-def validate_header(header, template, *, friendly):
-    """Require a complete current template or a complete GBL Admin primary export."""
-    present = set(header)
-    legacy = set(PRIMARY.values()) | EVIDENCE
-    missing_template = set(template) - present
-    missing_legacy = legacy - present
-    if not missing_template or not missing_legacy:
-        return
-    if present & EVIDENCE:
-        missing, format_name = missing_legacy, "GBL Admin export"
-    else:
-        missing, format_name = missing_template, "Resource CSV template"
-    labels = sorted(LABELS.get(name, name) if friendly else name for name in missing)
-    raise ValueError(f"Incomplete {format_name}. Missing columns: {', '.join(labels)}.")
+# Only decode sequences that safe_text can produce. An apostrophe before
+# ordinary text (e.g. '90s) is part of an edited cell, even in a marked export.
+ESCAPED_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n", "'")
+
+
+def list_cell(value, name, heading, encoding, kind):
+    """Read standard pipe lists and preserve older files' per-column formats."""
+    technical = heading not in ALIASES and name != "gbl_dateRange_drsim"
+    legacy_array = value.startswith("[") and (
+        encoding == ENCODINGS["geomg"] or heading == "gbl_dateRange_drsim"
+    )
+    if name == "distributions" or technical or legacy_array:
+        parsed = json.loads(value)
+        if not isinstance(parsed, list):
+            raise ValueError("use a JSON array")
+        return parsed
+
+    parts = pipe_values(value, marked=encoding == ENCODINGS["labels"])
+    if kind == "integer_list":
+        try:
+            return [int(part) for part in parts]
+        except ValueError:
+            raise ValueError("Use whole numbers separated by |, such as 1898|1899.") from None
+    return parts
+
+
+def pipe_values(value, *, marked):
+    """Marked exports quote individual values containing literal pipes or line breaks."""
+    if marked:
+        if value == r"\0":
+            return []
+        if value.startswith('"'):
+            try:
+                return next(csv.reader([value], delimiter="|", strict=True))
+            except csv.Error:
+                raise ValueError("Check the quotes around pipe-separated values.") from None
+    parts = value.split("|")
+    if any(not part.strip() for part in parts):
+        raise ValueError("Remove empty values between pipes.")
+    return parts
+
+
+def decode_cell(value):
+    if len(value) >= 2 and value[0] == "'" and value[1] in ESCAPED_PREFIXES:
+        return value[1:]
+    return value
+
+
+DATE_COLUMNS = ("b1g_dateAccessioned_dt", "b1g_dateRetired_dt", "dct_issued_s")
+SPREADSHEET_DATE = re.compile(
+    r"(\d{1,2})/(\d{1,2})/(\d{4}|\d{2})(?: (\d{1,2}):(\d{2})(?::(\d{2}))?)?"
+)
+
+
+def spreadsheet_date(name, value, stored=None):
+    """Restore ISO dates that Excel or Google Sheets saved as month/day/year.
+
+    Return other text unchanged so normal validation can accept, warn or reject it.
+    """
+    match = SPREADSHEET_DATE.fullmatch(value.strip())
+    if not match or value == stored:
+        return value
+    month, day, year, hour, minute, second = match.groups()
+    try:
+        parsed = datetime(
+            int(year) + (2000 if len(year) == 2 else 0),
+            int(month),
+            int(day),
+            int(hour or 0),
+            int(minute or 0),
+            int(second or 0),
+        )
+    except ValueError:
+        return value
+    if name == "dct_issued_s":
+        if hour:
+            return value
+        if len(year) == 2:
+            # The century is ambiguous for historical items unless the saved date settles it.
+            same = re.fullmatch(rf"\d\d{year}-{parsed:%m-%d}", stored or "")
+            return stored if same else value
+        return parsed.date().isoformat()
+    # Excel drops seconds. Keep the saved timestamp when nothing else changed.
+    if stored and not second and stored.replace(second=0, microsecond=0) == parsed:
+        return stored.isoformat()
+    return parsed.isoformat()
 
 
 def crosswalk(columns):
     legacy = {label: name for name, label in LEGACY_PUBLICATION_FIELDS.items()}
     rules = {
         "id": "Required Resource ID for create and update",
-        "dct_title_s": "Required title. An empty Title cell is invalid",
-        "lock_version": "Checks for edits since export. Leave blank to use the version at preview.",
-        "set_id": "Optional assertion of the managing Set",
-        "source_id": "Optional assertion of the managing Set's Source",
-        "gbl_mdVersion_s": "Defaults to Aardvark on create. Blank clears the version on update",
+        "dct_title_s": "Required for publication only. Blank clears a draft title.",
+        "publication_state": (
+            "Also accepts b1g_publication_state_s. Use draft, published, unpublished or retired. "
+            "Blank keeps the current state or defaults to draft on create."
+        ),
+        "set_id": (
+            "For existing IDs, enter the destination Set ID to move, (none) to make the "
+            "Resource standalone, or leave blank to keep the current Set."
+        ),
+        "source_id": "Match the Set’s Source if assigned. Use (none) to clear a standalone Source.",
+        "gbl_mdVersion_s": "Generated as Aardvark for OGM export.",
         "_csv_encoding": "Keep this marker when editing an exported file",
         "distributions": "Ordered JSON list. A blank cell removes all links on update",
     }
@@ -135,6 +237,10 @@ def crosswalk(columns):
         name = field_name(label)
         rule = rules.get(name, "Editable metadata. A blank cell clears the value on update")
         yield label, name, rule
+        if (alias := LABELS.get(name)) and alias != label:
+            yield alias, name, f"Legacy heading for {label}"
+    yield "Distributions", "distributions", rules["distributions"]
+    yield "B1G Language", "b1g_language_sm", "Derived from Language. Legacy input ignored."
     for label in sorted(EVIDENCE):
         yield (
             label,

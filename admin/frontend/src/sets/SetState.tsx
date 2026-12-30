@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useBeforeUnload, useBlocker } from 'react-router';
-import { ActionButton, TextArea, TextInput } from '../ui/controls';
+import { ActionButton } from '../ui/controls';
 import { DiscardDialog } from '../ui/DiscardDialog';
 import { ui } from '../ui/styles';
 import {
@@ -22,8 +22,6 @@ export function SetState({
 }) {
   const [open, setOpen] = useState(false);
   const [preview, setPreview] = useState<SetStatePreview | null>(null);
-  const [reason, setReason] = useState('');
-  const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pending = useRef(false);
@@ -31,9 +29,9 @@ export function SetState({
   const summary = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const allow = useRef(false);
-  const blocker = useBlocker(() => !allow.current && (busy || !!reason));
+  const blocker = useBlocker(() => !allow.current && busy);
   useBeforeUnload((event) => {
-    if (!allow.current && (busy || reason)) event.preventDefault();
+    if (!allow.current && busy) event.preventDefault();
   });
   useEffect(() => {
     if (error) summary.current?.focus();
@@ -51,7 +49,6 @@ export function SetState({
     pending.current = true;
     setBusy(true);
     setError('');
-    setConfirmed(false);
     setPreview(null);
     receipt.current = null;
     try {
@@ -70,22 +67,13 @@ export function SetState({
 
   async function apply(event: React.FormEvent) {
     event.preventDefault();
-    if (
-      pending.current ||
-      !preview ||
-      !confirmed ||
-      !reason.trim() ||
-      !preview.can_proceed
-    )
-      return;
+    if (pending.current || !preview?.can_proceed) return;
     pending.current = true;
     setBusy(true);
     setError('');
     const body = JSON.stringify({
       target: preview.target,
       lock_version: preview.lock_version,
-      reason,
-      confirmed,
     });
     if (receipt.current?.body !== body)
       receipt.current = { body, key: crypto.randomUUID() };
@@ -100,7 +88,6 @@ export function SetState({
         },
       });
       allow.current = true;
-      setReason('');
       setPreview(null);
       setOpen(false);
       changed();
@@ -154,7 +141,7 @@ export function SetState({
               <p>{error}</p>
               <p>
                 Retry an uncertain result with the same details. If the Set
-                changed, refresh the preview and confirm again.
+                changed, refresh the preview and try again.
               </p>
             </div>
           )}
@@ -180,34 +167,11 @@ export function SetState({
               )}
               <fieldset disabled={busy}>
                 <legend className="sr-only">Confirm Set state</legend>
-                <div className={ui.field}>
-                  <label htmlFor="set-state-reason">Reason (required)</label>
-                  <TextArea
-                    id="set-state-reason"
-                    required
-                    maxLength={1000}
-                    value={reason}
-                    onChange={(event) => {
-                      setReason(event.target.value);
-                      setConfirmed(false);
-                    }}
-                  />
-                  <label>
-                    <TextInput
-                      type="checkbox"
-                      checked={confirmed}
-                      onChange={(event) => setConfirmed(event.target.checked)}
-                    />{' '}
-                    I confirm this Set state change.
-                  </label>
-                </div>
                 <div className={ui.actions}>
                   <ActionButton
                     className={ui.primary}
                     type="submit"
-                    disabled={
-                      !confirmed || !reason.trim() || !preview.can_proceed
-                    }
+                    disabled={!preview.can_proceed}
                   >
                     Confirm state change
                   </ActionButton>
@@ -222,8 +186,6 @@ export function SetState({
                     className={ui.secondary}
                     type="button"
                     onClick={() => {
-                      setReason('');
-                      setConfirmed(false);
                       setPreview(null);
                       setError('');
                       receipt.current = null;

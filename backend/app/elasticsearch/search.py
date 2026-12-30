@@ -84,12 +84,32 @@ def normalize_include_filter_operator(value: str | None) -> IncludeFilterOperato
     return "and" if str(value or "").lower() == "and" else "or"
 
 
-def public_visibility_filter_clauses(*, include_non_public: bool = False) -> list[dict]:
+def has_import_filter(*filters: dict | None) -> bool:
+    """Only an exact, nonempty positive import filter can select unlisted records."""
+    for group in filters:
+        if not group or "import_id" not in group:
+            continue
+        value = group["import_id"]
+        ids = value if isinstance(value, list) else [value]
+        if ids and all(type(i) in (str, int) and str(i).strip() not in ("", "*") for i in ids):
+            return True
+    return False
+
+
+def public_visibility_filter_clauses(
+    *, include_non_public: bool = False, import_scope: bool = False
+) -> list[dict]:
     """Return the default public-resource filters for Elasticsearch queries."""
-    if include_non_public:
+    if include_non_public and not import_scope:
         return []
+    states = (
+        {"terms": {PUBLICATION_STATE_FIELD: ["published", "draft", "unpublished"]}}
+        if import_scope
+        else {"term": {PUBLICATION_STATE_FIELD: "published"}}
+    )
     return [
-        {"term": {PUBLICATION_STATE_FIELD: "published"}},
+        states,
+        *([{"bool": {"must_not": [{"exists": {"field": "deleted_at"}}]}}] if import_scope else []),
         {
             "bool": {
                 "should": [
@@ -153,6 +173,7 @@ def _build_case_insensitive_facet_regex(query_text: str) -> str:
 # Fields that should use their `.keyword` subfield for aggregations and filters
 # Note: geo_country, geo_region, geo_county are already keyword fields, so they don't need .keyword
 KEYWORD_FILTER_FIELDS = {
+    "import_id",
     "dct_spatial_sm",
     "gbl_resourceClass_sm",
     "gbl_resourceType_sm",
@@ -1550,7 +1571,8 @@ class SearchQueryBuilder:
 
     def _build_filters(self) -> SearchFilterPlan:
         filter_clauses = public_visibility_filter_clauses(
-            include_non_public=self.params.include_non_public
+            include_non_public=self.params.include_non_public,
+            import_scope=has_import_filter(self.params.fq, self.params.include_filters),
         )
         must_not_clauses = []
         bbox_filter_info = None
@@ -2620,7 +2642,9 @@ async def map_h3_aggregation(
     if resolution < 2 or resolution > 8:
         resolution = 5
     normalized_filter_operator = normalize_include_filter_operator(include_filter_operator)
-    filter_clauses = public_visibility_filter_clauses(include_non_public=include_non_public)
+    filter_clauses = public_visibility_filter_clauses(
+        include_non_public=include_non_public, import_scope=has_import_filter(fq, include_filters)
+    )
     must_not_clauses = []
 
     if fq:
@@ -3118,7 +3142,9 @@ async def get_facet_values(
 
     # Build the same filter query structure as search_resources
     normalized_filter_operator = normalize_include_filter_operator(include_filter_operator)
-    filter_clauses = public_visibility_filter_clauses(include_non_public=include_non_public)
+    filter_clauses = public_visibility_filter_clauses(
+        include_non_public=include_non_public, import_scope=has_import_filter(fq, include_filters)
+    )
     must_not_clauses = []
 
     if fq:
