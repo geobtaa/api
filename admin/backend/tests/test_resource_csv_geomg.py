@@ -57,22 +57,22 @@ async def test_primary_import_evidence_and_copy_roundtrip(api):
     assert saved["source_record"]["geomg_v1_source"]["Harvest Workflow"] == "legacy-workflow"
     assert saved["source_record"]["publication_state"] == "draft"
     assert saved["publication_state"] == "draft"
-    exported = await client.get(BASE + "/csv/export", params={"format": "geomg"})
+    exported = await client.get(BASE + "/csv/export")
     rows = list(csv.DictReader(io.StringIO(exported.text)))
     row = next(row for row in rows if row["ID"] == "primary-example")
     assert row["Publication State"] == "draft"
-    assert list(row)[:3] == ["Title", "Alternative Title", "Description"]
+    assert row["CSV Encoding"] == "geomg-v2" and "Distributions" not in row
     assert row["Resource Class"] == "Maps|Datasets"
     assert row["Index Year"] == "1900|2000"
     assert row["Georeferenced"] == "false"
     assert "Admin Note" not in row
     _, result = await preview(client, scope, exported.text)
     assert all(item["outcome"] == "unchanged" for item in result["items"])
-    template = await client.get(BASE + "/csv/template?format=geomg")
+    template = await client.get(BASE + "/csv/template")
     assert next(csv.reader(io.StringIO(template.text))) == list(row)
 
 
-@pytest.mark.parametrize("format", ["labels", "geomg"])
+@pytest.mark.parametrize("legacy_input", [False, True])
 @pytest.mark.parametrize(
     "values",
     [
@@ -89,22 +89,24 @@ async def test_primary_import_evidence_and_copy_roundtrip(api):
         ["Back\\slash", "Unicode café"],
     ],
 )
-async def test_lossless_friendly_lists(api, values, format):
+async def test_lossless_friendly_lists(api, values, legacy_input):
     client, _, scope, _ = await seed(api)
-    source = document(
-        ["id", "lock_version", "dct_description_sm"], ["editor/test", "1", json.dumps(values)]
-    )
+    if legacy_input:
+        source = document(
+            ["ID", "Description", "CSV Encoding"], ["editor/test", json.dumps(values), "geomg-v1"]
+        )
+    else:
+        source = document(["id", "dct_description_sm"], ["editor/test", json.dumps(values)])
     body, _ = await preview(client, scope, source)
     assert (
         await client.post(BASE + "/csv/import", headers=headers(uuid4()), json=body)
     ).status_code == 200
-    exported = await client.get(BASE + "/csv/export", params={"format": format})
-    if format == "labels":
-        assert validate_export(io.StringIO(exported.text)) == 1
-        (row,) = csv.DictReader(io.StringIO(exported.text))
-        assert row["Description"] != json.dumps(values)
-        if values == ["A|B", "C"]:
-            assert row["Description"] == '"A|B"|"C"'
+    exported = await client.get(BASE + "/csv/export")
+    assert validate_export(io.StringIO(exported.text)) == 1
+    (row,) = csv.DictReader(io.StringIO(exported.text))
+    assert row["Description"] != json.dumps(values)
+    if values == ["A|B", "C"]:
+        assert row["Description"] == '"A|B"|"C"'
     _, plan = await preview(client, scope, exported.text)
     assert plan["items"][0]["outcome"] == "unchanged", plan
 
@@ -179,7 +181,7 @@ async def test_large_place_array_and_explicit_empty_subject_round_trip(api):
     detail = (await client.get(BASE + "/" + encode_id("large-places"), params={})).json()
     assert detail["metadata"]["dct_spatial_sm"] == places
     assert detail["metadata"]["dct_subject_sm"] == ["A", "", "B"]
-    exported = await client.get(BASE + "/csv/export?format=geomg")
+    exported = await client.get(BASE + "/csv/export")
     _, plan = await preview(client, scope, exported.text)
     assert all(row["outcome"] == "unchanged" for row in plan["items"]), [
         (r["outcome"], r["errors"], list(r["changes"])) for r in plan["items"]
@@ -242,7 +244,7 @@ async def test_omitted_cells_preserve_provider_and_links_but_empty_cells_clear(a
     assert "schema_provider_s" not in cleared["metadata"] and cleared["distributions"] == []
 
 
-@pytest.mark.parametrize("format", ["labels", "geomg", "technical"])
+@pytest.mark.parametrize("format", ["labels", "technical"])
 async def test_literal_apostrophes_survive_edit_and_formula_safe_export(api, format):
     client, _, _, _ = await seed(api)
     url = BASE + "/csv/export?format=" + format
@@ -273,7 +275,7 @@ async def test_resource_code_csv_edit_filter_and_clear(api):
     await import_sheet(client, document(["ID", "Title"], [rid, "Revised"]))
     params = {"filters": json.dumps({"code": ["001-A"]})}
     assert (await client.get(BASE, params=params)).json()["total"] == 1
-    for fmt, label in [("geomg", "Code"), ("technical", "b1g_code_s")]:
+    for fmt, label in [("labels", "Code"), ("technical", "b1g_code_s")]:
         exported = await client.get(BASE + "/csv/export", params={**params, "format": fmt})
         (row,) = csv.DictReader(io.StringIO(exported.text))
         assert row[label] == "001-A"

@@ -1,4 +1,5 @@
 import { appUrl } from '../api';
+import { DistributionExport } from './DistributionExport';
 import { resourcePath } from '../urlIds';
 import { ApiError } from '../api';
 import { ui } from '../ui/styles';
@@ -335,17 +336,12 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
             </Link>
           </>
         )}
-        {entity !== 'resources' && (
-          <a
-            className={ui.secondary}
-            href={appUrl(
-              downloads +
-                '/export' +
-                (links && managingSet
-                  ? '?set_id=' + encodeURIComponent(managingSet)
-                  : '')
-            )}
-          >
+        {resourceScope ? (
+          <DistributionExport
+            scope={managingSet ? { set_id: managingSet } : {}}
+          />
+        ) : (
+          <a className={ui.secondary} href={appUrl(downloads + '/export')}>
             Export for editing
           </a>
         )}

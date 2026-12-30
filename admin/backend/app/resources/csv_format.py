@@ -11,7 +11,8 @@ from typing import Literal
 
 from app.resources.profile import LABELS as PROFILE_LABELS
 
-Format = Literal["labels", "technical", "geomg"]
+Format = Literal["labels", "technical"]
+# Continue to recognize geomg-v1 when importing existing spreadsheets.
 ENCODINGS = {"labels": "geomg-v2", "geomg": "geomg-v1", "technical": "apostrophe-v1"}
 
 PRIMARY = {

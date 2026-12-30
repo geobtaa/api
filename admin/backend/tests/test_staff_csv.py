@@ -653,7 +653,7 @@ async def test_resource_spreadsheet_updates_existing_states_in_place(
                 .values(publication_state=state, b1g_publication_state_s=state)
             )
     # Use the actual UI payloads. Do not repair the file with the test CSV builder.
-    exported = await csv_admin.get(RESOURCE + "/export?format=geomg")
+    exported = await csv_admin.get(RESOURCE + "/export")
     assert exported.status_code == 200, exported.text
     rows = list(csv.reader(io.StringIO(exported.text)))
     for cells in rows[1:]:
@@ -821,12 +821,11 @@ async def test_csv_validates_publication_against_final_metadata_and_rechecks_acc
     _, preserved = await preview(client, RESOURCE, None, "ID,Publication State\neditor/test,")
     assert preserved["items"][0]["outcome"] == "unchanged"
     # Files exported before Publication State was added must still work.
-    exported = await client.get(RESOURCE + "/export?format=geomg")
-    header, cells = csv.reader(io.StringIO(exported.text))
-    cells[header.index("Title")] = "Legacy file edit"
-    cells.pop(header.index("Publication State"))
-    header.remove("Publication State")
-    legacy = {"csv": document(header, cells)}
+    legacy = {
+        "csv": document(
+            ["ID", "Title", "CSV Encoding"], ["editor/test", "Legacy file edit", "geomg-v1"]
+        )
+    }
     result = await client.post(RESOURCE + "/preview", headers=headers(), json=legacy)
     assert result.status_code == 200
     assert list(result.json()["items"][0]["changes"]) == ["dct_title_s"]

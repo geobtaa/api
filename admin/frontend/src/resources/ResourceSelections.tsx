@@ -1,5 +1,4 @@
 import { BulkActionsMenu } from './BulkActionsMenu';
-import { appUrl } from '../api';
 import type { Resource } from './ResourcePages';
 import { showWorkManagement } from '../config/features';
 import { resourcePath } from '../urlIds';
@@ -93,15 +92,6 @@ export function SaveSelection({
   }
 
   const count = allMatches?.total ?? selected.length;
-  const csv = new URLSearchParams({ format: 'labels' });
-  if (allMatches) {
-    csv.set('selection_id', allMatches.selection_id);
-  } else {
-    selected.forEach((id) => csv.append('ids', id));
-    if (filters) csv.set('filters', filters);
-    if (q) csv.set('q', q);
-    if (setId) csv.set('set_id', setId);
-  }
   return (
     <>
       {canSelect && paged && !allMatches && (
@@ -122,7 +112,6 @@ export function SaveSelection({
             canAssociate={canAssociate}
             canSelect={canSelect}
             bulk={bulk}
-            exportUrl={appUrl('/api/v1/admin/resources/csv/export?' + csv)}
             onDelete={onDelete}
             selected={selected}
             getSelection={() =>

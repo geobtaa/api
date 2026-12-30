@@ -328,7 +328,7 @@ it('keeps the filter visible if its Set label cannot load', async () => {
   expect(screen.getByRole('link', { name: 'source-1' })).toBeInTheDocument();
 });
 
-const bulkActions = { name: 'Bulk Actions' };
+const bulkActions = { name: 'Actions' };
 function chooseAction(name: string) {
   fireEvent.click(screen.getByRole('button', bulkActions));
   fireEvent.click(screen.getByRole('button', { name }));
@@ -345,7 +345,7 @@ const live = {
   publication_targets: ['draft', 'unpublished'],
 };
 
-it('shows colored badges and applies a Bulk Actions command to only the checked row without bulk permission', async () => {
+it('shows colored badges and applies an Actions command to only the checked row without bulk permission', async () => {
   let item = draft;
   const other = {
     ...resource,
@@ -528,7 +528,7 @@ it('keeps the saved state on a failed row update and reloads a stale version', a
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
-it('keeps the deletion review separate and returns focus to Bulk Actions on cancel', async () => {
+it('keeps the deletion review separate and returns focus to Actions on cancel', async () => {
   const fetch = vi.fn(async (url: string) => {
     if (url.endsWith('/facets')) return ok([]);
     if (url.endsWith('/preview'))
@@ -555,7 +555,10 @@ it('keeps the deletion review separate and returns focus to Bulk Actions on canc
   fireEvent.click(
     await screen.findByRole('checkbox', { name: 'Select map/1' })
   );
-  chooseAction('Delete selected');
+  fireEvent.click(screen.getByRole('button', bulkActions));
+  const selection = within(screen.getByRole('group', { name: 'Selection' }));
+  expect(selection.getByText('Save and review selection')).toBeVisible();
+  fireEvent.click(selection.getByRole('button', { name: 'Delete selected' }));
   expect(await screen.findByRole('dialog')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(screen.getByRole('button', bulkActions)).toHaveFocus();

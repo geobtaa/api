@@ -244,10 +244,13 @@ async def test_csv_stale_permissions_invalid_structure_and_rollback(api, databas
     template = await client.get(BASE + "/csv/template")
     assert "__clear" not in template.text
     for path in ("template", "export", "crosswalk"):
-        for fmt in ("labels", "technical", "geomg"):
+        for fmt in ("labels", "technical"):
             result = await client.get(BASE + "/csv/" + path, params={"format": fmt})
             assert result.status_code == 200
             assert "Lock Version" not in result.text and "lock_version" not in result.text
+    for path in ("template", "export"):
+        retired = await client.get(BASE + "/csv/" + path, params={"format": "geomg"})
+        assert retired.status_code == 422
 
 
 @pytest.mark.parametrize(
@@ -461,12 +464,8 @@ async def test_ten_thousand_row_create_update_export(api, database_engine):
     assert validate_export(io.StringIO(exported.text)) == 10_000
     assert len(rows) == 10_000 and "lock_version" not in rows[0]
     assert all(row["Institutional Holdings"] == "Updated provider" for row in rows)
-    friendly = await client.get(BASE + "/csv/export", params={"q": "large-", "format": "geomg"})
-    friendly_rows = list(csv.DictReader(io.StringIO(friendly.text)))
-    assert len(friendly_rows) == 10_000
-    assert all(row["Provider"] == "Updated provider" for row in friendly_rows)
-    _, friendly_plan = await preview(client, scope, friendly.text)
-    assert all(row["outcome"] == "unchanged" for row in friendly_plan["items"])
+    _, plan = await preview(client, scope, exported.text)
+    assert all(row["outcome"] == "unchanged" for row in plan["items"])
     from app.resources import copy_export
 
     filters = {

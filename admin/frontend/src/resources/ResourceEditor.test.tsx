@@ -285,6 +285,12 @@ it('adds, labels, reorders, and removes structured Distributions', async () => {
   const { patches } = setup();
   await ready();
   tab('Distributions');
+  expect(
+    screen.getByRole('link', { name: 'Export saved Distributions CSV' })
+  ).toHaveAttribute(
+    'href',
+    '/api/v1/admin/resources/csv/distributions/export?ids=map%2F1'
+  );
   fireEvent.click(screen.getByRole('button', { name: 'Add Distribution' }));
   fireEvent.change(screen.getByLabelText('Type 2'), { target: { value: '8' } });
   fireEvent.change(screen.getByLabelText('URL 2'), {

@@ -206,7 +206,7 @@ async def test_include_exclude_nulls_all_and_scope(api):
         params = {"filters": json.dumps(filters)}
         page = (await client.get(BASE, params=params)).json()
         assert {row["id"] for row in page["items"]} == expected, filters
-        exported = await client.get(BASE + "/csv/export", params={**params, "format": "geomg"})
+        exported = await client.get(BASE + "/csv/export", params=params)
         assert {row["ID"] for row in csv.DictReader(io.StringIO(exported.text))} == expected
     filters = json.dumps({"resource_class": {"exclude": ["Maps"]}, "provider": ["P1"]})
     counts = (await client.get(BASE + "/facets/resource_class", params={"filters": filters})).json()

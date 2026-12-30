@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
-import { ApiError, request } from '../api';
+import { ApiError, appUrl, request } from '../api';
+import { DistributionExport } from './DistributionExport';
 import { DeleteDialog } from '../ui/CatalogDeletion';
 import { BulkSetDialog } from './BulkSetDialog';
 import { PublicationDialog } from './PublicationDialog';
@@ -23,8 +24,35 @@ const actions = [
   ['unpublished', 'Unpublish'],
   ['draft', 'Set as Draft'],
 ] as const;
+const row = 'block w-full rounded-md px-3 py-1.5 text-left no-underline';
 const item =
-  'block w-full rounded-md px-3 py-2 text-left text-text-primary no-underline hover:bg-active-soft focus-visible:bg-active-soft disabled:opacity-50';
+  row +
+  ' text-text-primary hover:bg-active-soft focus-visible:bg-active-soft disabled:opacity-50';
+
+function ActionGroup({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) {
+  const heading = useId();
+  return (
+    <div
+      role="group"
+      aria-labelledby={heading}
+      className="py-1 first:pt-0 last:pb-0"
+    >
+      <h2
+        id={heading}
+        className="m-0 px-3 py-1 text-xs font-semibold text-text-secondary"
+      >
+        {label}
+      </h2>
+      {children}
+    </div>
+  );
+}
 
 export function BulkActionsMenu({
   single,
@@ -34,7 +62,6 @@ export function BulkActionsMenu({
   bulk,
   canSelect,
   selected,
-  exportUrl,
   onDelete,
   getSelection,
   onPublished,
@@ -46,7 +73,6 @@ export function BulkActionsMenu({
   bulk: boolean;
   canSelect: boolean;
   selected: string[];
-  exportUrl: string;
   onDelete?: () => void;
   getSelection: () => Promise<SavedSelection>;
   onPublished: (text: string) => void;
@@ -65,9 +91,17 @@ export function BulkActionsMenu({
   const saveOne = usePublicationChange();
   const saveGroup = useGroupPublicationChange();
   const navigate = useNavigate();
+  const exportScope = new URLSearchParams();
+  if (allMatches) {
+    exportScope.set('selection_id', allMatches.selection_id);
+  } else {
+    selected.forEach((id) => exportScope.append('ids', id));
+  }
   const publish = single
     ? single.can_restore || !!single.publication_targets?.length
     : canPublishGroup;
+  const blocker = !single?.can_restore && single?.publication_blocker;
+  const canReview = canSelect && !group?.excluded;
   useEffect(() => {
     if (!open) return;
     function outside(event: PointerEvent) {
@@ -159,7 +193,7 @@ export function BulkActionsMenu({
           aria-expanded={open}
           onClick={toggle}
         >
-          {saving ? 'Saving…' : 'Bulk Actions'}
+          {saving ? 'Saving…' : 'Actions'}
           <svg
             width="14"
             height="14"
@@ -173,16 +207,9 @@ export function BulkActionsMenu({
           </svg>
         </button>
         {open && (
-          <div className="absolute top-full left-2 z-20 mt-1 max-h-[55dvh] w-56 overflow-auto rounded-lg border border-border bg-surface p-1.5 shadow-lg sm:left-0">
-            {publish && (
-              <div
-                role="group"
-                aria-label="Publication State"
-                className="mb-1 border-b border-border pb-1"
-              >
-                <div className="px-3 py-1.5 text-xs font-semibold text-text-secondary">
-                  Publication State
-                </div>
+          <div className="absolute top-full left-2 z-20 mt-1 max-h-[55dvh] w-72 max-w-[calc(100vw-2rem)] divide-y divide-border overflow-auto rounded-lg border border-border bg-surface p-1.5 shadow-lg sm:left-0">
+            {(publish || blocker) && (
+              <ActionGroup label="Publication State">
                 {loadError ? (
                   <p role="alert" className="px-3 text-danger">
                     {loadError}
@@ -191,7 +218,7 @@ export function BulkActionsMenu({
                   <p role="status" className="px-3 py-2">
                     Loading counts…
                   </p>
-                ) : single?.can_restore ? null : (
+                ) : !publish || single?.can_restore ? null : (
                   actions.map(([target, label]) => {
                     const enabled = single
                       ? single.publication_targets?.includes(target)
@@ -246,51 +273,82 @@ export function BulkActionsMenu({
                     </ActionButton>
                   </div>
                 )}
-              </div>
+                {blocker && (
+                  <p className="px-3 py-1 text-xs text-text-secondary">
+                    {blocker}
+                  </p>
+                )}
+              </ActionGroup>
             )}
-            {single?.publication_blocker && !single.can_restore && (
-              <p className="px-3 py-1 text-xs text-text-secondary">
-                {single.publication_blocker}
-              </p>
+            {(canAssociate || bulk) && (
+              <ActionGroup label="Resource Updates">
+                {canAssociate && (
+                  <ActionButton
+                    className={item}
+                    onClick={() => {
+                      setOpen(false);
+                      setMoving(true);
+                    }}
+                  >
+                    Change Set
+                  </ActionButton>
+                )}
+                {bulk && (
+                  <ActionButton
+                    className={item}
+                    onClick={() => void run('edit')}
+                  >
+                    Edit metadata
+                  </ActionButton>
+                )}
+              </ActionGroup>
             )}
-            {canAssociate && (
-              <ActionButton
+            <ActionGroup label="CSV Exports">
+              <a
                 className={item}
-                onClick={() => {
-                  setOpen(false);
-                  setMoving(true);
-                }}
+                href={appUrl(
+                  '/api/v1/admin/resources/csv/export?format=labels&' +
+                    exportScope
+                )}
+                onClick={() => setOpen(false)}
               >
-                Change Set
-              </ActionButton>
-            )}
-            {bulk && (
-              <ActionButton className={item} onClick={() => void run('edit')}>
-                Edit metadata
-              </ActionButton>
-            )}
-            <a className={item} href={exportUrl} onClick={() => setOpen(false)}>
-              Export selected CSV
-            </a>
-            {canSelect && !group?.excluded && (
-              <ActionButton className={item} onClick={() => void run('review')}>
-                {allMatches
-                  ? 'Review saved selection'
-                  : 'Save and review selection'}
-              </ActionButton>
-            )}
-            {onDelete && (
-              <div className="mt-1 border-t border-border pt-1">
-                <ActionButton
-                  className="block w-full rounded-md px-3 py-2 text-left text-danger hover:bg-danger-soft focus-visible:bg-danger-soft"
-                  onClick={() => {
-                    setOpen(false);
-                    setDeleting(true);
-                  }}
-                >
-                  Delete selected
-                </ActionButton>
-              </div>
+                Export selected CSV
+              </a>
+              <DistributionExport
+                scope={exportScope}
+                className={item}
+                onClick={() => setOpen(false)}
+              >
+                Export selected Distributions CSV
+              </DistributionExport>
+            </ActionGroup>
+            {(canReview || onDelete) && (
+              <ActionGroup label="Selection">
+                {canReview && (
+                  <ActionButton
+                    className={item}
+                    onClick={() => void run('review')}
+                  >
+                    {allMatches
+                      ? 'Review saved selection'
+                      : 'Save and review selection'}
+                  </ActionButton>
+                )}
+                {onDelete && (
+                  <ActionButton
+                    className={
+                      row +
+                      ' text-danger hover:bg-danger-soft focus-visible:bg-danger-soft'
+                    }
+                    onClick={() => {
+                      setOpen(false);
+                      setDeleting(true);
+                    }}
+                  >
+                    Delete selected
+                  </ActionButton>
+                )}
+              </ActionGroup>
             )}
           </div>
         )}

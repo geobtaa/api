@@ -66,7 +66,6 @@ function setup(canAssociate = true) {
               bulk={false}
               canSelect
               selected={['map-1', 'map-2', 'map-3']}
-              exportUrl="/export"
               getSelection={getSelection}
               onPublished={onPublished}
             />
@@ -80,7 +79,7 @@ function setup(canAssociate = true) {
 
 it('moves a selection to a Set in one step and reports excluded rows', async () => {
   const { puts, onPublished, getSelection } = setup();
-  fireEvent.click(screen.getByRole('button', { name: 'Bulk Actions' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
   fireEvent.click(screen.getByRole('button', { name: 'Change Set' }));
   // The selection is saved when the dialog opens, before any destination is chosen.
   await waitFor(() => expect(getSelection).toHaveBeenCalledTimes(1));
@@ -105,7 +104,7 @@ it('moves a selection to a Set in one step and reports excluded rows', async () 
 
 it('clears the Set for a selection', async () => {
   const { puts } = setup();
-  fireEvent.click(screen.getByRole('button', { name: 'Bulk Actions' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
   fireEvent.click(screen.getByRole('button', { name: 'Change Set' }));
   const remove = screen.getByRole('button', { name: 'Remove from Sets' });
   await waitFor(() => expect(remove).toBeEnabled());
@@ -125,7 +124,7 @@ it('requires a successful selection retry before moving or clearing', async () =
           finishRetry = () => resolve({ selection_id: 'retry', total: 3 });
         })
     );
-  fireEvent.click(screen.getByRole('button', { name: 'Bulk Actions' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
   fireEvent.click(screen.getByRole('button', { name: 'Change Set' }));
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'Selection failed'
@@ -153,7 +152,7 @@ it('requires a successful selection retry before moving or clearing', async () =
 
 it('hides Change Set without association access', () => {
   setup(false);
-  fireEvent.click(screen.getByRole('button', { name: 'Bulk Actions' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
   expect(
     screen.queryByRole('button', { name: 'Change Set' })
   ).not.toBeInTheDocument();

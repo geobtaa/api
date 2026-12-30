@@ -114,15 +114,17 @@ class Session:
         return saved["selection_id"]
 
     async def export(self):
-        params = {"format": "geomg", "selection_id": await self.selection()}
+        params = {"selection_id": await self.selection()}
         rows = await self.call("GET", BASE + "/csv/export", params=params)
         assert sorted(r["ID"] for r in rows) == self.ids
         for data in rows:
             row = self.rows[data["ID"]]
             assert data["Title"] == row["dct_title_s"]
             assert data["Code"] == row["b1g_code_s"]
-            assert data["Description"] == "|".join(row["dct_description_sm"])
-            assert data["Subject"] == "|".join(row["dct_subject_sm"])
+            assert (
+                next(csv.reader([data["Description"]], delimiter="|")) == row["dct_description_sm"]
+            )
+            assert next(csv.reader([data["Subject"]], delimiter="|")) == row["dct_subject_sm"]
             assert data["Set ID"] == (row["set_id"] or "")
             assert data["Source ID"] == (
                 "parent" if row["set_id"] else row["standalone_source_id"] or ""

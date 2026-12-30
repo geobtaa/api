@@ -867,12 +867,6 @@ async def commit(engine, actor, command, key, software_version):
 
 
 def columns(actor, format: csv_format.Format = "labels"):
-    if format == "geomg":
-        names = [*fields(actor), "publication_state"]
-        ordered = [name for name in csv_format.PRIMARY.values() if name in names or name == "id"]
-        ordered += [name for name in names if name not in ordered]
-        ordered += ["set_id", "distributions", "_csv_encoding"]
-        return [csv_format.LABELS[name] for name in ordered]
     return [
         name if format == "technical" else LABELS[name]
         for name in PROFILE
@@ -887,16 +881,22 @@ async def export(
     set_id=None,
     ids=None,
     filters=None,
-    format: csv_format.Format = "labels",
+    format: csv_format.Format | Literal["distributions"] = "labels",
     *,
     selection_id=None,
 ):
-    from app.resources import search, selections
-    from app.resources.copy_export import query, stream
+    from app.resources import copy_export, search, selections
     from app.resources.selection_models import selection_items
 
     await search.check_fields(connection, filters)
-    statement = query(actor, columns(actor, format), q, set_id, filters, ids, format=format)
+    if format == "distributions":
+        statement = distribution_csv.query(actor, q, set_id, filters, ids)
+        stream = distribution_csv.stream
+    else:
+        statement = copy_export.query(
+            actor, columns(actor, format), q, set_id, filters, ids, format=format
+        )
+        stream = copy_export.stream
     if selection_id is not None:
         if q or set_id or ids is not None or filters:
             raise DomainError(
