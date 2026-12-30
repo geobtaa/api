@@ -63,9 +63,10 @@ keeps its apostrophe. The exporter adds a protective apostrophe before
 Import removes that extra character in marked rows. To enter a literal
 apostrophe before one of those characters, double the apostrophe.
 
-Local catalog editors can import spreadsheets, change Set assignments and
-make bulk edits within their existing access scope. These grants do not
-include deleting Resources or managing staff accounts.
+Local catalog editors can import spreadsheets, change Set assignments, make
+bulk edits and delete Resources within their existing access scope. Deletion
+always asks for confirmation. Deleting Sources or Sets and managing staff
+accounts remain limited to administrators.
 
 Matching IDs update existing Resources in place. Set **Publication State**
 (`publication_state` or `b1g_publication_state_s`) to `draft`, `published`,

@@ -136,8 +136,18 @@ Enforce only these:
   Administrators alone manage accounts, reset passwords, delete Sources or Sets,
   and change the workflow catalog.
 - Set scope for staff whose account is explicitly limited to certain Sets.
-- Stale-version checks (`lock_version`) and idempotent retries.
-- Required metadata when a Resource is published.
+- Stale-data checks for previews, saved selections, reassignment and publication,
+  plus idempotent retries. Ordinary draft saves and Resource CSVs do not require
+  `lock_version`.
+- Required metadata when a Resource is published. Bulk publication saves nothing
+  if any Resource being published is incomplete, and names examples to correct.
+- Read-only metadata in retired Sets. Bulk metadata edits also skip Resources
+  retained by deleted Sets. Publication changes and moves to another Set stay
+  available.
+- Confirmation for deletion, bulk publication changes and restoring retired
+  Resources. Changes to a Set's state or representative also require a reason.
+  Preview bulk metadata edits, CSV imports and edits to published Resources
+  before applying them.
 - Activity and audit history for every change.
 
 Do not add:
@@ -148,11 +158,11 @@ Do not add:
   `admin/backend/app/identity/local_schemas.py`.
 - A required Source or Set. Resources can stand alone, and Set assignment is
   optional and can change at any time without changing the Resource ID.
-- Blocks based on suppression or on a retired or deleted Set. Show the state
-  instead.
-- Confirmation dialogs or written justification for routine, reversible
-  work. Keep explicit confirmation only for deletion.
-- All-or-nothing batch rules. Apply eligible rows and report each excluded
+- Blocks based on suppression, or retired and deleted Set blocks beyond those
+  above. Show the state instead.
+- Confirmation dialogs beyond those above, or written justification for routine
+  Resource work such as reassignment.
+- Other all-or-nothing batch rules. Apply eligible rows and report each excluded
   row with its reason and how to fix it.
 - Strict file formats. Accept CSVs that omit unused columns and keep existing
   values for omitted fields.
