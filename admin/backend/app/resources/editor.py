@@ -15,7 +15,15 @@ from app.resources.association_models import resource_licensed_accesses as acces
 from app.resources.create import can_create
 from app.resources.distributions import save_links
 from app.resources.models import distributions, projection_requests, resources
-from app.resources.profile import CHOICES, EDITABLE, LABELS, MEDIATORS, PROFILE, SECTIONS
+from app.resources.profile import (
+    CHOICES,
+    EDITABLE,
+    LABELS,
+    MEDIATORS,
+    PROFILE,
+    SECTIONS,
+    derivation_flags,
+)
 from app.resources.relationships import warn_unresolved
 from app.resources.schemas import PublicationChange, ResourceDetailResponse
 from app.resources.search import resource_visible
@@ -389,6 +397,7 @@ async def edit(
             .where(resources.c.id == identifier)
             .values(
                 **values,
+                **derivation_flags(values, () if publication else command.values),
                 lock_version=row["lock_version"] + 1,
                 updated_at=func.clock_timestamp(),
                 gbl_mdModified_dt=func.timezone("UTC", func.clock_timestamp()),
@@ -505,12 +514,12 @@ def prepare_changes(
             "stale_version",
             "This Resource changed. Load the latest version and review your draft before retrying.",
         )
-    values, _, errors, issues = normalize({"id": row["id"], **command.values}, old=row)
+    values, _, errors, issues = normalize(
+        {"id": row["id"], **command.values}, old=row, clears=command.clear_fields
+    )
     values.pop("id", None)
     if warnings is not None:
         warnings.extend(issues)
-    if "dct_language_sm" in command.clear_fields:
-        values["b1g_language_sm"] = None
     for name, value in command.values.items():
         if isinstance(value, str) and value and not value.strip():
             errors.append(f"{LABELS[name]}: whitespace-only text is not an explicit clear")
@@ -522,7 +531,6 @@ def prepare_changes(
             errors.append(f"{LABELS[name]}: remove blank entries; use an empty list for no values")
     if errors:
         raise DomainError(422, "validation_error", "; ".join(errors))
-    values.update({name: None for name in command.clear_fields})
     values = {name: value for name, value in values.items() if row[name] != value}
     links = None
     if command.distributions is not None:

@@ -268,10 +268,12 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
           destination <strong>Set ID</strong> in the CSV, or <code>(none)</code>{' '}
           to make it standalone. A blank Set ID keeps the current assignment.
           Clearing a Set keeps its Source. Enter a standalone Source ID to
-          assign it or (none) to clear it. Use{' '}
-          <strong>Publication State</strong> to set draft, published,
-          unpublished or retired. Leave it blank to keep the current state or
-          create a draft. Choose a Set when creating a non-draft Resource.
+          assign it or (none) to clear it. New Resource IDs may contain letters,
+          digits, hyphens and underscores. Keep existing IDs on update. Use{' '}
+          <strong>Publication State</strong> to set draft, published or
+          unpublished. Leave it blank to keep the current state or create a
+          draft. Restore retired Resources to draft before publishing. Choose a
+          Set when creating a non-draft Resource.
         </p>
       )}
       <div className="mb-4 flex flex-wrap gap-3">

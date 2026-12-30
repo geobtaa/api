@@ -7,7 +7,7 @@ import {
   SelectControl,
   ActionButton,
 } from '../ui/controls';
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Link, useBeforeUnload, useBlocker } from 'react-router';
 import { ApiError, request } from '../sets/api';
 import { DiscardDialog } from '../ui/DiscardDialog';
@@ -582,7 +582,7 @@ function EditorForm({
                 {[
                   ['Created At', 'date_created_dtsi'],
                   ['Updated At', 'date_modified_dtsi'],
-                  ['Metadata Modified', 'gbl_mdModified_dt'],
+                  ['Modified', 'gbl_mdModified_dt'],
                 ].map(([label, key]) => (
                   <div key={key}>
                     <dt>{label}</dt>
@@ -592,97 +592,111 @@ function EditorForm({
               </dl>
             )}
             {section === 'Collection Management' && (
-              <p>
-                Resource ID {base.id} · {base.publication_state}
-              </p>
-            )}
-            {section === 'Distributions' && (
-              <>
-                <DistributionFields
-                  links={links ?? base.distributions ?? []}
-                  types={contract.distribution_types}
-                  maximum={contract.maximum_values}
-                  change={changeLinks}
-                />
-                <AccessLinks
-                  rows={
-                    access ??
-                    Object.entries(base.metadata.b1g_access_s ?? {})
-                      .filter(([, url]) => typeof url === 'string')
-                      .map(([institution_code, url]) => ({
-                        institution_code,
-                        access_url: String(url),
-                      }))
-                  }
-                  change={(next) => {
-                    setPreview(null);
-                    setSaved(null);
-                    setAccess(next);
-                  }}
-                />
-              </>
+              <dl className="mb-4 grid gap-2 sm:grid-cols-2">
+                {[
+                  ['ID', base.id],
+                  ['Publication State', base.publication_state],
+                  ['Source ID', base.source_id],
+                  ['Set ID', base.set_id],
+                ].map(([label, value]) => (
+                  <div key={label}>
+                    <dt className="font-medium">{label}</dt>
+                    <dd className="break-all">{value ?? '—'}</dd>
+                  </div>
+                ))}
+              </dl>
             )}
             <div className="grid grid-cols-1 items-start gap-x-5 gap-y-4 md:grid-cols-2">
               {contract.fields
                 .filter((field) => field.section === section)
                 .map((field) => (
-                  <div
-                    key={field.name}
-                    className={`min-w-0 ${field.multiline ? 'md:col-span-2' : ''}`}
-                  >
-                    <div className="mb-1 flex min-h-6 items-center justify-between gap-2">
-                      <label
-                        className="text-sm font-medium leading-5"
-                        title={field.name}
-                        htmlFor={`resource-field-${field.name}`}
-                      >
-                        {field.label}
-                        {field.required ? ' (required)' : ''}
-                      </label>
-                      {!field.required && (
-                        <ActionButton
-                          type="button"
-                          className="shrink-0 rounded px-1 py-0.5 text-xs text-text-muted hover:bg-surface-muted hover:text-active"
-                          aria-label={`${clears.includes(field.name) ? 'Undo clear for' : 'Clear'} ${field.label}`}
-                          onClick={() => clear(field.name)}
+                  <Fragment key={field.name}>
+                    <div
+                      className={`min-w-0 ${field.multiline ? 'md:col-span-2' : ''}`}
+                    >
+                      <div className="mb-1 flex min-h-6 items-center justify-between gap-2">
+                        <label
+                          className="text-sm font-medium leading-5"
+                          title={field.name}
+                          htmlFor={`resource-field-${field.name}`}
                         >
-                          {clears.includes(field.name) ? 'Undo clear' : 'Clear'}
-                        </ActionButton>
+                          {field.label}
+                          {field.required ? ' (required)' : ''}
+                        </label>
+                        {!field.required && (
+                          <ActionButton
+                            type="button"
+                            className="shrink-0 rounded px-1 py-0.5 text-xs text-text-muted hover:bg-surface-muted hover:text-active"
+                            aria-label={`${clears.includes(field.name) ? 'Undo clear for' : 'Clear'} ${field.label}`}
+                            onClick={() => clear(field.name)}
+                          >
+                            {clears.includes(field.name)
+                              ? 'Undo clear'
+                              : 'Clear'}
+                          </ActionButton>
+                        )}
+                      </div>
+                      {clears.includes(field.name) ? (
+                        <p className="rounded-md bg-active-soft p-3 text-sm text-primary">
+                          This field will be cleared.
+                        </p>
+                      ) : (
+                        <>
+                          {field.suggestions?.length ? (
+                            <datalist id={'options-' + field.name}>
+                              {field.suggestions.map((s) => (
+                                <option key={s} value={s} />
+                              ))}
+                            </datalist>
+                          ) : null}
+                          <FieldControl
+                            field={field}
+                            value={
+                              Object.hasOwn(values, field.name)
+                                ? values[field.name]
+                                : base.metadata[field.name]
+                            }
+                            change={(value) => change(field.name, value)}
+                          />
+                        </>
                       )}
                     </div>
-                    {clears.includes(field.name) ? (
-                      <p className="rounded-md bg-active-soft p-3 text-sm text-primary">
-                        This field will be cleared.
-                      </p>
-                    ) : (
-                      <>
-                        {field.suggestions?.length ? (
-                          <datalist id={'options-' + field.name}>
-                            {field.suggestions.map((s) => (
-                              <option key={s} value={s} />
-                            ))}
-                          </datalist>
-                        ) : null}
-                        <FieldControl
-                          field={field}
-                          value={
-                            Object.hasOwn(values, field.name)
-                              ? values[field.name]
-                              : base.metadata[field.name]
-                          }
-                          change={(value) => change(field.name, value)}
-                        />
-                      </>
+
+                    {field.name === 'dct_language_sm' && (
+                      <dl>
+                        <dt className="font-medium">Language String</dt>
+                        <dd>{String(base.metadata.b1g_language_sm ?? '—')}</dd>
+                      </dl>
                     )}
-                  </div>
+                    {field.name === 'dct_format_s' && (
+                      <div className="md:col-span-2">
+                        <DistributionFields
+                          links={links ?? base.distributions ?? []}
+                          types={contract.distribution_types}
+                          maximum={contract.maximum_values}
+                          change={changeLinks}
+                        />
+                        <AccessLinks
+                          rows={
+                            access ??
+                            Object.entries(base.metadata.b1g_access_s ?? {})
+                              .filter(([, url]) => typeof url === 'string')
+                              .map(([institution_code, url]) => ({
+                                institution_code,
+                                access_url: String(url),
+                              }))
+                          }
+                          change={(next) => {
+                            setPreview(null);
+                            setSaved(null);
+                            setAccess(next);
+                          }}
+                        />
+                      </div>
+                    )}
+                  </Fragment>
                 ))}
             </div>
-            {section === 'Categories' && (
-              <p>
-                Language names (saved){' '}
-                {String(base.metadata.b1g_language_sm ?? '—')}
-              </p>
-            )}
           </fieldset>
         </div>
         {!!base.quality_warnings?.length && (
@@ -806,6 +820,16 @@ export function FieldControl({
                   aria-label={`${field.label} ${index + 1}`}
                   list={'options-' + field.name}
                   type={field.kind === 'integer_list' ? 'number' : 'text'}
+                  placeholder={
+                    field.control === 'Year range input'
+                      ? 'YYYY-YYYY'
+                      : undefined
+                  }
+                  pattern={
+                    field.control === 'Year range input'
+                      ? '[0-9]{4}-[0-9]{4}'
+                      : undefined
+                  }
                   value={String(item)}
                   onChange={(event) =>
                     change(
@@ -920,9 +944,8 @@ function DistributionFields({
     );
   return (
     <>
-      <p>
-        Ordered access links. URLs are stored without fetching remote services.
-      </p>
+      <h3>Distributions</h3>
+      <p>URLs are stored without fetching remote services.</p>
       <div className="mb-4 grid gap-3">
         {links.map((link, index) => (
           <div

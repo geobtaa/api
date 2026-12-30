@@ -376,3 +376,121 @@ async def test_missing_distributions_warn_without_preventing_publication_or_ogm_
     ogm = await client.get(path + "/metadata")
     assert ogm.status_code == 200
     assert json.loads(ogm.json()["dct_references_s"]) == {}
+
+
+def test_profile_warning_examples_and_language_names():
+    bad = {
+        "b1g_creatorID_sm": ["https://idXworldcatYorg/fast/123"],
+        "b1g_geonames_sm": ["https://geonamesXorg/123"],
+        "dct_issued_s": "2026-W01-1",
+        "b1g_image_ss": "https://?",
+    }
+    result, _, errors, warnings = normalize({"id": "a", "dct_title_s": "A", **bad})
+    assert not errors and bad.items() <= result.items()
+    assert {w.split(":")[0] for w in warnings} == {
+        "Creator ID",
+        "GeoNames",
+        "Date Issued",
+        "B1G Image",
+    }
+    for name in ("Luiseño", "Luiseno", "lui"):
+        result, _, errors, warnings = normalize(
+            {
+                "id": "a",
+                "dct_title_s": "A",
+                "dct_language_sm": [name],
+                "b1g_creatorID_sm": ["https://id.worldcat.org/fast/123"],
+                "b1g_geonames_sm": ["https://sws.geonames.org/123/"],
+                "b1g_image_ss": "https://example.org/map",
+                "dct_issued_s": "2024-02-29",
+            }
+        )
+        assert not errors and not warnings
+        assert result["dct_language_sm"] == ["lui"] and result["b1g_language_sm"] == ["Luiseño"]
+
+
+@pytest.mark.integration
+async def test_derived_values_follow_source_edits_and_clears_until_overridden(api):
+    client, actors = api
+    actors[0] = replace(actors[0], permissions=CATALOG_EDITOR_PERMISSIONS)
+    created = await client.post(BASE, headers=headers(), json={})
+    path = BASE + "/" + created.json()["id"]
+
+    async def save(values, clear=()):
+        result = await client.patch(
+            path, headers=headers(), json={"values": values, "clear_fields": clear}
+        )
+        assert result.status_code == 200, result.text
+        metadata = result.json()["metadata"]
+        assert not {"index_year_derived", "centroid_derived"}.intersection(metadata)
+        return metadata
+
+    initial = {
+        "dcat_bbox": "-98.1234567,40,-90,50",
+        "gbl_dateRange_drsim": ["1991-1992", "2000-2000"],
+    }
+    changed = {"dcat_bbox": "-80,41,-78,43", "gbl_dateRange_drsim": ["2010-2011"]}
+    values = await save(initial)
+    assert values["gbl_indexYear_im"] == [1991, 1992, 2000]
+    assert values["dcat_centroid"] == "45,-94.06172835"
+    assert (await client.get(path + "/metadata")).json()[
+        "dcat_bbox"
+    ] == "ENVELOPE(-98.1234567,-90,50,40)"
+    values = await save(changed)
+    assert values["dcat_centroid"] == "42,-79" and values["gbl_indexYear_im"] == [2010, 2011]
+    values = await save({}, list(initial))
+    assert not {"dcat_centroid", "gbl_indexYear_im"}.intersection(values)
+    await save(initial)
+    manual = {"gbl_indexYear_im": [2010, 2011], "dcat_centroid": "42,-79"}
+    await save(manual)
+    await save(changed)
+    assert manual.items() <= (await save(initial)).items()
+    assert manual.items() <= (await save({}, list(initial))).items()
+
+
+@pytest.mark.integration
+async def test_csv_calculation_tracks_full_exports_and_explicit_replacements(api):
+    client, actors = api
+    actors[0] = replace(actors[0], permissions=CATALOG_EDITOR_PERMISSIONS)
+
+    async def upload(data):
+        body, report = await preview(client, RESOURCE, None, data)
+        assert report["ready"] == 1, report
+        await apply(client, RESOURCE, body)
+        return (await client.get(BASE + "/repeat")).json()["metadata"]
+
+    await upload('id,gbl_dateRange_drsim,dcat_bbox\nrepeat,1991-1992,"1,2,3,4"')
+    exported = (await client.get(RESOURCE + "/export", params={"ids": "repeat"})).text
+    row = next(csv.DictReader(io.StringIO(exported)))
+    row.update(gbl_dateRange_drsim="1999-1999|2001-2002", dcat_bbox="2,3,4,5")
+    metadata = await upload(document(row, row.values()))
+    assert metadata["gbl_indexYear_im"] == [1999, 2001, 2002] and metadata["dcat_centroid"] == "4,3"
+    await upload('id,gbl_indexYear_im,dcat_centroid\nrepeat,[1900],"44,-93"')
+    metadata = await upload('id,gbl_dateRange_drsim,dcat_bbox\nrepeat,2003-2004,"10,20,30,40"')
+    assert metadata["gbl_indexYear_im"] == [1900] and metadata["dcat_centroid"] == "44,-93"
+
+
+@pytest.mark.integration
+async def test_csv_create_requires_slug_and_profile_state_even_with_a_set(api, database_engine):
+    client, actors = api
+    await catalog(client, database_engine, Random(625), 4)
+    actors[0] = replace(actors[0], permissions=CATALOG_EDITOR_PERMISSIONS)
+    for mode in ("create", "upsert"):
+        _, report = await preview(
+            client,
+            RESOURCE,
+            mode,
+            "id,b1g_publication_state_s\nbad/slug,draft\nbad slug,draft\n"
+            "new,retired\nvalid_ID-3,draft",
+            set_id="north",
+        )
+        assert [r["outcome"] for r in report["items"]] == [
+            "invalid",
+            "invalid",
+            "invalid",
+            "create",
+        ]
+    _, report = await preview(
+        client, RESOURCE, None, "id,b1g_publication_state_s\natlas-000,retired"
+    )
+    assert "Publication State" in str(report["items"][0]["errors"])

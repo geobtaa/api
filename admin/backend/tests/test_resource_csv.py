@@ -126,7 +126,7 @@ async def test_csv_create_validation_export_scope_and_formula_encoding(api):
     source = document(
         ["id", "dct_title_s", "dct_description_sm", "distributions"],
         [
-            "=formula",
+            "-formula",
             "=1+1",
             '["Unicode café, comma\\nline"]',
             '[{"distribution_type_id":7,"url":"https://example.org/file","label":"File"}]',
@@ -138,9 +138,9 @@ async def test_csv_create_validation_export_scope_and_formula_encoding(api):
     assert [row["outcome"] for row in plan["items"]] == ["create", "skipped", "invalid"]
     response = await client.post(BASE + "/csv/import", headers=headers(), json=body)
     assert response.status_code == 200, response.text
-    exported = await client.get(BASE + "/csv/export", params={"q": "=formula"})
+    exported = await client.get(BASE + "/csv/export", params={"q": "-formula"})
     rows = list(csv.DictReader(io.StringIO(exported.text)))
-    assert rows[0]["id"] == "'=formula" and rows[0]["dct_title_s"] == "'=1+1"
+    assert rows[0]["id"] == "'-formula" and rows[0]["dct_title_s"] == "'=1+1"
     _, plan = await preview(client, scope, exported.text)
     assert plan["items"][0]["outcome"] == "unchanged"
     selected = await client.get(BASE + "/csv/export", params={"ids": "editor/test"})

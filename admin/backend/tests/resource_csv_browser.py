@@ -17,8 +17,8 @@ pytestmark = pytest.mark.integration
 set_fixture = set_api
 PREFIX = "csv107-qa"
 IDS = [f"{PREFIX}-{i}" for i in range(1, 5)]
-INITIAL = ["draft", "published", "unpublished", "retired"]
-CHANGED = ["published", "unpublished", "retired", "draft"]
+INITIAL = ["draft", "published", "unpublished", "published"]
+CHANGED = ["published", "unpublished", "draft", "draft"]
 
 
 async def check_catalog(page, label, states):

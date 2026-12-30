@@ -166,6 +166,7 @@ async def commit(
             await connection.execute(
                 insert(resources).values(
                     **values,
+                    **profile.derivation_flags(values, record),
                     set_id=command.set_id,
                     created_by_actor_id=actor_id,
                     publication_state="draft",
@@ -256,6 +257,7 @@ async def serialize(connection, actor, rows):
         )
     result = []
     excluded = {
+        *profile.DERIVED_FLAGS.values(),
         "lifecycle_id",
         "source_id",
         "standalone_source_id",

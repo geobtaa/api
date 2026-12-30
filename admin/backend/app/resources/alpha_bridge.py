@@ -28,6 +28,7 @@ from app.resources.association_models import (
 )
 from app.resources.distributions import save_links
 from app.resources.models import distributions, projection_requests, resources
+from app.resources.profile import DERIVED_FLAGS, derivation_flags
 from app.resources.service import digest
 from app.sets.models import sets
 
@@ -41,6 +42,7 @@ CHILDREN = {
     "document_licensed_accesses": resource_licensed_accesses,
 }
 ADMIN_FIELDS = {
+    *DERIVED_FLAGS.values(),
     "id",
     "deleted_at",
     "publication_state",
@@ -278,6 +280,7 @@ async def apply_record(conn, record, actor_id, version):
         {"rid": rid},
     ):
         return "conflict"
+    values.update(derivation_flags(values, record))
     new_version = row.lock_version + 1 if row else 1
     if row:
         await conn.execute(

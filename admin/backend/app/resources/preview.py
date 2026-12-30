@@ -3,7 +3,7 @@
 import json
 
 from app.resources import service
-from app.resources.profile import PROFILE, box
+from app.resources.profile import PROFILE, box, coordinate
 from app.resources.validation import VOCABULARY
 
 
@@ -21,7 +21,9 @@ async def record(engine, actor, identifier):
     if text := metadata.get("dcat_bbox"):
         try:
             west, south, east, north = box(text)
-            metadata["dcat_bbox"] = f"ENVELOPE({west:g},{east:g},{north:g},{south:g})"
+            metadata["dcat_bbox"] = (
+                "ENVELOPE(" + ",".join(map(coordinate, (west, east, north, south))) + ")"
+            )
         except ValueError:
             pass  # Preserve legacy source text for review.
 

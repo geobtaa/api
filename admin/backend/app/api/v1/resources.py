@@ -362,16 +362,17 @@ async def csv_preview(command: CsvRequest, actor: Importer, database: Database):
     Without a Set, confirmation creates catalog Resources immediately.
     Staff may assign those Resources to a Set later.
     Matching IDs update existing Resources in place. Publication State accepts draft,
-    published, unpublished or retired. An omitted or blank state keeps the current state
-    or creates a draft. State changes require published-edit permission. Existing
-    Resources may be standalone. New non-drafts require a Set. Publishing validates
+    published or unpublished. Restore retired Resources to Draft first.
+    An omitted or blank state keeps the current state or creates a draft.
+    State changes require published-edit permission. Existing Resources may be standalone.
+    New non-drafts require a Set. Publishing validates
     the metadata after applying the row's edits.
     For existing IDs an explicit, different Set ID requests reassignment, including
     from deleted Sets. Both Sets must be in scope and resources:associate is required.
     Source ID, when present, must match the destination Set's Source.
     Preview captures the current revision. Legacy version columns are ignored.
-    Resource files require an ID. Omitted columns preserve
-    existing values. Blank editable metadata cells clear their fields on update.
+    New IDs use letters, digits, hyphens and underscores. Preserve legacy IDs on update.
+    Omitted columns preserve existing values. Blank editable cells clear metadata on update.
     Add/replace link modes accept the
     four-column Distribution file and pin current Resource versions at preview.
     """

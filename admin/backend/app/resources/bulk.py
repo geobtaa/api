@@ -16,7 +16,7 @@ from app.persistence import actors
 from app.resources import editor, selections
 from app.resources.bulk_models import actions, executions, items, results
 from app.resources.models import resources
-from app.resources.profile import stored_value
+from app.resources.profile import DERIVED_FLAGS, derivation_flags, stored_value
 from app.resources.projection import queue_projections
 from app.resources.relationships import warn_unresolved
 from app.resources.schemas import ResourceUpdate
@@ -182,13 +182,16 @@ def preview_item(row, command, actor):
             }
         else:
             try:
+                request = replacements(row, command)
                 values, _ = editor.prepare_changes(
                     {**row, "id": row["resource_id"]},
-                    replacements(row, command),
+                    request,
                     [],
                     allowed_states=("draft", "published"),
                     warnings=warnings,
                 )
+                # Retain provenance in the reversible snapshot, never expose it as metadata.
+                values.update(derivation_flags(values, request.values))
                 changes = {
                     name: {"before": row[name], "after": value} for name, value in values.items()
                 }
@@ -271,6 +274,7 @@ async def preview(engine, actor, key, *, command=None, reverts=None):
                 | {
                     "dct_title_s",
                     "b1g_language_sm",
+                    *DERIVED_FLAGS.values(),
                     "dcat_centroid",
                     "gbl_indexYear_im",
                     "gbl_resourceClass_sm",
@@ -335,7 +339,7 @@ async def write_chunk(conn, action, chunk, actor, software_version):
                         "bulk_action_id": str(action["id"]),
                         "reverts": str(action["reverts"]) if action["reverts"] else None,
                         "resource_id": row["resource_id"],
-                        "fields": sorted(changes),
+                        "fields": sorted(set(changes) - set(DERIVED_FLAGS.values())),
                         "previous_version": row["expected"],
                         "lock_version": version,
                     },
@@ -438,6 +442,9 @@ async def detail(engine, actor, action_id, offset, limit):
                 .order_by(items.c.resource_id)
             )
             page = (await conn.execute(query.offset(offset).limit(limit))).mappings().all()
+            for row in page:
+                for flag in DERIVED_FLAGS.values():
+                    row["changes"].pop(flag, None)
             return {
                 **action,
                 "totals": totals,

@@ -152,6 +152,7 @@ function SetField({
   change: (id: string) => void;
   canChooseSet: boolean;
 }) {
+  const [query, setQuery] = useState('');
   const [choices, setChoices] = useState<SetRecord[]>([]);
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -168,8 +169,31 @@ function SetField({
       });
     return () => controller.abort();
   }, [canChooseSet, retry]);
+  const term = query.trim().toLowerCase();
+  const matches = choices.filter(
+    (item) =>
+      item.title.toLowerCase().includes(term) ||
+      item.set_id.toLowerCase().includes(term)
+  );
+  const selected = choices.find((item) => item.set_id === value);
+  const visible =
+    selected && !matches.includes(selected) ? [selected, ...matches] : matches;
   return (
-    <div>
+    <div className="grid gap-2">
+      {canChooseSet && (
+        <label className={ui.field}>
+          Find a Set
+          <TextInput
+            type="search"
+            placeholder="Search by title or Set ID"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') event.preventDefault();
+            }}
+          />
+        </label>
+      )}
       <label className={ui.field}>
         Managing Set (optional)
         <SelectControl
@@ -177,16 +201,17 @@ function SetField({
           onChange={(event) => change(event.target.value)}
         >
           <option value="">No managing Set</option>
-          {value && !choices.some((item) => item.set_id === value) && (
-            <option value={value}>{value}</option>
-          )}
-          {choices.map((item) => (
+          {value && !selected && <option value={value}>{value}</option>}
+          {visible.map((item) => (
             <option key={item.set_id} value={item.set_id}>
               {item.title} ({item.set_id})
             </option>
           ))}
         </SelectControl>
       </label>
+      {term && !matches.length && !failed && (
+        <p role="status">No matching Sets.</p>
+      )}
       {failed && (
         <div role="alert" className={ui.notice}>
           Could not load Sets.{' '}

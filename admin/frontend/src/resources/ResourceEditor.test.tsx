@@ -710,3 +710,34 @@ it('stages Access Links separately from Distributions and preserves drafts acros
   ]);
   expect(saved.distributions).toBeUndefined();
 });
+
+it('keeps read-only labels and related tables in profile order', async () => {
+  setup();
+  await screen.findByLabelText('Title');
+  const before = (a: string, b: string) =>
+    expect(
+      screen
+        .getByText(a, { exact: true })
+        .compareDocumentPosition(screen.getByText(b, { exact: true })) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  tab('Collection Management');
+  before('Source ID', 'Set ID');
+  tab('Categories');
+  before('Language', 'Language String');
+  before('Language String', 'Local Collection');
+  tab('System');
+  before('Updated At', 'Modified');
+  tab('Distributions');
+  const panel = within(screen.getByRole('tabpanel'));
+  expect(
+    panel
+      .getByText('Format')
+      .compareDocumentPosition(panel.getByText('Distributions')) &
+      Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy();
+  before('Access Links', 'File Size');
+  tab('Temporal');
+  fireEvent.click(screen.getByRole('button', { name: 'Date Range' }));
+  expect(screen.getByPlaceholderText('YYYY-YYYY')).toBeVisible();
+});

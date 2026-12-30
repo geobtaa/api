@@ -52,9 +52,12 @@ class ImportResult(BaseModel):
     created: int
 
 
+RESOURCE_ID_PATTERN = r"^[A-Za-z0-9_-]*$"
+
+
 class ResourceCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    id: str = Field(default="", max_length=512, pattern=r"^[A-Za-z0-9_-]*$")
+    id: str = Field(default="", max_length=512, pattern=RESOURCE_ID_PATTERN)
     source_id: SetID | None = None
     title: str = Field(default="", max_length=10000, pattern=r"^[^\x00]*$")
     description: str | None = Field(default=None, max_length=100000, pattern=r"^[^\x00]*$")
