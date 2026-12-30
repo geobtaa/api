@@ -68,24 +68,17 @@ async function open(action = 'Deactivate Set') {
     name: 'Review state change for County maps',
   });
 }
-function confirm(reason = 'Seasonal maintenance') {
-  fireEvent.change(screen.getByLabelText('Reason (required)'), {
-    target: { value: reason },
-  });
-  fireEvent.click(screen.getByLabelText('I confirm this Set state change.'));
-  click('Confirm state change');
-}
+const confirm = () => click('Confirm state change');
 
-it('requires a preview, reason and confirmation before committing the versioned state', async () => {
+it('commits the previewed state without a reason or checkbox', async () => {
   const { fetch, changed } = setup((_, options) =>
     ok(options?.method ? item : preview)
   );
   await open();
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(screen.getByText('Future recurring Tasks pause.')).toBeInTheDocument();
-  expect(
-    screen.getByRole('button', { name: 'Confirm state change' })
-  ).toBeDisabled();
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
   confirm();
   await waitFor(() => expect(changed).toHaveBeenCalledOnce());
   expect(fetch.mock.calls[1][0]).toBe('/api/v1/admin/sets/set-1/state');
@@ -93,12 +86,10 @@ it('requires a preview, reason and confirmation before committing the versioned 
   expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).toEqual({
     target: 'inactive',
     lock_version: 3,
-    reason: 'Seasonal maintenance',
-    confirmed: true,
   });
 });
 
-it('blocks retirement for unfinished work and refreshes without losing the reason', async () => {
+it('blocks retirement for unfinished work until a refreshed preview allows it', async () => {
   let blocked = true;
   const { fetch } = setup(() =>
     ok({
@@ -110,22 +101,17 @@ it('blocks retirement for unfinished work and refreshes without losing the reaso
   );
   await open('Retire Set');
   expect(screen.getByRole('alert')).toHaveTextContent('2 unfinished Task(s)');
-  confirm('Closing this source');
-  expect(fetch).toHaveBeenCalledTimes(1);
+  const action = () =>
+    screen.getByRole('button', { name: 'Confirm state change' });
+  expect(action()).toBeDisabled();
   blocked = false;
   click('Refresh preview');
-  await screen.findByLabelText('Reason (required)');
-  expect(screen.getByLabelText('Reason (required)')).toHaveValue(
-    'Closing this source'
-  );
-  expect(
-    screen.getByLabelText('I confirm this Set state change.')
-  ).not.toBeChecked();
-  expect(
-    screen.getByRole('button', { name: 'Confirm state change' })
-  ).toBeDisabled();
+  await waitFor(() => expect(action()).toBeEnabled());
+  expect(fetch).toHaveBeenCalledTimes(2);
   click('Cancel state change');
-  expect(screen.queryByLabelText('Reason (required)')).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'Confirm state change' })
+  ).not.toBeInTheDocument();
 });
 
 it('reuses the receipt after an uncertain response and focuses recoverable errors', async () => {
@@ -146,7 +132,7 @@ it('reuses the receipt after an uncertain response and focuses recoverable error
   expect(writes[0][1]?.body).toEqual(writes[1][1]?.body);
 });
 
-it('refreshes a stale version and requires a new confirmation before retrying', async () => {
+it('refreshes a stale version before retrying with a new receipt', async () => {
   let version = 3;
   const { fetch, changed } = setup((_, options) => {
     if (!options?.method) return ok({ ...preview, lock_version: version });
@@ -168,35 +154,29 @@ it('refreshes a stale version and requires a new confirmation before retrying', 
   await screen.findByRole('alert');
   version = 4;
   click('Refresh preview');
-  await screen.findByLabelText('Reason (required)');
-  expect(screen.getByLabelText('Reason (required)')).toHaveValue(
-    'Seasonal maintenance'
-  );
-  expect(
-    screen.getByLabelText('I confirm this Set state change.')
-  ).not.toBeChecked();
-  fireEvent.click(screen.getByLabelText('I confirm this Set state change.'));
-  click('Confirm state change');
+  await screen.findByText(/version 4/);
+  confirm();
   await waitFor(() => expect(changed).toHaveBeenCalledOnce());
   const writes = fetch.mock.calls.filter(([, options]) => options?.method);
   expect(JSON.parse(String(writes[1][1]?.body)).lock_version).toBe(4);
   expect(writes[0][1]?.headers).not.toEqual(writes[1][1]?.headers);
 });
 
-it('protects a drafted reason when navigating away', async () => {
-  const { router } = setup(() => ok(preview));
+it('guards navigation while a state change is saving', async () => {
+  const { router } = setup((_, options) =>
+    options?.method ? new Promise(() => {}) : ok(preview)
+  );
   await open();
-  fireEvent.change(screen.getByLabelText('Reason (required)'), {
-    target: { value: 'Retain this reason' },
-  });
+  confirm();
   await act(() => router.navigate('/other'));
   expect(await screen.findByRole('dialog')).toBeInTheDocument();
-  click('Keep editing');
-  expect(screen.getByLabelText('Reason (required)')).toHaveValue(
-    'Retain this reason'
-  );
+  expect(screen.queryByText('Other page')).not.toBeInTheDocument();
+});
+
+it('needs no discard prompt when only a preview is open', async () => {
+  const { router } = setup(() => ok(preview));
+  await open();
   await act(() => router.navigate('/other'));
-  click('Discard changes');
   expect(await screen.findByText('Other page')).toBeInTheDocument();
 });
 

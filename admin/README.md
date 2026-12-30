@@ -1,6 +1,6 @@
 # GEOMG Admin
 
-GEOMG is the staff catalog editor for the BTAA Geospatial API. A Resource can stand alone or belong to one managing Set. For assigned Resources the Set determines the Source and staff editing scope. Confirmed published edits commit the metadata, Activity entry and search refresh request in the same PostgreSQL transaction.
+GEOMG is the staff catalog editor for the BTAA Geospatial API. A Resource can stand alone or belong to one managing Set. For assigned Resources the Set determines the Source and staff editing scope. Set assignment is optional and can change without changing the Resource ID. See the collection management principles in [AGENTS.md](../AGENTS.md) for which checks GEOMG enforces. Confirmed published edits commit the metadata, Activity entry and search refresh request in the same PostgreSQL transaction.
 
 On dev2, confirmation waits briefly for search and detail to serve the saved revision. The editor shows **Live on dev2** once both reads succeed. If indexing takes longer, it shows **Saved · updating dev2** and checks again automatically. Staff can then open the Geoportal search results and record page to see the change.
 
@@ -28,7 +28,8 @@ to target the full search across pages. Check the selected count beside
 **Bulk Actions** before choosing a command. **Bulk edit history** in the
 header opens previous metadata edits and previews.
 
-Publishing checks required descriptive metadata. Staff may correct published
+Publishing checks required descriptive metadata. Bulk publication publishes the
+complete Resources and lists what the others are missing. Staff may correct published
 legacy records with missing fields if they preserve every populated required
 field. They can also unpublish those records before correcting them.
 
@@ -71,7 +72,9 @@ New Sets start active. Staff can edit the current code, scope, endpoint, catalog
 workflow, review and harvest intervals, tags, and staff notes. The original code
 is searchable and appears read-only in the editor. Sets without a catalog workflow
 display their historical workflow label. Use the state actions to deactivate,
-retire, restore, or activate a Set. Restoration returns the Set to inactive.
+retire, restore, or activate a Set. GEOMG shows the effect first and asks for no
+written reason. Restoration returns the Set to inactive. Choosing or clearing a
+representative Resource saves directly. Activity records every change.
 
 The Set detail and browse pages show the latest Activity Log date for any entry,
 the latest review date, and the latest harvest date. An empty date means the Set
@@ -159,7 +162,7 @@ the same site's Geoportal and a standalone GEOMG links to the public Geoportal.
 
 Work and Jobs are hidden in the default staff UI. Set `VITE_SHOW_WORK_MANAGEMENT=true` when starting Vite or building the frontend to preview them locally. The GEOMG v2 release flag still controls access to the deployed staff app.
 
-The sibling app supports a mounted UI at `/admin/` and API at `/admin/api/v1/`. The public API keeps its operational endpoints at `/api/v1/admin`. Administrators create an alpha tester by email. Every tester can create and edit catalog records across Sets, including confirmed edits to published records. Only administrators can provision accounts and issue password reset codes. Testers use a staff-provided single-use setup code and a local password. Institutional authentication remains the production requirement.
+The sibling app supports a mounted UI at `/admin/` and API at `/admin/api/v1/`. The public API keeps its operational endpoints at `/api/v1/admin`. Administrators create an alpha tester by email. Every tester has the catalog staff role across all Sets and standalone Resources. They can create and edit records, edit published records, change publication, run bulk edits and CSV imports, reassign Resources between Sets, delete Resources, and create, update, retire or restore Sources and Sets. Existing testers receive role changes at their next request. Only administrators can provision accounts and issue password reset codes. Testers use a staff-provided single-use setup code and a local password. Institutional authentication remains the production requirement.
 
 See the [public documentation policy](../docs/security_docs_policy.md) for the boundary around operational runbooks.
 

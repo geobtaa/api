@@ -82,11 +82,17 @@ class BulkItem(BaseModel):
     before_version: int
     after_version: int | None
     status: Literal["ready", "changed", "unchanged", "conflict", "read_only", "active_job"]
+    reason: str | None = Field(
+        default=None, description="Why this row is skipped and how to fix it"
+    )
     changes: dict[str, FieldChange]
 
 
 class BulkDetail(BulkSummary):
     warnings: dict[str, int] = {}
+    skip_reasons: dict[str, int] = Field(
+        default={}, description="Skipped rows across all pages, counted by reason"
+    )
     totals: dict[str, int]
     items: list[BulkItem]
     total: int

@@ -29,11 +29,13 @@ type Item = {
   before_version: number;
   after_version: number | null;
   status: string;
+  reason?: string | null;
   changes: Record<string, { before: unknown; after: unknown }>;
 };
 type Detail = Page<Item> &
   Summary & {
     warnings?: Record<string, number>;
+    skip_reasons?: Record<string, number>;
     totals: Record<string, number>;
   };
 const statuses: Record<string, string> = {
@@ -399,12 +401,21 @@ function Review({ id }: { id: string }) {
                 {message} ({count})
               </p>
             ))}
-            {data.totals.read_only > 0 && (
-              <p className={ui.notice}>
-                Read-only Resources are skipped. Check permissions, publication
-                state and managing Set. Published Resources must retain required
-                metadata.
-              </p>
+            {Object.keys(data.skip_reasons ?? {}).length > 0 && (
+              <section className={ui.notice} aria-label="Skipped Resources">
+                <strong>
+                  {data.applied_at ? 'Skipped' : 'Will be skipped'}
+                </strong>
+                <ul className="mt-1 list-disc pl-5">
+                  {Object.entries(data.skip_reasons ?? {}).map(
+                    ([reason, count]) => (
+                      <li key={reason}>
+                        {count.toLocaleString()} · {reason}
+                      </li>
+                    )
+                  )}
+                </ul>
+              </section>
             )}
             <ActionControls
               data={data}
@@ -442,7 +453,14 @@ function Review({ id }: { id: string }) {
                         {row.after_version !== null &&
                           ` → ${row.after_version}`}
                       </td>
-                      <td>{statuses[row.status]}</td>
+                      <td>
+                        {statuses[row.status]}
+                        {row.reason && (
+                          <p className="mt-1 text-sm text-text-secondary">
+                            {row.reason}
+                          </p>
+                        )}
+                      </td>
                       <td>
                         {Object.entries(row.changes).map(([name, c]) => (
                           <div key={name} className="mb-2 break-words">

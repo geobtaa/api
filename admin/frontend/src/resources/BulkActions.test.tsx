@@ -6,7 +6,11 @@ import contract from './editor.contract.fixture.json';
 
 const base = '/api/v1/admin/resource-bulk-actions';
 const ok = (data: unknown) => ({ ok: true, json: async () => data });
-function setup(path: string, allowed = true) {
+function setup(
+  path: string,
+  allowed = true,
+  details: Record<string, unknown> = {}
+) {
   const posts: {
     url: string;
     body: unknown;
@@ -62,6 +66,7 @@ function setup(path: string, allowed = true) {
       return ok({ items: [summary('edit')], total: 1, offset: 0, limit: 25 });
     if (url.startsWith(base + '/')) {
       const id = url.slice(base.length + 1).split('?')[0];
+      if (details[id]) return ok(details[id]);
       const status = applied.has(id) ? 'changed' : 'ready';
       return ok({
         ...summary(id),
@@ -414,4 +419,55 @@ it('previews distinct operations on multiple list fields and ignores cleared inp
     remove_values: { gbl_indexYear_im: [1999] },
     clear_fields: ['dct_subject_sm'],
   });
+});
+
+it('explains each skipped Resource and totals the reasons across pages', async () => {
+  const retired =
+    'This Resource is retired. Restore it to Draft, then select it again.';
+  const conflict = 'This Resource or its Set changed after it was selected.';
+  const row = (id: string, status: string, reason: string | null) => ({
+    resource_id: id,
+    publication_state: 'draft',
+    before_version: 1,
+    after_version: null,
+    status,
+    reason,
+    changes: {},
+  });
+  setup('/resource-bulk-actions/skips', true, {
+    skips: {
+      id: 'skips',
+      selection_id: 'saved',
+      reverts: null,
+      actor_name: 'Staff member',
+      created_at: '2026-11-19T14:00:00Z',
+      applied_at: null,
+      applied_by: null,
+      field_labels: {},
+      items: [
+        row('map/1', 'ready', null),
+        row('map/2', 'read_only', retired),
+        row('map/3', 'conflict', conflict),
+      ],
+      totals: { ready: 1, read_only: 40, conflict: 1 },
+      skip_reasons: { [retired]: 40, [conflict]: 1 },
+      total: 42,
+      offset: 0,
+      limit: 25,
+    },
+  });
+  const skipped = await screen.findByRole('region', {
+    name: 'Skipped Resources',
+  });
+  expect(skipped).toHaveTextContent('40 · ' + retired);
+  expect(skipped).toHaveTextContent('1 · ' + conflict);
+  expect(screen.getByRole('row', { name: /map\/2/ })).toHaveTextContent(
+    retired
+  );
+  expect(screen.getByRole('row', { name: /map\/3/ })).toHaveTextContent(
+    conflict
+  );
+  expect(screen.getByRole('row', { name: /map\/1/ })).not.toHaveTextContent(
+    'This Resource'
+  );
 });

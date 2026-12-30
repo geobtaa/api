@@ -10,8 +10,10 @@ from test_managing_sets import api as api
 from test_managing_sets import headers
 
 from app.activity import activity
+from app.resources.bulk import PUBLISHED_ACCESS, READ_ONLY, REASONS, RETIRED, skip_reason
 from app.resources.bulk_models import executions, items
 from app.resources.models import projection_requests, resources
+from app.sets.models import sets
 
 pytestmark = pytest.mark.integration
 BASE = "/api/v1/admin/resource-bulk-actions"
@@ -210,6 +212,12 @@ async def test_bulk_clear_unassigned_draft_and_skip_protected_resources(api, dat
     assert (await apply(client, path)).status_code == 200
     report = (await client.get(path)).json()
     assert report["totals"] == {"changed": 1, "read_only": 1, "active_job": 1}
+    assert [row["reason"] for row in report["items"]] == [
+        None,
+        PUBLISHED_ACCESS,
+        REASONS["active_job"],
+    ]
+    assert report["skip_reasons"] == {PUBLISHED_ACCESS: 1, REASONS["active_job"]: 1}
     assert report["items"][0]["changes"]["dct_accessRights_s"] == {
         "before": "Legacy value",
         "after": None,
@@ -337,26 +345,85 @@ async def test_published_bulk_permission_and_required_fields(api, database_engin
     selection = (await client.post(SELECT, json={}, headers=headers())).json()["selection_id"]
     payload = {"selection_id": selection, "remove_values": {"gbl_resourceClass_sm": ["Maps"]}}
     path = await preview(client, payload)
-    assert (await client.get(path)).json()["totals"] == {"read_only": 4}
+    # Only the unpublished Resource is open to staff without the published-edit grant.
+    assert (await client.get(path)).json()["totals"] == {"read_only": 3, "ready": 1}
     actor[0] = PUBLISHER
     path = await preview(client, payload)
-    assert (await client.get(path)).json()["totals"] == {"read_only": 3, "ready": 1}
+    assert (await client.get(path)).json()["totals"] == {"read_only": 2, "ready": 2}
     actor[0] = STAFF
     assert (await apply(client, path)).status_code == 200
-    assert (await client.get(path)).json()["totals"] == {"read_only": 4}
+    assert (await client.get(path)).json()["totals"] == {"read_only": 3, "changed": 1}
     actor[0] = PUBLISHER
     path = await preview(
         client, {"selection_id": selection, "clear_fields": ["gbl_resourceClass_sm"]}
     )
-    assert (await client.get(path)).json()["totals"] == {"read_only": 4}
+    # The unpublished row changed after this selection was saved.
+    assert (await client.get(path)).json()["totals"] == {"read_only": 3, "conflict": 1}
     path = await preview(
         client, {"selection_id": selection, "values": {"dct_accessRights_s": "Public"}}
     )
     assert (await apply(client, path)).status_code == 200
-    assert (await client.get(path)).json()["totals"] == {"read_only": 1, "changed": 3}
+    assert (await client.get(path)).json()["totals"] == {"conflict": 1, "changed": 3}
     # Access Rights is optional and may be reverted.
     undo = (await client.post(path + "/reversions", headers=headers())).json()
     assert (await client.get(BASE + "/" + undo["id"])).json()["totals"] == {"ready": 3}
+
+
+@pytest.mark.parametrize("change", [{"status": "retired"}, {"deleted_at": func.now()}])
+@pytest.mark.parametrize("state", ["draft", "unpublished", "published"])
+async def test_set_status_does_not_block_bulk_edits(api, database_engine, change, state):
+    payload = await start(api, database_engine)
+    client, actor = api
+    actor[0] = PUBLISHER
+    async with database_engine.begin() as conn:
+        await conn.execute(update(resources).values(publication_state=state))
+        await conn.execute(update(sets).values(**change))
+    path = await preview(client, payload)
+    assert (await client.get(path)).json()["totals"] == {"ready": 3}
+    assert (await apply(client, path)).status_code == 200
+    assert (await client.get(path)).json()["totals"] == {"changed": 3}
+    undo = (await client.post(path + "/reversions", headers=headers())).json()
+    assert (await client.get(BASE + "/" + undo["id"])).json()["totals"] == {"ready": 3}
+
+
+async def test_each_skipped_resource_explains_its_own_reason(api, database_engine):
+    selection = (await start(api, database_engine, count=5))["selection_id"]
+    client, actor = api
+    actor[0] = PUBLISHER
+    async with database_engine.begin() as conn:
+        for rid, values in {
+            "resource-0": {"publication_state": "retired"},
+            "resource-1": {"publication_state": "published", "gbl_resourceClass_sm": ["Maps"]},
+            "resource-2": {"lock_version": 2},
+            "resource-3": {"gbl_resourceClass_sm": None},
+            "resource-4": {"gbl_resourceClass_sm": ["Maps"]},
+        }.items():
+            await conn.execute(update(resources).where(resources.c.id == rid).values(**values))
+    path = await preview(
+        client, {"selection_id": selection, "remove_values": {"gbl_resourceClass_sm": ["Maps"]}}
+    )
+    required = (
+        "This change would empty Resource Class, required while the Resource is published. "
+        "Keep a value or unpublish the Resource first."
+    )
+    expected = [RETIRED, required, REASONS["conflict"], REASONS["unchanged"], None]
+    for state in ("ready", "changed"):
+        report = (await client.get(path)).json()
+        assert [row["reason"] for row in report["items"]] == expected
+        assert report["items"][4]["status"] == state
+        assert report["skip_reasons"] == dict.fromkeys(expected[:4], 1)
+        # Skip reasons are not repeated as metadata warnings.
+        assert not set(report["warnings"]) & set(expected)
+        # Reasons cover every page, not only the rows shown.
+        page = (await client.get(path, params={"offset": 4, "limit": 1})).json()
+        assert page["skip_reasons"] == report["skip_reasons"]
+        if state == "ready":
+            assert (await apply(client, path)).status_code == 200
+
+
+def test_history_saved_before_reasons_keeps_a_general_explanation():
+    assert skip_reason("read_only", "read_only", []) == READ_ONLY
+    assert skip_reason("ready", "changed", []) is None
 
 
 async def test_invalid_bulk_list_operations(api, database_engine):
@@ -406,7 +473,10 @@ async def test_published_list_rechecks_versions_and_revert_permission(api, datab
     assert (await client.get(undo_path)).json()["totals"] == {"ready": 1}
     actor[0] = STAFF
     assert (await apply(client, undo_path)).status_code == 200
-    assert (await client.get(undo_path)).json()["totals"] == {"read_only": 1}
+    lost = (await client.get(undo_path)).json()
+    assert lost["totals"] == {"read_only": 1}
+    # The row was ready at preview, then this account lost published editing access.
+    assert lost["items"][0]["reason"] == PUBLISHED_ACCESS
     async with database_engine.connect() as conn:
         assert (
             await conn.execute(select(resources.c.gbl_indexYear_im).order_by(resources.c.id))

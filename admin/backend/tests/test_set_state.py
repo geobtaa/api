@@ -39,8 +39,6 @@ def change(target, version=1, **values):
     return {
         "target": target,
         "lock_version": version,
-        "reason": "Work plan changed",
-        "confirmed": True,
         **values,
     }
 
@@ -97,7 +95,7 @@ async def test_state_transitions_retired_discovery_and_edit_guards(api, database
     ).status_code == 200
     assert (await client.get(BASE)).json()["items"][0]["status"] == "inactive"
     events = (await client.get(path + "/activity")).json()["items"]
-    assert events[0]["action"] == "set.restored" and events[0]["reason"] == "Work plan changed"
+    assert events[0]["action"] == "set.restored" and events[0]["reason"] is None
     async with database_engine.connect() as connection:
         assert await connection.scalar(select(func.count()).select_from(activity)) == 5
     actor[0] = replace(actor[0], permissions=actor[0].permissions - {"sets:retired-read"})
@@ -105,7 +103,7 @@ async def test_state_transitions_retired_discovery_and_edit_guards(api, database
     assert "retired" not in (await client.get("/api/v1/admin/contracts/sets")).json()["states"]
 
 
-async def test_no_status_bypass_and_confirmed_versioned_commands(api):
+async def test_no_status_bypass_and_versioned_commands(api):
     client, _, _, path = await setup(api)
     for target in ["active", "inactive", "retired"]:
         assert (
@@ -117,9 +115,6 @@ async def test_no_status_bypass_and_confirmed_versioned_commands(api):
         )
     ).status_code == 422
     for values in [
-        {"confirmed": False},
-        {"confirmed": 1},
-        {"reason": "  "},
         {"reason": "x" * 1001},
         {"lock_version": 0},
     ]:
@@ -136,6 +131,17 @@ async def test_no_status_bypass_and_confirmed_versioned_commands(api):
     )
     assert failed.status_code == 409 and failed.json()["detail"]["code"] == "stale_version"
     assert (await client.get(path)).json()["status"] == "active"
+
+
+async def test_older_clients_may_still_send_a_note_and_confirmation(api):
+    client, _, _, path = await setup(api)
+    for version, (target, note, kept) in enumerate(
+        [("inactive", " Seasonal pause ", "Seasonal pause"), ("active", "  ", None)], 1
+    ):
+        body = change(target, version, reason=note, confirmed=False)
+        assert (await client.put(path + "/state", headers=headers(), json=body)).status_code == 200
+        events = (await client.get(path + "/activity")).json()["items"]
+        assert events[0]["reason"] == kept
 
 
 async def test_state_retries_reauthorize_the_original_action_and_scope(api):

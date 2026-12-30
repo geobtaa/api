@@ -2,6 +2,7 @@ import csv
 import io
 import json
 from dataclasses import replace
+from datetime import datetime
 from uuid import uuid4
 
 import pytest
@@ -11,6 +12,7 @@ from test_resource_editor import seed
 from test_resources import BASE
 from test_resources import api as resource_api
 
+from app.resources.csv_format import spreadsheet_date
 from app.resources.csv_io import CsvRequest, columns, parse
 from app.resources.models import resources
 from app.sets.models import commands
@@ -101,6 +103,11 @@ async def test_csv_round_trip_selective_updates_and_retry(api, database_engine):
         (["dct_description_sm"], ["null"], "invalid"),
         (["dct_description_sm"], ["bad JSON"], "invalid"),
         (["gbl_georeferenced_b"], ["0"], "invalid"),
+        (["gbl_georeferenced_b"], ["TRUE"], "update"),
+        (["gbl_suppressed_b"], ["FALSE"], "update"),
+        (["dct_title_s__clear"], ["TRUE"], "update"),
+        (["b1g_dateAccessioned_dt"], ["12/1/2026"], "update"),
+        (["b1g_dateAccessioned_dt"], ["13/1/2026"], "invalid"),
         (["dct_title_s__clear"], ["true"], "update"),
         (
             ["distributions"],
@@ -225,6 +232,45 @@ async def test_csv_stale_permissions_invalid_structure_and_rollback(api, databas
             result = await client.get(BASE + "/csv/" + path, params={"format": fmt})
             assert result.status_code == 200
             assert "Lock Version" not in result.text and "lock_version" not in result.text
+
+
+@pytest.mark.parametrize(
+    "name,value,stored,expected",
+    [
+        ("b1g_dateAccessioned_dt", "12/1/2026", None, "2026-12-01T00:00:00"),
+        ("b1g_dateRetired_dt", "12/1/26 0:00", None, "2026-12-01T00:00:00"),
+        ("b1g_dateRetired_dt", "2026-12-01", None, "2026-12-01"),
+        (
+            "b1g_dateAccessioned_dt",
+            "12/1/2026 16:05",
+            datetime(2026, 12, 1, 16, 5, 33),
+            "2026-12-01T16:05:33",
+        ),
+        ("dct_issued_s", "3/15/2021", None, "2021-03-15"),
+        ("dct_issued_s", "3/15/2021", "3/15/2021", "3/15/2021"),
+        ("dct_issued_s", "3/15/21", "1921-03-15", "1921-03-15"),
+        ("dct_issued_s", "3/15/21", None, "3/15/21"),
+        ("dct_issued_s", "31/3/2021", None, "31/3/2021"),
+        ("dct_issued_s", "1921", None, "1921"),
+    ],
+)
+def test_spreadsheet_dates(name, value, stored, expected):
+    assert spreadsheet_date(name, value, stored) == expected
+
+
+async def test_spreadsheet_resave_applies_dates_and_booleans_once(api):
+    client, _, scope, _ = await seed(api)
+    names = ["gbl_georeferenced_b", "b1g_dateAccessioned_dt", "dct_issued_s"]
+    source = document(["id", *names], ["editor/test", "TRUE", "12/1/2026 0:00", "3/15/2021"])
+    body, plan = await preview(client, scope, source)
+    assert plan["ready"] == 1, plan
+    response = await client.post(BASE + "/csv/import", headers=headers(uuid4()), json=body)
+    assert response.status_code == 200, response.text
+    exported = await client.get(BASE + "/csv/export", params={"q": "editor/test"})
+    row = next(r for r in csv.DictReader(io.StringIO(exported.text)) if r["id"] == "editor/test")
+    assert [row[name] for name in names] == ["true", "2026-12-01 00:00:00", "2021-03-15"]
+    _, again = await preview(client, scope, source)
+    assert again["items"][0]["outcome"] == "unchanged", again
 
 
 def test_csv_parser_bounds_and_row_failures():

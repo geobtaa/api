@@ -99,10 +99,17 @@ async def test_alpha_accounts(database_engine, set_api_fixture, local_transport)
         actor = (await tester.get(ROOT + "/session")).json()["actor"]
         assert actor["set_ids"] is None
         assert "resources:edit-published" in actor["permissions"]
-        assert {"resources:import", "resources:associate", "resources:bulk-update"} <= set(
-            actor["permissions"]
-        )
-        assert not {"identity:manage", "resources:delete", "sets:delete", "sources:delete"} & set(
+        assert "identity:manage" not in actor["permissions"]
+        # Routine catalog work belongs to the staff role, not to extra grants.
+        assert {
+            "resources:bulk-update",
+            "resources:import",
+            "resources:associate",
+            "resources:delete",
+            "sets:update",
+            "sets:retired-read",
+        } <= set(actor["permissions"])
+        assert not {"sources:delete", "sets:delete", "workflow-catalog:manage"} & set(
             actor["permissions"]
         )
         assert (await tester.post(LOCAL + "/accounts", headers=key, json=data)).status_code == 403

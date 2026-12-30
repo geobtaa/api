@@ -68,7 +68,7 @@ async def preview(engine, actor, set_id, target):
             )
     consequences = [
         "Existing Task history and completion reports are preserved.",
-        "The state change and its reason are recorded in Set history.",
+        "The state change is recorded in Set history.",
         "Resource membership, publication and existing job evidence are preserved.",
     ]
     if target == "retired":

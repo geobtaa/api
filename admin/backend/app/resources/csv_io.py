@@ -177,7 +177,7 @@ def parse_rows(source, command, actor, *, saved_upload=False):
                     "choose All accessible Resources to update across Sets."
                 )
             for name in [*definitions, "distributions"]:
-                value, clear = raw.get(name, ""), raw.get(name + "__clear", "")
+                value, clear = raw.get(name, ""), raw.get(name + "__clear", "").lower()
                 if clear not in {"", "true", "false"}:
                     row["errors"].append(f"{name}__clear: use true or false")
                 if name == "source_id" and clear == "true":
@@ -217,6 +217,7 @@ def parse_rows(source, command, actor, *, saved_upload=False):
                         if not isinstance(value, list):
                             raise ValueError("use a JSON array")
                     elif kind == "boolean":
+                        value = value.lower()  # Excel and Google Sheets save TRUE and FALSE.
                         if value not in {"true", "false"}:
                             raise ValueError("use true or false")
                         value = value == "true"
@@ -410,7 +411,6 @@ async def plan_rows(connection, actor, command, rows):
             query = (
                 select(
                     resources,
-                    sets.c.status.label("set_status"),
                     sets.c.title.label("set_title"),
                     sets.c.deleted_at.is_not(None).label("set_deleted"),
                     func.coalesce(sets.c.source_id, resources.c.standalone_source_id).label(
@@ -425,13 +425,7 @@ async def plan_rows(connection, actor, command, rows):
             identifiers = []
             for record in (await connection.execute(query)).mappings():
                 # Distribution files cannot move Resources. Keep out-of-scope IDs private.
-                if not metadata_import and (
-                    (scope and record["set_id"] != scope.set_id)
-                    or (
-                        record["set_status"] == "retired"
-                        and "sets:retired-read" not in actor.permissions
-                    )
-                ):
+                if not metadata_import and scope and record["set_id"] != scope.set_id:
                     continue
                 if reason := update_restriction(actor, command, record, requested[record["id"]]):
                     restrictions[record["id"]] = reason
@@ -485,6 +479,11 @@ async def plan_rows(connection, actor, command, rows):
         creating = command.mode == "create" or (
             command.mode == "upsert" and row["resource_id"] not in occupied
         )
+        for name in csv_format.DATE_COLUMNS:
+            if name in row["values"]:
+                row["values"][name] = csv_format.spreadsheet_date(
+                    name, row["values"][name], target[name] if target is not None else None
+                )
         change_source = False
         if (
             creating
@@ -634,16 +633,12 @@ async def plan_rows(connection, actor, command, rows):
                         row["values"].pop(name, None)
                 effective = target
                 if destination:
-                    effective = {
-                        **target,
-                        "set_id": destination["set_id"],
-                        "set_status": destination["status"],
-                    }
+                    effective = {**target, "set_id": destination["set_id"]}
                 values, links = editor.prepare_changes(
                     effective,
                     update_command(row),
                     saved_links[row["resource_id"]],
-                    allowed_states=CSV_STATES if metadata_import else ("draft", "published"),
+                    allowed_states=CSV_STATES if metadata_import else get_args(PublicationState),
                     allow_no_changes=state != current or destination is not None or change_source,
                     warnings=row["warnings"],
                 )
@@ -740,7 +735,7 @@ async def preview(engine, actor, command):
         return await plan(connection, actor, command)
 
 
-async def current_owners(connection, actor, rows, *, for_lock=False):
+async def current_owners(connection, actor, rows):
     owners = {}
     for group in chunks(rows):
         query = (
@@ -748,16 +743,6 @@ async def current_owners(connection, actor, rows, *, for_lock=False):
             .outerjoin(sets, resources.c.set_id == sets.c.set_id)
             .where(resource_visible(actor), resources.c.id.in_([r["resource_id"] for r in group]))
         )
-        if not for_lock and "sets:retired-read" not in actor.permissions:
-            # A publication-only receipt follows Resource access, even for a retired Set.
-            publication_only = [
-                row["resource_id"]
-                for row in group
-                if row["outcome"] == "updated" and set(row["changes"]) == {"publication_state"}
-            ]
-            query = query.where(
-                sets.c.status.is_distinct_from("retired") | resources.c.id.in_(publication_only)
-            )
         owners.update((await connection.execute(query)).tuples().all())
     return owners
 
@@ -829,7 +814,7 @@ async def commit(engine, actor, command, key, software_version):
         if command.set_id:
             locked.add(command.set_id)
         if command.mode != "create":
-            owners = await current_owners(connection, actor, parsed, for_lock=True)
+            owners = await current_owners(connection, actor, parsed)
             locked.update(owner for owner in owners.values() if owner is not None)
             if membership.has_permission(actor, "resources:associate"):
                 locked.update(

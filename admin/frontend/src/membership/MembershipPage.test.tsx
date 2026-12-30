@@ -164,19 +164,15 @@ it('clears a representative deliberately and protects unsaved navigation', async
     name: 'Choose Source map (resource-one)',
   });
   fireEvent.click(screen.getByLabelText('Clear the representative link'));
-  fireEvent.change(screen.getByLabelText('Reason'), {
-    target: { value: 'No longer representative' },
-  });
+  expect(screen.queryByLabelText('Reason')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('link', { name: 'Back to record' }));
   await screen.findByRole('button', { name: 'Keep editing' });
   fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
-  fireEvent.click(screen.getByLabelText('I confirm this association change.'));
   fireEvent.click(screen.getByRole('button', { name: 'Save association' }));
   await screen.findByRole('link', { name: 'View updated record' });
   expect(JSON.parse(String(mutations[0].body))).toEqual({
     resource_id: null,
     lock_version: 2,
-    reason: 'No longer representative',
   });
 });
 

@@ -226,10 +226,9 @@ async def test_edit_access_scope_and_read_only_states(api, database_engine):
     async with database_engine.begin() as connection:
         await connection.execute(update(resources).values(publication_state="draft"))
         await connection.execute(update(sets).values(status="retired"))
-    assert (await patch(client, body)).status_code == 409
-    assert not (await client.get(BASE + "/" + encode_id("editor/test"), params={})).json()[
-        "editable"
-    ]
+    # A retired Set does not stop staff from editing its Resources.
+    assert (await client.get(BASE + "/" + encode_id("editor/test"), params={})).json()["editable"]
+    assert (await patch(client, body)).status_code == 200
 
 
 @pytest.mark.parametrize("state", ["draft", "unpublished"])

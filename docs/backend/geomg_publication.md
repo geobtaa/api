@@ -94,6 +94,13 @@ the previous calculated values. Change those cells to supply your own
 values instead. Clearing a source field removes its calculated value.
 Manual overrides and older values of unknown origin stay in place.
 
+The importer accepts the `TRUE` and `FALSE` cells that Excel and Google Sheets
+save. It reads slash dates in **Date Accessioned**, **Date Retired** and
+**Date Issued** as month/day/year, so check the preview if your spreadsheet
+uses day/month order. A two-digit year means 20xx for the accession and retired
+dates. For **Date Issued** it is kept as typed with a warning, unless it matches
+the saved date.
+
 Review the proposed changes before applying them. An older spreadsheet can
 overwrite edits made since export, even if a cell still contains its original
 value. The importer ignores legacy `lock_version` and **Lock Version** columns.
@@ -106,9 +113,10 @@ keeps its apostrophe. The exporter adds a protective apostrophe before
 Import removes that extra character in marked rows. To enter a literal
 apostrophe before one of those characters, double the apostrophe.
 
-Local catalog editors can import spreadsheets, change Set assignments and
-make bulk edits within their existing access scope. These grants do not
-include deleting Resources or managing staff accounts.
+Local catalog editors can import spreadsheets, change Set assignments, make
+bulk edits and delete Resources within their existing access scope. Deletion
+always asks for confirmation. Deleting Sources or Sets and managing staff
+accounts remain limited to administrators.
 
 Matching IDs update existing Resources in place. Set **Publication State**
 (`publication_state` or `b1g_publication_state_s`) to `draft`, `published`,
@@ -122,8 +130,8 @@ Publishing checks the metadata after applying the row's edits. Keep required
 fields populated when editing a published Resource. You can unpublish and
 remove a required value in the same row. CSV cannot retire a Resource.
 For an existing retired record, keep the exported state or set it to
-`draft` to restore it. Publish separately. For a retired Set, change only
-the publication state.
+`draft` to restore it. Publish separately. Existing Resources in a retired
+Set can be updated. New Resources need a Set that is not retired, or no Set.
 To update Resources retained after Set deletion, choose **All accessible Resources**.
 
 Only ready rows are applied. Check the row report for blocked IDs before
@@ -155,8 +163,8 @@ publication state, and needs no confirmation or written reason.
 - **CSV:** see the next section.
 
 Any publication state can move, including into or out of a retired Set.
-Metadata edits inside a retired Set remain read-only, so move the Resource
-out first if it needs edits. A deleted Set cannot receive Resources, but its
+Resources in a retired or deleted Set stay editable, individually, in bulk
+and through CSV. A deleted Set cannot receive Resources, but its
 retained Resources can leave it. Staff need `resources:associate` and access
 to the current and destination Sets. Standalone Resources are visible only to
 their creator and to staff with `resources:intake-manage`, so removing a Set
@@ -197,7 +205,7 @@ and `label`. Enter the Resource ID in `friendlier_id`. **Add links** keeps
 existing links and appends new ones. **Replace links** uses the complete list
 in file order for each included Resource.
 
-Both modes support drafts and published Resources. Published edits require
+Both modes support draft, unpublished and published Resources. Published edits require
 `resources:edit-published` and access to the Resource.
 Review the public changes in the preview. Applying the file preserves the
 publication state and queues a Geoportal refresh.
@@ -265,8 +273,9 @@ any publication restriction. Eligible Resources can change even when other
 rows are excluded. Resources already in the target state keep their versions.
 
 If a selected version or assignment changes, select the results again.
-Publishing still checks required metadata on every Resource being published.
-If one fails validation, the entire change is cancelled.
+Publishing checks required metadata on every selected Resource. Complete
+Resources are published. Incomplete ones stay unchanged, and the result lists
+their IDs and missing fields so you can correct them and publish again.
 
 ## Required metadata
 
@@ -343,7 +352,9 @@ Use `GET` on one of the following paths to read eligible state counts,
 the excluded count, counts by reason (`exclusion_reasons`) and a revision.
 Send `PUT` to the same path with `target`, `revision` and the mutation
 headers above. The result includes
-the target state and the count changed. Each changed Resource receives
+the target state and the count changed. When publishing, `incomplete` counts
+the Resources left unchanged and `incomplete_resources` lists up to 200 of them
+with their `missing` field labels. Each changed Resource receives
 an Activity entry and a Geoportal refresh request in the same transaction.
 
 - `/api/v1/admin/sources/{source_id}/publication`
@@ -399,9 +410,13 @@ To leave the field untouched, choose **Remove … from edit**.
 Staff need Resource read, update and bulk-update permissions. Editing published
 Resources also requires `resources:edit-published` and access to the Resource.
 Bulk metadata edits preserve the publication state.
-Unpublished Resources, retired Sets and Resources with active jobs are skipped.
+Draft, unpublished and published Resources can change, including those in
+retired or deleted Sets. Retired Resources and Resources with active jobs are skipped.
 A change or revert that would empty a populated required field on a published
 Resource marks the entire row read-only. Other eligible rows can still change.
+The preview and results show why each row is skipped and how to fix it, with
+counts by reason across every page. The staff API returns these as `reason` on
+each item and `skip_reasons` on the action.
 
 Use **Preview changes** to check the old and proposed values. Confirmation
 rechecks access and versions, records Activity, and queues a Geoportal refresh
