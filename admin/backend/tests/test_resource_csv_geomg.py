@@ -34,7 +34,7 @@ async def test_primary_import_evidence_and_copy_roundtrip(api):
             "Admin Note",
         ],
         [
-            "primary/example",
+            "primary-example",
             'Synthetic, quoted "map"',
             "First paragraph\ncontinued|Second",
             "Maps|Datasets",
@@ -51,14 +51,14 @@ async def test_primary_import_evidence_and_copy_roundtrip(api):
     assert any("Admin Note" in item for item in plan["items"][0]["warnings"])
     response = await client.post(BASE + "/csv/import", headers=headers(uuid4()), json=body)
     assert response.status_code == 200, response.text
-    saved = (await client.get(BASE + "/" + encode_id("primary/example"), params={})).json()
+    saved = (await client.get(BASE + "/" + encode_id("primary-example"), params={})).json()
     assert saved["metadata"]["b1g_dct_provenance_sm"] == ["Source statement"]
     assert saved["source_record"]["geomg_v1_source"]["Harvest Workflow"] == "legacy-workflow"
     assert saved["source_record"]["publication_state"] == "draft"
     assert saved["publication_state"] == "draft"
     exported = await client.get(BASE + "/csv/export", params={"format": "geomg"})
     rows = list(csv.DictReader(io.StringIO(exported.text)))
-    row = next(row for row in rows if row["ID"] == "primary/example")
+    row = next(row for row in rows if row["ID"] == "primary-example")
     assert row["Publication State"] == "draft"
     assert list(row)[:3] == ["Title", "Alternative Title", "Description"]
     assert row["Resource Class"] == "Maps|Datasets"
@@ -98,7 +98,7 @@ async def test_lossless_friendly_lists(api, values):
     assert plan["items"][0]["outcome"] == "unchanged", plan
 
 
-async def test_friendly_validation_and_optimistic_conflicts(api):
+async def test_friendly_validation_and_preview_conflicts(api):
     client, _, scope, _ = await seed(api)
     for names, values in [(["ID", "id"], ["a", "a"]), (["ID", "Unknown"], ["a", "x"])]:
         response = await client.post(
@@ -114,14 +114,13 @@ async def test_friendly_validation_and_optimistic_conflicts(api):
     for names, values in [
         (["Description"], ["A||B"]),
         (["Index Year"], ["no year"]),
-        (["Title"], ["New title"]),
     ]:
         _, plan = await preview(client, scope, document(["ID", *names], ["editor/test", *values]))
         assert plan["items"][0]["outcome"] == "invalid"
     body, plan = await preview(
         client,
         scope,
-        document(["ID", "Lock Version", "Provider__clear"], ["editor/test", "1", "true"]),
+        document(["ID", "Title", "Provider__clear"], ["editor/test", "New title", "true"]),
     )
     assert plan["ready"] == 1
     assert (

@@ -12,6 +12,7 @@ from staff_catalog import catalog, verify
 from test_managing_sets import api as set_api
 
 from app.identity.local_schemas import CATALOG_EDITOR_PERMISSIONS
+from app.resources.profile import EDITABLE, PROFILE, SECTIONS
 
 pytest_plugins = ("browser_support",)
 pytestmark = pytest.mark.integration
@@ -40,7 +41,7 @@ async def export(page, name, ids, expected):
         assert row["dct_title_s"] == record["dct_title_s"]
         assert row["b1g_code_s"] == record["b1g_code_s"]
         assert row["set_id"] == (record["set_id"] or "")
-        assert row["lock_version"] == str(record["lock_version"])
+        assert "lock_version" not in row
         assert row["b1g_publication_state_s"] == record["publication_state"]
         assert json.loads(row["dct_subject_sm"]) == record["dct_subject_sm"]
     assert sorted(r["id"] for r in rows) == sorted(ids)
@@ -63,16 +64,25 @@ async def publish(page, rng, scope, ids, expected):
     menu = page.get_by_role("button", name="Bulk Actions")
     await menu.click()
     if excluded := len(ids) - len(eligible):
-        await expect(page.get_by_text(f"{excluded} ineligible", exact=True)).to_be_visible()
+        await expect(page.get_by_text(f"{excluded} retired", exact=True)).to_be_visible()
         await expect(
-            page.get_by_text(
-                "Publication cannot change while this Resource is retired.", exact=False
-            )
+            page.get_by_text("Use Restore to Draft for retired Resources.", exact=False)
         ).to_be_visible()
-    rows = await export(page, "Export selected CSV", ids, expected)
+    await export(page, "Export selected CSV", ids, expected)
     await menu.click()
     await page.get_by_role("button", name=ACTIONS[target], exact=True).click()
-    # The menu changes its label to Saving… before the request has committed.
+    if scope != "one":
+        dialog = page.get_by_role("dialog")
+        if scope == "all":
+            await expect(dialog).to_contain_text(f"All {len(ids)} matches across all pages")
+            await expect(dialog.get_by_role("button", name="Cancel")).to_be_focused()
+            await page.keyboard.press("Escape")
+            await expect(menu).to_be_focused()
+            await menu.click()
+            await page.get_by_role("button", name=ACTIONS[target], exact=True).click()
+        count = f"{len(changed)} Resource" + ("s" if len(changed) != 1 else "")
+        action = f"Move {count} to draft" if target == "draft" else f"{ACTIONS[target]} {count}"
+        await dialog.get_by_role("button", name=action, exact=True).click()
     # Single saves wait up to 12s for a projector. The isolated schema has no worker.
     await expect(page.get_by_role("button", name="Dismiss message")).to_be_visible(timeout=20000)
     await expect(page.get_by_role("button", name="Clear selection")).to_be_hidden()
@@ -86,7 +96,6 @@ async def publish(page, rng, scope, ids, expected):
     await expect(item.get_by_text(target.title(), exact=True)).to_be_visible()
     await page.reload()
     await expect(item.get_by_text(target.title(), exact=True)).to_be_visible()
-    return rows[changed[0]]
 
 
 async def preview(page, path, row):
@@ -123,11 +132,11 @@ async def test_source_filtered_export_and_published_updates(page, set_fixture, d
         await page.get_by_role("button", name="Clear selection").click()
 
     published = [rid for rid in ids if expected[rid]["publication_state"] == "published"]
-    lines = ["ID,Lock Version,Title,Provider,License,B1G Language"]
+    lines = ["ID,Title,Provider,License,B1G Language"]
     for rid in (published[0], published[-1]):
         row = expected[rid]
         title = f"Revised {rid}"
-        lines.append(f"{rid},{row['lock_version']},{title},,,")
+        lines.append(f"{rid},{title},,,")
         row["dct_title_s"] = title
         row["lock_version"] += 1
     await page.get_by_role("link", name="Import CSV").click()
@@ -154,25 +163,15 @@ async def test_staff_round_trip(page, set_fixture, database_engine, tmp_path, se
     ]
     selections = {"one": [rng.choice(assigned)], "page": ids[:25], "all": ids}
     for scope in rng.sample(list(selections), len(selections)):
-        before = await publish(page, rng, scope, selections[scope], expected)
+        await publish(page, rng, scope, selections[scope], expected)
         await verify(database_engine, expected)
-        if scope == "one":
-            stale = before
 
-    # A spreadsheet saved before a publication change must not undo that change.
-    rid = stale["id"]
-    destination = "north" if stale["set_id"] == "south" else "south"
+    # A targeted upload needs only the ID and the intended changes.
+    rid = selections["one"][0]
+    destination = "north" if expected[rid]["set_id"] == "south" else "south"
     edits = {"dct_title_s": f"Revised, Québec {rid}", "set_id": destination}
-    print(f"Reassign {rid} to {destination}: stale export, then fresh export")
-    status = await preview(page, tmp_path / "old.csv", stale | edits)
-    await expect(status).to_have_text("0 records ready. conflict 1")
-    await expect(page.get_by_text("Lock Version is stale.", exact=False)).to_be_visible()
-    await expect(page.get_by_role("button", name="Apply 0 ready rows")).to_be_disabled()
-    await verify(database_engine, expected)
-
-    await search(page, size)
     fresh = await export(page, "Export filtered CSV", ids, expected)
-    status = await preview(page, tmp_path / "fresh.csv", fresh[rid] | edits)
+    status = await preview(page, tmp_path / "changes.csv", {"id": rid, **edits})
     await expect(status).to_have_text("1 records ready. update 1")
     await page.get_by_role("button", name="Apply 1 ready row and move 1 Resource").click()
     await expect(status).to_have_text("1 records applied. updated 1")
@@ -181,8 +180,51 @@ async def test_staff_round_trip(page, set_fixture, database_engine, tmp_path, se
     await verify(database_engine, expected)
     await search(page, size)
     saved = await export(page, "Export filtered CSV", ids, expected)
-    fresh[rid].update(edits | {"lock_version": str(expected[rid]["lock_version"])})
+    fresh[rid].update(edits)
     assert saved == fresh
+
+
+@pytest.mark.parametrize(
+    "browser_permissions", [pytest.param(sorted(CATALOG_EDITOR_PERMISSIONS), id="editor")]
+)
+async def test_restore_one_then_restore_only_retired_across_pages(
+    page, set_fixture, database_engine
+):
+    expected = await catalog(set_fixture[0], database_engine, Random(1), 51)
+    await search(page, 51)
+    await page.get_by_role("link", name="Map atlas-003", exact=True).click()
+    restore = page.get_by_role("button", name="Restore to Draft", exact=True)
+    await restore.click()
+    dialog = page.get_by_role("dialog")
+    await expect(dialog).to_contain_text("atlas-003")
+    await dialog.get_by_role("button", name="Cancel").click()
+    await expect(restore).to_be_focused()
+    await verify(database_engine, expected)
+    await restore.click()
+    await dialog.get_by_role("button", name="Restore 1 Resource to Draft").click()
+    await expect(page.get_by_role("combobox", name="Publication state")).to_have_value(
+        "draft", timeout=20000
+    )
+    expected["atlas-003"].update(publication_state="draft", b1g_publication_state_s="draft")
+    expected["atlas-003"]["lock_version"] += 1
+    await verify(database_engine, expected)
+
+    await page.get_by_role("link", name="← Resources", exact=True).click()
+    await page.get_by_role("button", name="Select all 51 matches").click()
+    await page.get_by_role("button", name="Bulk Actions").click()
+    await restore.click()
+    await expect(dialog).to_contain_text("All 51 matches across all pages")
+    changed = [
+        row
+        for rid, row in expected.items()
+        if rid.startswith("atlas-") and row["publication_state"] == "retired"
+    ]
+    await dialog.get_by_role("button", name=f"Restore {len(changed)} Resources to Draft").click()
+    await expect(page.get_by_role("button", name="Dismiss message")).to_be_visible()
+    for row in changed:
+        row.update(publication_state="draft", b1g_publication_state_s="draft")
+        row["lock_version"] += 1
+    await verify(database_engine, expected)
 
 
 @pytest.mark.parametrize(
@@ -246,3 +288,168 @@ async def test_set_move_skips_record_changed_in_another_tab(page, set_fixture, d
         page.get_by_text(f"Moved {moved} Resources to South.", exact=False)
     ).to_be_visible()
     await verify(database_engine, expected)
+
+
+@pytest.mark.parametrize(
+    "browser_permissions", [pytest.param(sorted(CATALOG_EDITOR_PERMISSIONS), id="editor")]
+)
+async def test_schema_guide_preserves_unsaved_metadata(
+    page, admin_url, set_fixture, database_engine
+):
+    expected = await catalog(set_fixture[0], database_engine, Random(625), 4)
+    await page.get_by_role("link", name="Schema", exact=True).click()
+    await expect(page.get_by_role("heading", name="Resource schema")).to_be_visible()
+    await expect(page.get_by_role("status")).to_have_text("63 of 63 attributes")
+    await page.get_by_role("combobox", name="Show", exact=True).select_option(
+        label="Required to publish"
+    )
+    await expect(page.get_by_role("status")).to_have_text("2 of 63 attributes")
+    await page.goto(f"{admin_url}/resources/atlas-000")
+    title = page.get_by_label("Title", exact=True)
+    await title.fill("Unsaved map title")
+    await page.get_by_role("tab", name="Spatial", exact=True).click()
+    async with page.expect_popup() as popup:
+        await page.get_by_role("link", name="Spatial field guide").click()
+    guide = await popup.value
+    await expect(guide.get_by_role("combobox", name="Section", exact=True)).to_have_value("Spatial")
+    await guide.get_by_label("Search attributes").fill("dcat_bbox")
+    await expect(guide.get_by_role("status")).to_have_text("1 of 63 attributes")
+    await guide.locator("summary").click()
+    await expect(guide.get_by_text("-97,43,-89,49", exact=True)).to_be_visible()
+    await guide.set_viewport_size({"width": 375, "height": 812})
+    assert await guide.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    await guide.close()
+    await page.get_by_role("tab", name="Description", exact=True).click()
+    await expect(title).to_have_value("Unsaved map title")
+    await verify(database_engine, expected)
+
+
+@pytest.mark.parametrize(
+    "browser_permissions", [pytest.param(sorted(CATALOG_EDITOR_PERMISSIONS), id="editor")]
+)
+async def test_two_tabs_can_save_ordinary_resource_edits(
+    page, admin_url, set_fixture, database_engine
+):
+    expected = await catalog(set_fixture[0], database_engine, Random(625), 4)
+    other = await page.context.new_page()
+    for tab in (page, other):
+        await tab.goto(f"{admin_url}/resources/atlas-000")
+        await expect(tab.get_by_label("Title", exact=True)).to_have_value("Map atlas-000")
+    await page.get_by_label("Title", exact=True).fill("First title")
+    await page.get_by_label("Description 1", exact=True).fill("First description")
+    await other.get_by_label("Title", exact=True).fill("Second title")
+    for tab in (page, other):
+        async with tab.expect_request(lambda request: request.method == "PATCH") as sent:
+            await tab.get_by_role("button", name="Save changes", exact=True).click()
+        assert "lock_version" not in (await sent.value).post_data_json
+        await expect(tab.get_by_text("Changes saved.", exact=True)).to_be_visible()
+    await page.reload()
+    await expect(page.get_by_label("Title", exact=True)).to_have_value("Second title")
+    await expect(page.get_by_label("Description 1", exact=True)).to_have_value("First description")
+    row = expected["atlas-000"]
+    row["dct_title_s"] = "Second title"
+    row["dct_description_sm"][0] = "First description"
+    row["lock_version"] += 2
+    await verify(database_engine, expected)
+
+
+@pytest.mark.parametrize(
+    "browser_permissions", [pytest.param(sorted(CATALOG_EDITOR_PERMISSIONS), id="editor")]
+)
+async def test_profile_form_recovers_from_invalid_coordinates_across_sections(page, admin_url):
+    await page.goto(f"{admin_url}/resources/new")
+    await page.get_by_role("button", name="Create draft", exact=True).click()
+    await expect(page.get_by_role("heading", name="Untitled", exact=True)).to_be_visible()
+    await expect(page.get_by_label("Title", exact=True)).to_have_value("")
+    save = page.get_by_role("button", name="Save changes", exact=True)
+
+    async def visit(section):
+        await page.get_by_role("tab", name=section, exact=True).click()
+        await expect(save).to_be_visible()
+        return {
+            name: field["example"]
+            for name, field in PROFILE.items()
+            if name in EDITABLE and field["section"] == section
+        }
+
+    for section in SECTIONS:
+        for name, example in (await visit(section)).items():
+            control = page.locator("#resource-field-" + name)
+            if await control.evaluate("element => element.tagName") == "BUTTON":
+                await control.click()
+            if await control.evaluate("element => element.tagName") == "SELECT":
+                await control.select_option(example)
+            else:
+                await control.fill("invalid" if name == "dcat_bbox" else example)
+
+    # A save in Distributions should focus the invalid Spatial field and keep all edits.
+    await save.click()
+    box = page.locator("#resource-field-dcat_bbox")
+    await expect(box).to_be_focused()
+    await box.fill(PROFILE["dcat_bbox"]["example"])
+    await save.click()
+    await expect(page.get_by_text("Changes saved.", exact=True)).to_be_visible()
+    await page.reload()
+    for section in SECTIONS:
+        for name, example in (await visit(section)).items():
+            await expect(page.locator("#resource-field-" + name)).to_have_value(example)
+
+
+@pytest.mark.parametrize(
+    "browser_permissions", [pytest.param(sorted(CATALOG_EDITOR_PERMISSIONS), id="editor")]
+)
+async def test_nested_link_errors_focus_the_invalid_row_after_switching_sections(page, admin_url):
+    await page.goto(f"{admin_url}/resources/new")
+    await page.get_by_role("button", name="Create draft", exact=True).click()
+    await page.get_by_label("Title", exact=True).fill("Unfinished links")
+    await page.get_by_role("tab", name="Distributions", exact=True).click()
+    await page.get_by_role("button", name="Add Distribution").click()
+    await page.get_by_label("URL 1", exact=True).fill("https://example.org/map")
+
+    async def correct_link(label):
+        field = page.get_by_label(label, exact=True)
+        await field.fill("ftp://example.org/download")
+        await page.get_by_role("tab", name="Description", exact=True).click()
+        await expect(page.get_by_label("Title", exact=True)).to_have_value("Unfinished links")
+        await page.get_by_role("button", name="Save changes", exact=True).click()
+        await expect(page.get_by_role("heading", name="Changes need attention")).to_be_visible()
+        await expect(field).to_be_focused()
+        await expect(field).to_have_value("ftp://example.org/download")
+        await field.fill("https://example.org/download")
+
+    await page.get_by_role("button", name="Add Distribution").click()
+    await correct_link("URL 2")
+    await page.get_by_role("button", name="Add Access Link").click()
+    await page.get_by_label("Institution code 1").fill("umn")
+    await correct_link("Access URL 1")
+    await page.get_by_role("button", name="Save changes", exact=True).click()
+    await expect(page.get_by_text("Changes saved.", exact=True)).to_be_visible()
+
+
+@pytest.mark.parametrize(
+    "browser_permissions", [pytest.param(sorted(CATALOG_EDITOR_PERMISSIONS), id="editor")]
+)
+async def test_access_links_csv_round_trip_keeps_distributions(page, admin_url):
+    await page.goto(f"{admin_url}/resources/new")
+    await page.get_by_role("button", name="Create draft", exact=True).click()
+    tab = page.get_by_role("tab", name="Distributions", exact=True)
+    await tab.click()
+    await page.get_by_role("button", name="Add Distribution").click()
+    await page.get_by_label("URL 1", exact=True).fill("https://example.org/map")
+    url = "https://example.org/access?ids=1,2"
+    await page.get_by_role("button", name="Add Access Link").click()
+    await page.get_by_label("Institution code 1").fill("umn")
+    await page.get_by_label("Access URL 1").fill(url)
+    async with page.expect_download() as download:
+        await page.get_by_role("link", name="Export Access Links CSV").click()
+    path = await (await download.value).path()
+    await page.get_by_role("button", name="Remove link", exact=True).click()
+    await page.get_by_label("Replace links from CSV").set_input_files(path)
+    await expect(page.get_by_label("Access URL 1")).to_have_value(url)
+    await page.get_by_role("button", name="Save changes", exact=True).click()
+    await expect(page.get_by_text("Changes saved.", exact=True)).to_be_visible()
+    await page.reload()
+    await tab.click()
+    await expect(page.get_by_label("Institution code 1")).to_have_value("umn")
+    await expect(page.get_by_label("Access URL 1")).to_have_value(url)
+    await expect(page.get_by_label("URL 1", exact=True)).to_have_value("https://example.org/map")

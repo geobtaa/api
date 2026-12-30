@@ -7,7 +7,7 @@ from pathlib import Path
 from sqlalchemy import ARRAY, JSON, Boolean, Date, DateTime, Integer
 
 from app.resources.models import resources
-from app.resources.profile import EDITABLE, PROFILE, derive
+from app.resources.profile import DERIVED_FLAGS, EDITABLE, PROFILE, derive
 
 CONTRACT_ROOT = Path(__file__).resolve().parents[2] / "contracts"
 VOCABULARY = json.loads((CONTRACT_ROOT / "distribution_types.json").read_text())
@@ -34,6 +34,7 @@ DESCRIPTIVE_B1G = {
 }
 DESCRIPTIVE_B1G.update(EDITABLE)
 MANAGED = {
+    *DERIVED_FLAGS.values(),
     "deleted_at",
     "lifecycle_id",
     "standalone_source_id",
@@ -67,7 +68,7 @@ def validate_array(column, value):
         raise ValueError("integer array values must fit PostgreSQL's 32-bit range")
 
 
-def normalize(record, *, publication_labels=None, old=None):
+def normalize(record, *, publication_labels=None, old=None, clears=()):
     errors, warnings, values, distributions = [], [], {}, []
     identifier = record.get("id")
     if (
@@ -153,6 +154,7 @@ def normalize(record, *, publication_labels=None, old=None):
             values[name] = value
         except (ValueError, TypeError, AttributeError) as exc:
             errors.append(f"{name}: {exc}")
+    values.update(dict.fromkeys(clears))
     derive(values, old or {}, errors, warnings)
     # A draft can preserve incomplete legacy metadata; it is never publication-ready by implication.
     missing = sorted(

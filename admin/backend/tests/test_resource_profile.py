@@ -11,7 +11,8 @@ import pytest
 from sqlalchemy import ARRAY, select
 from staff_catalog import catalog
 from test_managing_sets import headers
-from test_staff_csv import BASE, RESOURCE, apply, preview
+from test_resource_csv import document
+from test_staff_csv import BASE, RESOURCE, SOURCE, apply, preview
 from test_staff_csv import api as resource_api
 
 from app.identity.local_schemas import CATALOG_EDITOR_PERMISSIONS
@@ -19,6 +20,7 @@ from app.resources import csv_io, editor
 from app.resources.models import resources
 from app.resources.preview import record
 from app.resources.profile import EDITABLE, PROFILE
+from app.resources.reference import resource_reference
 from app.resources.validation import normalize
 
 api = resource_api
@@ -53,7 +55,7 @@ def test_profile_field_order_and_publication_gates():
         n
         for n in PROFILE
         if n in EDITABLE or n in {"id", "source_id", "set_id", "b1g_publication_state_s"}
-    ] + ["lock_version", "_csv_encoding"]
+    ] + ["_csv_encoding"]
     assert (
         editor.publication_problems({"dct_title_s": "Map", "gbl_resourceClass_sm": ["Legacy"]})
         == []
@@ -258,3 +260,237 @@ async def test_relationship_and_institution_warnings_preserve_staged_metadata(ap
         client, RESOURCE, None, "ID,Relation,Mediator\nnew,atlas-001,University of Minnesota"
     )
     assert not any("not found" in w or "Mediator" in w for w in plan["items"][0]["warnings"])
+
+
+@pytest.mark.integration
+async def test_profile_csv_examples_survive_reimport_and_a_second_edit(api, database_engine):
+    client, actors = api
+    await catalog(client, database_engine, Random(625), 4)
+    actors[0] = replace(actors[0], permissions=CATALOG_EDITOR_PERMISSIONS)
+    fields = {
+        field.name: field.csv_example
+        for field in resource_reference(actors[0]).attributes
+        if field.csv_heading
+    }
+    fields.update(id="atlas-000", source_id="parent", set_id="north")
+    fields["dct_description_sm"] = json.dumps(['County, "Café"', "Second\nline", "A|B"])
+
+    async def export_row():
+        response = await client.get(RESOURCE + "/export", params={"ids": fields["id"]})
+        assert response.status_code == 200
+        (row,) = csv.DictReader(io.StringIO(response.text))
+        assert list(row) == [*fields, "_csv_encoding"]
+        return row
+
+    body, plan = await preview(client, RESOURCE, "update", document(fields, fields.values()))
+    assert plan["ready"] == 1, plan
+    await apply(client, RESOURCE, body)
+    original = await export_row()
+    for name, value in fields.items():
+        if PROFILE[name]["multiple"] and name != "gbl_dateRange_drsim":
+            assert json.loads(original[name]) == json.loads(value), name
+        elif PROFILE[name]["control"] == "Date picker":
+            assert original[name] == value + " 00:00:00", name
+        elif name == "dcat_bbox":
+            assert original[name] == "'" + value
+        else:
+            assert original[name] == value, name
+    _, same = await preview(client, RESOURCE, "update", document(original, original.values()))
+    assert same["items"][0]["outcome"] == "unchanged", same
+    edited = {**original, "dct_title_s": "A revised map"}
+    body, plan = await preview(client, RESOURCE, "update", document(edited, edited.values()))
+    assert set(plan["items"][0]["changes"]) == {"dct_title_s"}
+    await apply(client, RESOURCE, body)
+    assert await export_row() == edited
+
+
+@pytest.mark.integration
+async def test_id_only_csv_and_batch_source_moves_preserve_identity_and_facets(
+    api, database_engine
+):
+    client, actors = api
+    await catalog(client, database_engine, Random(625), 4)
+    actors[0] = replace(actors[0], permissions=CATALOG_EDITOR_PERMISSIONS | {"sources:create"})
+    body, _ = await preview(client, SOURCE, "create", "source_id,title\nwest,West")
+    await apply(client, SOURCE, body)
+    ids = ["new-map", "new-atlas"]
+
+    async def upload(**columns):
+        body, plan = await preview(
+            client,
+            RESOURCE,
+            None,
+            document(["id", *columns], *[[rid, *columns.values()] for rid in ids]),
+        )
+        assert plan["ready"] == len(ids), plan
+        await apply(client, RESOURCE, body)
+
+    await upload()
+    path = BASE + "/" + ids[0]
+    draft = (await client.get(path)).json()
+    assert not draft["metadata"].get("dct_title_s")
+    assert draft["metadata"]["gbl_resourceClass_sm"] == ["Other"]
+    assert draft["set_id"] is None and draft["source_id"] is None
+    assert "Distributions" in draft["export_warnings"]
+    publish = await client.put(
+        path + "/publication",
+        headers=headers(),
+        json={"lock_version": draft["lock_version"], "target": "published"},
+    )
+    assert publish.status_code == 422 and "Title" in publish.text
+    await upload(source_id="west", gbl_resourceClass_sm='["Maps"]')
+    assert (await client.get(path)).json()["source_id"] == "west"
+    await upload(set_id="north")
+    moved = (await client.get(path)).json()
+    assert moved["set_id"] == "north" and moved["source_id"] == "parent"
+    await upload(set_id="(none)")
+    params = {"q": "new-"}
+    facet = (await client.get(BASE + "/facets/source", params=params)).json()
+    assert {row["value"]: row["count"] for row in facet["items"]} == {"parent": 2}
+    params["filters"] = json.dumps({"source": ["parent"]})
+    exported = await client.get(RESOURCE + "/export", params=params)
+    rows = list(csv.DictReader(io.StringIO(exported.text)))
+    assert {row["id"] for row in rows} == set(ids)
+    for row in rows:
+        assert row["source_id"] == "parent" and not row["set_id"]
+        assert json.loads(row["gbl_resourceClass_sm"]) == ["Maps"]
+    await upload(source_id="(none)")
+    assert (await client.get(path)).json()["source_id"] is None
+
+
+@pytest.mark.integration
+async def test_missing_distributions_warn_without_preventing_publication_or_ogm_preview(api):
+    client, actors = api
+    actors[0] = replace(actors[0], permissions=CATALOG_EDITOR_PERMISSIONS)
+    created = await client.post(BASE, headers=headers(), json={"title": "Draft with no links"})
+    assert created.status_code == 201
+    path = BASE + "/" + created.json()["id"]
+    draft = (await client.get(path)).json()
+    published = await client.put(
+        path + "/publication",
+        headers=headers(),
+        json={"lock_version": draft["lock_version"], "target": "published"},
+    )
+    assert published.status_code == 200, published.text
+    assert "Distributions" in published.json()["export_warnings"]
+    ogm = await client.get(path + "/metadata")
+    assert ogm.status_code == 200
+    assert json.loads(ogm.json()["dct_references_s"]) == {}
+
+
+def test_profile_warning_examples_and_language_names():
+    bad = {
+        "b1g_creatorID_sm": ["https://idXworldcatYorg/fast/123"],
+        "b1g_geonames_sm": ["https://geonamesXorg/123"],
+        "dct_issued_s": "2026-W01-1",
+        "b1g_image_ss": "https://?",
+    }
+    result, _, errors, warnings = normalize({"id": "a", "dct_title_s": "A", **bad})
+    assert not errors and bad.items() <= result.items()
+    assert {w.split(":")[0] for w in warnings} == {
+        "Creator ID",
+        "GeoNames",
+        "Date Issued",
+        "B1G Image",
+    }
+    for name in ("Luiseño", "Luiseno", "lui"):
+        result, _, errors, warnings = normalize(
+            {
+                "id": "a",
+                "dct_title_s": "A",
+                "dct_language_sm": [name],
+                "b1g_creatorID_sm": ["https://id.worldcat.org/fast/123"],
+                "b1g_geonames_sm": ["https://sws.geonames.org/123/"],
+                "b1g_image_ss": "https://example.org/map",
+                "dct_issued_s": "2024-02-29",
+            }
+        )
+        assert not errors and not warnings
+        assert result["dct_language_sm"] == ["lui"] and result["b1g_language_sm"] == ["Luiseño"]
+
+
+@pytest.mark.integration
+async def test_derived_values_follow_source_edits_and_clears_until_overridden(api):
+    client, actors = api
+    actors[0] = replace(actors[0], permissions=CATALOG_EDITOR_PERMISSIONS)
+    created = await client.post(BASE, headers=headers(), json={})
+    path = BASE + "/" + created.json()["id"]
+
+    async def save(values, clear=()):
+        result = await client.patch(
+            path, headers=headers(), json={"values": values, "clear_fields": clear}
+        )
+        assert result.status_code == 200, result.text
+        metadata = result.json()["metadata"]
+        assert not {"index_year_derived", "centroid_derived"}.intersection(metadata)
+        return metadata
+
+    initial = {
+        "dcat_bbox": "-98.1234567,40,-90,50",
+        "gbl_dateRange_drsim": ["1991-1992", "2000-2000"],
+    }
+    changed = {"dcat_bbox": "-80,41,-78,43", "gbl_dateRange_drsim": ["2010-2011"]}
+    values = await save(initial)
+    assert values["gbl_indexYear_im"] == [1991, 1992, 2000]
+    assert values["dcat_centroid"] == "45,-94.06172835"
+    assert (await client.get(path + "/metadata")).json()[
+        "dcat_bbox"
+    ] == "ENVELOPE(-98.1234567,-90,50,40)"
+    values = await save(changed)
+    assert values["dcat_centroid"] == "42,-79" and values["gbl_indexYear_im"] == [2010, 2011]
+    values = await save({}, list(initial))
+    assert not {"dcat_centroid", "gbl_indexYear_im"}.intersection(values)
+    await save(initial)
+    manual = {"gbl_indexYear_im": [2010, 2011], "dcat_centroid": "42,-79"}
+    await save(manual)
+    await save(changed)
+    assert manual.items() <= (await save(initial)).items()
+    assert manual.items() <= (await save({}, list(initial))).items()
+
+
+@pytest.mark.integration
+async def test_csv_calculation_tracks_full_exports_and_explicit_replacements(api):
+    client, actors = api
+    actors[0] = replace(actors[0], permissions=CATALOG_EDITOR_PERMISSIONS)
+
+    async def upload(data):
+        body, report = await preview(client, RESOURCE, None, data)
+        assert report["ready"] == 1, report
+        await apply(client, RESOURCE, body)
+        return (await client.get(BASE + "/repeat")).json()["metadata"]
+
+    await upload('id,gbl_dateRange_drsim,dcat_bbox\nrepeat,1991-1992,"1,2,3,4"')
+    exported = (await client.get(RESOURCE + "/export", params={"ids": "repeat"})).text
+    row = next(csv.DictReader(io.StringIO(exported)))
+    row.update(gbl_dateRange_drsim="1999-1999|2001-2002", dcat_bbox="2,3,4,5")
+    metadata = await upload(document(row, row.values()))
+    assert metadata["gbl_indexYear_im"] == [1999, 2001, 2002] and metadata["dcat_centroid"] == "4,3"
+    await upload('id,gbl_indexYear_im,dcat_centroid\nrepeat,[1900],"44,-93"')
+    metadata = await upload('id,gbl_dateRange_drsim,dcat_bbox\nrepeat,2003-2004,"10,20,30,40"')
+    assert metadata["gbl_indexYear_im"] == [1900] and metadata["dcat_centroid"] == "44,-93"
+
+
+@pytest.mark.integration
+async def test_csv_create_requires_slug_and_profile_state_even_with_a_set(api, database_engine):
+    client, actors = api
+    await catalog(client, database_engine, Random(625), 4)
+    actors[0] = replace(actors[0], permissions=CATALOG_EDITOR_PERMISSIONS)
+    for mode in ("create", "upsert"):
+        _, report = await preview(
+            client,
+            RESOURCE,
+            mode,
+            "id,b1g_publication_state_s\nbad/slug,draft\nbad slug,draft\n"
+            "new,retired\nvalid_ID-3,draft",
+            set_id="north",
+        )
+        assert [r["outcome"] for r in report["items"]] == [
+            "invalid",
+            "invalid",
+            "invalid",
+            "create",
+        ]
+    _, report = await preview(
+        client, RESOURCE, None, "id,b1g_publication_state_s\natlas-000,retired"
+    )
+    assert "Publication State" in str(report["items"][0]["errors"])

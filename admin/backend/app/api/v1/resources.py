@@ -19,6 +19,7 @@ from app.resources import (
     editor,
     group_publication,
     intake,
+    reference,
     relationships,
     search,
     selections,
@@ -38,6 +39,7 @@ from app.resources.schemas import (
     ImportResult,
     PublicationChange,
     PublishedEditPreview,
+    PublishedResourceUpdate,
     ResourceCreate,
     ResourceDetailResponse,
     ResourcePage,
@@ -184,6 +186,16 @@ async def commit(
 
 
 @contract_router.get(
+    "/resources/schema",
+    response_model=reference.ResourceReference,
+    operation_id="resources_schema_reference",
+    summary="View the Resource schema and attribute guide",
+)
+async def resource_schema(actor: Reader):
+    return reference.resource_reference(actor)
+
+
+@contract_router.get(
     "/resources",
     response_model=EditorContract,
     operation_id="resources_editor_contract",
@@ -265,7 +277,7 @@ async def distribution_export(actor: Reader, database: Database, set_id: SetID |
     summary="Download CSV template",
 )
 async def csv_template(actor: Reader, format: Literal["technical", "geomg"] = "technical"):
-    """Download technical or GEOMGv1-style headers, including explicit clear columns."""
+    """Download technical or GEOMGv1-style Resource CSV headers."""
     from fastapi.responses import Response
 
     return Response(
@@ -350,16 +362,17 @@ async def csv_preview(command: CsvRequest, actor: Importer, database: Database):
     Without a Set, confirmation creates catalog Resources immediately.
     Staff may assign those Resources to a Set later.
     Matching IDs update existing Resources in place. Publication State accepts draft,
-    published, unpublished or retired. An omitted or blank state keeps the current state
-    or creates a draft. State changes require published-edit permission. Existing
-    Resources may be standalone. New non-drafts require a Set. Publishing validates
+    published or unpublished. Restore retired Resources to Draft first.
+    An omitted or blank state keeps the current state or creates a draft.
+    State changes require published-edit permission. Existing Resources may be standalone.
+    New non-drafts require a Set. Publishing validates
     the metadata after applying the row's edits.
     For existing IDs an explicit, different Set ID requests reassignment, including
     from deleted Sets. Both Sets must be in scope and resources:associate is required.
     Source ID, when present, must match the destination Set's Source.
-    An exported Lock Version is honored, otherwise preview pins the version.
-    Resource files require ID and a nonblank Title for new records. Omitted columns preserve
-    existing values. Blank editable metadata cells clear their fields on update.
+    Preview captures the current revision. Legacy version columns are ignored.
+    New IDs use letters, digits, hyphens and underscores. Preserve legacy IDs on update.
+    Omitted columns preserve existing values. Blank editable cells clear metadata on update.
     Add/replace link modes accept the
     four-column Distribution file and pin current Resource versions at preview.
     """
@@ -603,7 +616,7 @@ async def update_resource(
     request: Request,
     resource_id: ResourceID,
 ):
-    """Edit a draft or unpublished Resource with version checks and atomic Activity Log."""
+    """Apply supplied fields to the current draft or unpublished Resource and log the edit."""
     return await editor.edit(
         database, actor, resource_id, command, key, request.app.state.settings.app_version
     )
@@ -740,7 +753,7 @@ async def change_publication(
     operation_id="resources_preview_published_edit",
 )
 async def preview_published_edit(
-    command: ResourceUpdate,
+    command: PublishedResourceUpdate,
     actor: Reader,
     database: Database,
     request: Request,

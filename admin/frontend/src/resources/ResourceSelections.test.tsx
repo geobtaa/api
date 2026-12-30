@@ -237,8 +237,27 @@ it.each([
       ...(selected.length && { ids: ['one', 'two'] }),
     });
     fireEvent.click(publish);
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    const action = total === 2 ? 'Publish 1 Resource' : 'Publish 30 Resources';
+    const dialog = screen.getByRole('dialog', { name: action + '?' });
+    expect(dialog).toHaveTextContent(
+      selected.length
+        ? '2 Resources selected on this page'
+        : 'All 31 matches across all pages'
+    );
+    expect(
+      screen.getByText('Already published').nextElementSibling
+    ).toHaveTextContent('1');
+    expect(dialog).toHaveTextContent('unless suppressed');
+    expect(fetch).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Bulk Actions' })).toHaveFocus();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Bulk Actions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Publish' }));
+    fireEvent.click(screen.getByRole('button', { name: action }));
     await waitFor(() => expect(onPublished).toHaveBeenCalledOnce());
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(3);
     expect(fetch.mock.calls[2][0]).toBe(
       '/api/v1/admin/resources/selections/saved/publication'
     );
@@ -249,6 +268,56 @@ it.each([
     });
   }
 );
+
+it('requires a new selection when a Resource changes during confirmation', async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(json({ selection_id: 'saved', total: 31 }))
+    .mockResolvedValueOnce(
+      json({
+        counts: { draft: 5, published: 22, unpublished: 1 },
+        revision: 'old',
+        excluded: 3,
+        exclusion_reasons: { 'Retired Resource': 3 },
+      })
+    )
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          detail: {
+            code: 'stale_selection',
+            message: 'Resources changed. Select the search results again.',
+          },
+        }),
+        { status: 409 }
+      )
+    );
+  vi.stubGlobal('fetch', fetch);
+  const onPublished = vi.fn();
+  render(
+    <MemoryRouter>
+      <SelectionToolbar total={31} onPublished={onPublished} />
+    </MemoryRouter>
+  );
+  fireEvent.click(screen.getByText('Select all 31 matches'));
+  const trigger = await screen.findByRole('button', { name: 'Bulk Actions' });
+  fireEvent.click(trigger);
+  fireEvent.click(await screen.findByRole('button', { name: 'Unpublish' }));
+  expect(screen.getByRole('dialog')).toHaveTextContent('3 · Retired Resource');
+  expect(fetch).toHaveBeenCalledTimes(2);
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Unpublish 27 Resources' })
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Select the search results again'
+  );
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(trigger).toBeDisabled();
+  expect(onPublished).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh results' }));
+  expect(onPublished).toHaveBeenCalledWith('');
+  expect(fetch).toHaveBeenCalledTimes(3);
+});
 
 it('shows exclusion counts and lets staff inspect the same saved selection', async () => {
   const fetch = vi
@@ -357,3 +426,60 @@ it.each([true, false])(
     });
   }
 );
+
+it('confirms only retired matches and preserves the selection after cancel', async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(json({ selection_id: 'saved', total: 31 }))
+    .mockResolvedValueOnce(
+      json({
+        counts: { draft: 5, published: 22, unpublished: 1 },
+        revision: 'snapshot',
+        excluded: 3,
+        restorable: 3,
+        exclusion_reasons: { 'Use Restore to Draft for retired Resources.': 3 },
+      })
+    )
+    .mockResolvedValueOnce(json({ target: 'draft', changed: 3 }));
+  vi.stubGlobal('fetch', fetch);
+  const onPublished = vi.fn();
+  render(
+    <MemoryRouter>
+      <SelectionToolbar total={31} onPublished={onPublished} />
+    </MemoryRouter>
+  );
+  fireEvent.click(screen.getByText('Select all 31 matches'));
+  const trigger = await screen.findByRole('button', { name: 'Bulk Actions' });
+  fireEvent.click(trigger);
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Restore to Draft' })
+  );
+  expect(screen.getByRole('dialog')).toHaveTextContent(
+    'All 31 matches across all pages'
+  );
+  expect(
+    screen.getByText('Will stay unchanged').nextElementSibling
+  ).toHaveTextContent('28');
+  expect(screen.getByRole('dialog')).toHaveTextContent('direct link');
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(trigger).toHaveFocus();
+  expect(fetch).toHaveBeenCalledTimes(2);
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole('button', { name: 'Restore to Draft' }));
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Restore 3 Resources to Draft' })
+  );
+  await waitFor(() =>
+    expect(onPublished).toHaveBeenCalledWith(
+      '3 Resources restored to draft. Geoportal refresh queued.'
+    )
+  );
+  expect(fetch.mock.calls[2][0]).toBe(
+    '/api/v1/admin/resources/selections/saved/publication'
+  );
+  expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({
+    target: 'draft',
+    restore_retired: true,
+    revision: 'snapshot',
+  });
+});

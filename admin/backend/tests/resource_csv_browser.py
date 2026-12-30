@@ -17,8 +17,8 @@ pytestmark = pytest.mark.integration
 set_fixture = set_api
 PREFIX = "csv107-qa"
 IDS = [f"{PREFIX}-{i}" for i in range(1, 5)]
-INITIAL = ["draft", "published", "unpublished", "retired"]
-CHANGED = ["published", "unpublished", "retired", "draft"]
+INITIAL = ["draft", "published", "unpublished", "published"]
+CHANGED = ["published", "unpublished", "draft", "draft"]
 
 
 async def check_catalog(page, label, states):
@@ -227,6 +227,5 @@ async def test_move_published_resources_out_of_deleted_set(
     await page.get_by_role("link", name="Resources", exact=True).click()
     await expect(page.get_by_text("7 Resources", exact=True)).to_be_visible()
     saved = await export_rows()
-    for row in rows:
-        row["Lock Version"] = str(versions[row["ID"]] + 1)
+    assert "Lock Version" not in saved[0]
     assert saved == rows

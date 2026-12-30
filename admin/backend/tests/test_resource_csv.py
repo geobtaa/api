@@ -55,14 +55,13 @@ async def test_csv_round_trip_selective_updates_and_retry(api, database_engine):
     source = document(
         [
             "id",
-            "lock_version",
             "schema_provider_s",
             "schema_provider_s__clear",
             "dct_description_sm",
             "gbl_indexYear_im",
             "gbl_georeferenced_b",
         ],
-        ["editor/test", "1", "", "true", "[]", "[0]", "false"],
+        ["editor/test", "", "true", "[]", "[0]", "false"],
     )
     body, plan = await preview(client, scope, source)
     assert plan["ready"] == 1
@@ -118,9 +117,7 @@ async def test_csv_round_trip_selective_updates_and_retry(api, database_engine):
 )
 async def test_csv_cell_semantics(api, columns, values, expected):
     client, _, scope, _ = await seed(api)
-    _, plan = await preview(
-        client, scope, document(["id", "lock_version", *columns], ["editor/test", "1", *values])
-    )
+    _, plan = await preview(client, scope, document(["id", *columns], ["editor/test", *values]))
     assert plan["items"][0]["outcome"] == expected, plan
 
 
@@ -129,7 +126,7 @@ async def test_csv_create_validation_export_scope_and_formula_encoding(api):
     source = document(
         ["id", "dct_title_s", "dct_description_sm", "distributions"],
         [
-            "=formula",
+            "-formula",
             "=1+1",
             '["Unicode café, comma\\nline"]',
             '[{"distribution_type_id":7,"url":"https://example.org/file","label":"File"}]',
@@ -141,9 +138,9 @@ async def test_csv_create_validation_export_scope_and_formula_encoding(api):
     assert [row["outcome"] for row in plan["items"]] == ["create", "skipped", "invalid"]
     response = await client.post(BASE + "/csv/import", headers=headers(), json=body)
     assert response.status_code == 200, response.text
-    exported = await client.get(BASE + "/csv/export", params={"q": "=formula"})
+    exported = await client.get(BASE + "/csv/export", params={"q": "-formula"})
     rows = list(csv.DictReader(io.StringIO(exported.text)))
-    assert rows[0]["id"] == "'=formula" and rows[0]["dct_title_s"] == "'=1+1"
+    assert rows[0]["id"] == "'-formula" and rows[0]["dct_title_s"] == "'=1+1"
     _, plan = await preview(client, scope, exported.text)
     assert plan["items"][0]["outcome"] == "unchanged"
     selected = await client.get(BASE + "/csv/export", params={"ids": "editor/test"})
@@ -213,7 +210,7 @@ async def test_csv_stale_permissions_invalid_structure_and_rollback(api, databas
         await client.post(BASE + "/csv/import", headers=headers(), json=body)
     ).status_code == 409
     _, plan = await preview(client, scope, source)
-    assert plan["items"][0]["outcome"] == "conflict"
+    assert plan["items"][0]["outcome"] == "unchanged"
     for invalid in ["", "id,id\na,a", "id,unknown\na,b", "title\nx", 'id\n"unterminated']:
         result = await client.post(
             BASE + "/csv/preview",
@@ -223,6 +220,11 @@ async def test_csv_stale_permissions_invalid_structure_and_rollback(api, databas
         assert result.status_code == 422
     template = await client.get(BASE + "/csv/template")
     assert "__clear" not in template.text
+    for path in ("template", "export", "crosswalk"):
+        for fmt in ("technical", "geomg"):
+            result = await client.get(BASE + "/csv/" + path, params={"format": fmt})
+            assert result.status_code == 200
+            assert "Lock Version" not in result.text and "lock_version" not in result.text
 
 
 def test_csv_parser_bounds_and_row_failures():
@@ -390,7 +392,7 @@ async def test_ten_thousand_row_create_update_export(api, database_engine):
     print("EXPORT_BENCHMARK " + json.dumps(timings))
     exported = await client.get(BASE + "/csv/export", params={"q": "large-"})
     rows = list(csv.DictReader(io.StringIO(exported.text)))
-    assert len(rows) == 10_000 and all(row["lock_version"] == "2" for row in rows)
+    assert len(rows) == 10_000 and "lock_version" not in rows[0]
     assert all(row["schema_provider_s"] == "Updated provider" for row in rows)
     friendly = await client.get(BASE + "/csv/export", params={"q": "large-", "format": "geomg"})
     friendly_rows = list(csv.DictReader(io.StringIO(friendly.text)))

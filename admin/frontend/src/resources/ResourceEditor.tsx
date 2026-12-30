@@ -7,13 +7,13 @@ import {
   SelectControl,
   ActionButton,
 } from '../ui/controls';
-import { useEffect, useRef, useState } from 'react';
-import { useBeforeUnload, useBlocker } from 'react-router';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { Link, useBeforeUnload, useBlocker } from 'react-router';
 import { ApiError, request } from '../sets/api';
 import { DiscardDialog } from '../ui/DiscardDialog';
 import { type Resource } from './ResourcePages';
 import { ResourcePublication } from './ResourcePublication';
-import { usePublicationChange, type PublicationState } from './publication';
+import { usePublicationChange, type PublicationAction } from './publication';
 import { ResourceRelationships } from './ResourceRelationships';
 import { ResourceSetField } from './ResourceSetField';
 
@@ -165,6 +165,16 @@ function EditorForm({
       event.returnValue = '';
     }
   });
+  const errorField = useRef<string | undefined>(undefined);
+  // Focus only after React has mounted the section and re-enabled its controls.
+  useEffect(() => {
+    if (!error || busy) return;
+    const target = errorField.current;
+    errorField.current = undefined;
+    const input = target && document.getElementById('resource-field-' + target);
+    if (input) input.focus();
+    else summary.current?.focus();
+  }, [error, busy]);
   function showError(failure: ApiError) {
     const field = contract.fields.find(
       (f) =>
@@ -173,21 +183,22 @@ function EditorForm({
         (failure.code === 'publication_incomplete' &&
           failure.message.includes(f.label))
     );
+    // Published confirmations wrap the same fields in "edit". The URL
+    // validator on a Distribution can report the entire row as invalid.
+    const linkField = failure.fields
+      .map((issue) => issue.field.replace(/^edit\./, ''))
+      .find((path) => /^(distributions|access_links)(\.|$)/.test(path))
+      ?.replace(/^(distributions\.\d+)$/, '$1.url');
+    errorField.current = field?.name ?? linkField;
     if (field) setSection(field.section);
     else if (
+      linkField ||
+      failure.code === 'invalid_distributions' ||
       failure.message.includes('Access Link') ||
-      failure.fields.some((issue) =>
-        JSON.stringify(issue).includes('access_links')
-      )
+      failure.fields.some((issue) => issue.message.includes('Access Link'))
     )
       setSection('Distributions');
     setError(failure);
-    requestAnimationFrame(() => {
-      const input =
-        field && document.getElementById('resource-field-' + field.name);
-      if (input) input.focus();
-      else summary.current?.focus();
-    });
   }
   useEffect(() => {
     if (!dirty && !busy && blocker.state === 'blocked') blocker.proceed();
@@ -239,12 +250,12 @@ function EditorForm({
           ? 'Resource published.'
           : 'Resource unpublished.';
     if (saved === 'metadata') {
-      if (!published) return `Saved version ${base.lock_version}.`;
+      if (!published) return 'Changes saved.';
       return base.projection_status === 'live'
         ? 'Live on dev2'
         : 'Saved · updating dev2';
     }
-    return `Version ${base.lock_version} · No unsaved changes`;
+    return 'No unsaved changes';
   }
   function mutationHeaders(body: string) {
     if (receipt.current?.body !== body)
@@ -256,9 +267,12 @@ function EditorForm({
     };
   }
   const savePublication = usePublicationChange();
-  async function changePublication(target: PublicationState) {
-    if (!base.publication_targets?.includes(target) || dirty || busy || latest)
-      return;
+  async function changePublication(target: PublicationAction) {
+    const allowed =
+      target === 'restore'
+        ? base.can_restore
+        : base.publication_targets?.includes(target);
+    if (!allowed || dirty || busy || latest) return;
     setOperation('publication');
     setError(null);
     setSaved(null);
@@ -285,7 +299,7 @@ function EditorForm({
     setError(null);
     setSaved(null);
     const body = JSON.stringify({
-      lock_version: base.lock_version,
+      ...(published ? { lock_version: base.lock_version } : {}),
       values,
       clear_fields: clears,
       ...(access !== null ? { access_links: access } : {}),
@@ -322,6 +336,7 @@ function EditorForm({
             : body,
         }
       );
+      receipt.current = null;
       setBase(result);
       onSaved(result);
       setValues({});
@@ -423,7 +438,7 @@ function EditorForm({
       )}
       {latest && (
         <div className={ui.notice}>
-          <h2>Review saved version {latest.lock_version}</h2>
+          <h2>Review latest saved changes</h2>
           <p>
             Your unsaved fields remain in the form. Compare each changed field
             before applying them to this version.
@@ -539,6 +554,18 @@ function EditorForm({
           aria-labelledby={`resource-tab-${sections.indexOf(section)}`}
           tabIndex={0}
         >
+          <Link
+            className={ui.textAction + ' mx-2 mt-2'}
+            to={'/schema?' + new URLSearchParams({ section })}
+            target="_blank"
+            rel="noopener"
+          >
+            {section} field guide
+            <span aria-hidden="true" className="ml-1">
+              ↗
+            </span>
+            <span className="sr-only"> (opens in a new tab)</span>
+          </Link>
           {section === 'Relationships' && (
             <ResourceRelationships
               key={`${base.id}:${base.lock_version}`}
@@ -555,7 +582,7 @@ function EditorForm({
                 {[
                   ['Created At', 'date_created_dtsi'],
                   ['Updated At', 'date_modified_dtsi'],
-                  ['Metadata Modified', 'gbl_mdModified_dt'],
+                  ['Modified', 'gbl_mdModified_dt'],
                 ].map(([label, key]) => (
                   <div key={key}>
                     <dt>{label}</dt>
@@ -565,97 +592,111 @@ function EditorForm({
               </dl>
             )}
             {section === 'Collection Management' && (
-              <p>
-                Resource ID {base.id} · {base.publication_state}
-              </p>
-            )}
-            {section === 'Distributions' && (
-              <>
-                <DistributionFields
-                  links={links ?? base.distributions ?? []}
-                  types={contract.distribution_types}
-                  maximum={contract.maximum_values}
-                  change={changeLinks}
-                />
-                <AccessLinks
-                  rows={
-                    access ??
-                    Object.entries(base.metadata.b1g_access_s ?? {})
-                      .filter(([, url]) => typeof url === 'string')
-                      .map(([institution_code, url]) => ({
-                        institution_code,
-                        access_url: String(url),
-                      }))
-                  }
-                  change={(next) => {
-                    setPreview(null);
-                    setSaved(null);
-                    setAccess(next);
-                  }}
-                />
-              </>
+              <dl className="mb-4 grid gap-2 sm:grid-cols-2">
+                {[
+                  ['ID', base.id],
+                  ['Publication State', base.publication_state],
+                  ['Source ID', base.source_id],
+                  ['Set ID', base.set_id],
+                ].map(([label, value]) => (
+                  <div key={label}>
+                    <dt className="font-medium">{label}</dt>
+                    <dd className="break-all">{value ?? '—'}</dd>
+                  </div>
+                ))}
+              </dl>
             )}
             <div className="grid grid-cols-1 items-start gap-x-5 gap-y-4 md:grid-cols-2">
               {contract.fields
                 .filter((field) => field.section === section)
                 .map((field) => (
-                  <div
-                    key={field.name}
-                    className={`min-w-0 ${field.multiline ? 'md:col-span-2' : ''}`}
-                  >
-                    <div className="mb-1 flex min-h-6 items-center justify-between gap-2">
-                      <label
-                        className="text-sm font-medium leading-5"
-                        title={field.name}
-                        htmlFor={`resource-field-${field.name}`}
-                      >
-                        {field.label}
-                        {field.required ? ' (required)' : ''}
-                      </label>
-                      {!field.required && (
-                        <ActionButton
-                          type="button"
-                          className="shrink-0 rounded px-1 py-0.5 text-xs text-text-muted hover:bg-surface-muted hover:text-active"
-                          aria-label={`${clears.includes(field.name) ? 'Undo clear for' : 'Clear'} ${field.label}`}
-                          onClick={() => clear(field.name)}
+                  <Fragment key={field.name}>
+                    <div
+                      className={`min-w-0 ${field.multiline ? 'md:col-span-2' : ''}`}
+                    >
+                      <div className="mb-1 flex min-h-6 items-center justify-between gap-2">
+                        <label
+                          className="text-sm font-medium leading-5"
+                          title={field.name}
+                          htmlFor={`resource-field-${field.name}`}
                         >
-                          {clears.includes(field.name) ? 'Undo clear' : 'Clear'}
-                        </ActionButton>
+                          {field.label}
+                          {field.required ? ' (required)' : ''}
+                        </label>
+                        {!field.required && (
+                          <ActionButton
+                            type="button"
+                            className="shrink-0 rounded px-1 py-0.5 text-xs text-text-muted hover:bg-surface-muted hover:text-active"
+                            aria-label={`${clears.includes(field.name) ? 'Undo clear for' : 'Clear'} ${field.label}`}
+                            onClick={() => clear(field.name)}
+                          >
+                            {clears.includes(field.name)
+                              ? 'Undo clear'
+                              : 'Clear'}
+                          </ActionButton>
+                        )}
+                      </div>
+                      {clears.includes(field.name) ? (
+                        <p className="rounded-md bg-active-soft p-3 text-sm text-primary">
+                          This field will be cleared.
+                        </p>
+                      ) : (
+                        <>
+                          {field.suggestions?.length ? (
+                            <datalist id={'options-' + field.name}>
+                              {field.suggestions.map((s) => (
+                                <option key={s} value={s} />
+                              ))}
+                            </datalist>
+                          ) : null}
+                          <FieldControl
+                            field={field}
+                            value={
+                              Object.hasOwn(values, field.name)
+                                ? values[field.name]
+                                : base.metadata[field.name]
+                            }
+                            change={(value) => change(field.name, value)}
+                          />
+                        </>
                       )}
                     </div>
-                    {clears.includes(field.name) ? (
-                      <p className="rounded-md bg-active-soft p-3 text-sm text-primary">
-                        This field will be cleared.
-                      </p>
-                    ) : (
-                      <>
-                        {field.suggestions?.length ? (
-                          <datalist id={'options-' + field.name}>
-                            {field.suggestions.map((s) => (
-                              <option key={s} value={s} />
-                            ))}
-                          </datalist>
-                        ) : null}
-                        <FieldControl
-                          field={field}
-                          value={
-                            Object.hasOwn(values, field.name)
-                              ? values[field.name]
-                              : base.metadata[field.name]
-                          }
-                          change={(value) => change(field.name, value)}
-                        />
-                      </>
+
+                    {field.name === 'dct_language_sm' && (
+                      <dl>
+                        <dt className="font-medium">Language String</dt>
+                        <dd>{String(base.metadata.b1g_language_sm ?? '—')}</dd>
+                      </dl>
                     )}
-                  </div>
+                    {field.name === 'dct_format_s' && (
+                      <div className="md:col-span-2">
+                        <DistributionFields
+                          links={links ?? base.distributions ?? []}
+                          types={contract.distribution_types}
+                          maximum={contract.maximum_values}
+                          change={changeLinks}
+                        />
+                        <AccessLinks
+                          rows={
+                            access ??
+                            Object.entries(base.metadata.b1g_access_s ?? {})
+                              .filter(([, url]) => typeof url === 'string')
+                              .map(([institution_code, url]) => ({
+                                institution_code,
+                                access_url: String(url),
+                              }))
+                          }
+                          change={(next) => {
+                            setPreview(null);
+                            setSaved(null);
+                            setAccess(next);
+                          }}
+                        />
+                      </div>
+                    )}
+                  </Fragment>
                 ))}
             </div>
-            {section === 'Categories' && (
-              <p>
-                Language names (saved){' '}
-                {String(base.metadata.b1g_language_sm ?? '—')}
-              </p>
-            )}
           </fieldset>
         </div>
         {!!base.quality_warnings?.length && (
@@ -779,6 +820,16 @@ export function FieldControl({
                   aria-label={`${field.label} ${index + 1}`}
                   list={'options-' + field.name}
                   type={field.kind === 'integer_list' ? 'number' : 'text'}
+                  placeholder={
+                    field.control === 'Year range input'
+                      ? 'YYYY-YYYY'
+                      : undefined
+                  }
+                  pattern={
+                    field.control === 'Year range input'
+                      ? '[0-9]{4}-[0-9]{4}'
+                      : undefined
+                  }
                   value={String(item)}
                   onChange={(event) =>
                     change(
@@ -893,9 +944,8 @@ function DistributionFields({
     );
   return (
     <>
-      <p>
-        Ordered access links. URLs are stored without fetching remote services.
-      </p>
+      <h3>Distributions</h3>
+      <p>URLs are stored without fetching remote services.</p>
       <div className="mb-4 grid gap-3">
         {links.map((link, index) => (
           <div
@@ -905,6 +955,7 @@ function DistributionFields({
             <label>
               Type {index + 1}
               <SelectControl
+                id={`resource-field-distributions.${index}.distribution_type_id`}
                 value={link.distribution_type_id}
                 onChange={(event) =>
                   update(index, {
@@ -922,6 +973,7 @@ function DistributionFields({
             <label>
               URL {index + 1}
               <TextInput
+                id={`resource-field-distributions.${index}.url`}
                 type="url"
                 value={link.url}
                 onChange={(event) => update(index, { url: event.target.value })}
@@ -930,6 +982,7 @@ function DistributionFields({
             <label>
               Label {index + 1}
               <TextInput
+                id={`resource-field-distributions.${index}.label`}
                 value={link.label ?? ''}
                 onChange={(event) =>
                   update(index, { label: event.target.value || null })

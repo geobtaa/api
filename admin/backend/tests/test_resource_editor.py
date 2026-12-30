@@ -232,6 +232,26 @@ async def test_edit_access_scope_and_read_only_states(api, database_engine):
     ]
 
 
+@pytest.mark.parametrize("state", ["draft", "unpublished"])
+async def test_ordinary_saves_merge_fields_and_last_edit_wins(api, database_engine, state):
+    client, _, _, _ = await seed(api)
+    async with database_engine.begin() as db:
+        await db.execute(update(resources).values(publication_state=state))
+    first, second = await asyncio.gather(
+        patch(client, {"values": {"dct_title_s": "First title"}}),
+        patch(client, {"values": {"schema_provider_s": "Another institution"}}),
+    )
+    assert first.status_code == second.status_code == 200
+    latest = max((first.json(), second.json()), key=lambda item: item["lock_version"])
+    assert latest["metadata"]["dct_title_s"] == "First title"
+    assert latest["metadata"]["schema_provider_s"] == "Another institution"
+    final = await patch(client, {"values": {"dct_title_s": "Last title"}})
+    assert final.status_code == 200
+    assert final.json()["metadata"]["dct_title_s"] == "Last title"
+    assert final.json()["metadata"]["schema_provider_s"] == "Another institution"
+    assert final.json()["lock_version"] == 4
+
+
 async def test_concurrent_edit_and_atomic_activity_rollback(api, database_engine):
     client, _, _, _ = await seed(api)
     results = await asyncio.gather(
@@ -344,6 +364,11 @@ async def test_published_preview_confirmation_and_pending_projection(
             )
         )
     body = {"lock_version": 1, "values": {"dct_title_s": "Published edit"}}
+    assert (
+        await client.post(
+            path + "/published-edits/preview", headers=headers(), json={"values": body["values"]}
+        )
+    ).status_code == 422
     assert (
         await client.post(path + "/published-edits/preview", headers=headers(), json=body)
     ).status_code == 403

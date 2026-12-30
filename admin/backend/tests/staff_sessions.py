@@ -128,7 +128,7 @@ class Session:
                 "parent" if row["set_id"] else row["standalone_source_id"] or ""
             )
             assert data["Publication State"] == row["publication_state"]
-            assert data["Lock Version"] == str(row["lock_version"])
+            assert "Lock Version" not in data
         return rows
 
     async def edit(self, rid=None):
@@ -136,8 +136,9 @@ class Session:
         row = self.rows[rid]
         path = BASE + "/" + rid
         fields = {"dct_title_s": f'Map {rid}, "Québec" revision {self.step}'}
-        body = {"lock_version": row["lock_version"], "values": fields}
+        body = {"values": fields}
         if row["publication_state"] == "published":
+            body["lock_version"] = row["lock_version"]
             path += "/published-edits"
             preview = await self.call("POST", path + "/preview", body)
             assert preview["changes"]["dct_title_s"]["after"] == fields["dct_title_s"]
@@ -254,10 +255,10 @@ class Session:
             error = await self.call("POST", BASE + "/csv/import", body, status=409)
             assert error["detail"]["code"] == "stale_preview"
             await self.check()
-            _, stale = await self.preview_csv(sample)
-            blocked = [r for r in stale["items"] if r["outcome"] == "conflict"]
-            assert len(blocked) == 1 and blocked[0]["resource_id"] == rid and blocked[0]["errors"]
-            assert stale["ready"] == len(sample) - 1
+            _, reviewed = await self.preview_csv(sample)
+            assert reviewed["ready"] == len(sample)
+            updated = next(r for r in reviewed["items"] if r["resource_id"] == rid)
+            assert updated["changes"]["dct_title_s"]["before"] == self.rows[rid]["dct_title_s"]
             fresh = {r["ID"]: r for r in await self.export()}
             # Reapply only the Set move to the fresh row, keeping the colleague's title.
             revised = next(data for data in sample if data["ID"] == rid)

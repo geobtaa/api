@@ -13,7 +13,9 @@ After a verified full reindex, operators can set `GEOMG_PROJECTION_BASELINE_END`
 Check a search result and open **Bulk Actions**. Under **Publication State**,
 choose **Publish**, **Unpublish** or **Set as Draft**. In the Resource editor, choose
 a state from the **Publication state** dropdown above the metadata tabs.
-State changes apply immediately. Only Published appears in ordinary
+Individual changes apply immediately. For multiple checked rows, all search
+matches, a Source or a Set, review the scope and affected count before
+confirming. Cancel or press Escape to keep your selection. Only Published appears in ordinary
 Geoportal search and the sitemap. Draft and Unpublished Resources remain
 available by direct link and exact import ID. These pages request no indexing.
 **Updating the Geoportal** indicates a pending search and detail refresh.
@@ -32,6 +34,12 @@ field. They can also unpublish those records before correcting them.
 
 See [Resource publication](../docs/backend/geomg_publication.md) for eligibility,
 required fields and the staff API.
+
+To bring back a retired Resource, choose **Restore to Draft** on its detail
+page or under **Bulk Actions** in Resources. Sets and Sources offer the same
+action. Review the count before confirming. Only retired Resources change.
+Restored drafts become accessible again by direct link and stay out of
+ordinary Geoportal search.
 
 ## Bulk metadata edits
 

@@ -52,9 +52,12 @@ class ImportResult(BaseModel):
     created: int
 
 
+RESOURCE_ID_PATTERN = r"^[A-Za-z0-9_-]*$"
+
+
 class ResourceCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    id: str = Field(default="", max_length=512, pattern=r"^[A-Za-z0-9_-]*$")
+    id: str = Field(default="", max_length=512, pattern=RESOURCE_ID_PATTERN)
     source_id: SetID | None = None
     title: str = Field(default="", max_length=10000, pattern=r"^[^\x00]*$")
     description: str | None = Field(default=None, max_length=100000, pattern=r"^[^\x00]*$")
@@ -77,6 +80,7 @@ class ResourceResponse(BaseModel):
     publication_state: str
     publication_targets: list[PublicationState] = []
     publication_blocker: str | None = None
+    can_restore: bool = False
     lock_version: int
     metadata: dict[str, Any]
 
@@ -95,10 +99,22 @@ class ResourcePage(BaseModel):
     limit: int
 
 
-class PublicationChange(BaseModel):
+class PublicationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    lock_version: int = Field(strict=True, ge=1)
     target: PublicationState
+    restore_retired: bool = Field(
+        default=False, strict=True, description="Restore only retired Resources to draft."
+    )
+
+    @model_validator(mode="after")
+    def restore_to_draft_only(self):
+        if self.restore_retired and self.target != "draft":
+            raise ValueError("Retired Resources can only be restored to draft.")
+        return self
+
+
+class PublicationChange(PublicationRequest):
+    lock_version: int = Field(strict=True, ge=1)
 
 
 class ResourceDetailResponse(ResourceResponse):
@@ -149,7 +165,12 @@ class AccessLink(BaseModel):
 class ResourceUpdate(BaseModel):
     access_links: list[AccessLink] | None = Field(default=None, max_length=1000)
     model_config = ConfigDict(extra="forbid")
-    lock_version: int = Field(strict=True, ge=1)
+    lock_version: int | None = Field(
+        default=None,
+        strict=True,
+        ge=1,
+        description="Optional precondition for API clients. Ordinary edits omit it.",
+    )
     values: dict[str, Any] = Field(
         default_factory=dict,
         max_length=100,
@@ -203,6 +224,10 @@ class EditorContract(BaseModel):
     )
 
 
+class PublishedResourceUpdate(ResourceUpdate):
+    lock_version: int = Field(strict=True, ge=1)
+
+
 class PublishedEditPreview(BaseModel):
     preview_id: UUID
     changes: dict[str, dict[str, Any]]
@@ -212,4 +237,4 @@ class ConfirmPublishedEdit(BaseModel):
     model_config = ConfigDict(extra="forbid")
     preview_id: UUID
     confirmed: Literal[True]
-    edit: ResourceUpdate
+    edit: PublishedResourceUpdate

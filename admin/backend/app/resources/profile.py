@@ -4,8 +4,10 @@ import json
 import math
 import re
 from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import get_args
+from urllib.parse import urlsplit
 
 from shapely import from_wkt, get_coordinates
 from shapely.errors import GEOSException
@@ -22,6 +24,20 @@ LANGUAGES = {
     for key in [code, alt, name, *name.split("; ")]
     if key
 }
+# Keep legacy ASCII input recognizable while emitting the LOC spelling.
+LANGUAGES["luiseno"] = LANGUAGES["lui"]
+DERIVED_FLAGS = {"gbl_indexYear_im": "index_year_derived", "dcat_centroid": "centroid_derived"}
+
+
+def derivation_flags(changes, supplied):
+    """Only mark values calculated by GEOMG. Never infer authorship from equality."""
+    return {
+        flag: bool(changes[name]) and name not in supplied
+        for name, flag in DERIVED_FLAGS.items()
+        if name in changes
+    }
+
+
 PROFILE = {
     f["name"]: f
     for f in json.loads(
@@ -77,7 +93,12 @@ CHOICES = {
 
 def box(text):
     envelope = re.fullmatch(r"ENVELOPE\s*\(([^()]*)\)", text.strip(), re.I)
-    parts = [float(x) for x in (envelope[1] if envelope else text).split(",")]
+    try:
+        parts = [Decimal(x) for x in (envelope[1] if envelope else text).split(",")]
+    except InvalidOperation as exc:
+        raise ValueError from exc
+    if not all(x.is_finite() for x in parts):
+        raise ValueError
     if envelope:
         west, east, north, south = parts
     else:
@@ -100,9 +121,29 @@ def years(ranges):
     return sorted(result)
 
 
+def coordinate(value: Decimal) -> str:
+    # Avoid both six-digit rounding in OGM and binary float noise in the midpoint.
+    return str(int(value)) if value == value.to_integral_value() else str(value)
+
+
+def image_url(text):
+    try:
+        url = urlsplit(text)
+        return bool(
+            url.scheme == "https"
+            and url.hostname
+            and not re.search(r"[\s\\]", text)
+            and (url.port is None or url.port > 0)
+        )
+    except ValueError:
+        return False
+
+
 def derive(values, old, errors, warnings):
     """Process only changed inputs. A supplied override always wins."""
-    if "dct_language_sm" in values and values["dct_language_sm"] != old.get("dct_language_sm"):
+    if "dct_language_sm" in values and (
+        values["dct_language_sm"] is None or values["dct_language_sm"] != old.get("dct_language_sm")
+    ):
         codes, labels = [], []
         for raw in values["dct_language_sm"] or []:
             language = LANGUAGES.get(raw.strip().casefold())
@@ -115,24 +156,29 @@ def derive(values, old, errors, warnings):
                 warnings.append("Language: unrecognized ISO 639-2 value")
         values["dct_language_sm"] = codes if values["dct_language_sm"] is not None else None
         values["b1g_language_sm"] = labels or None
+
+    def automatic(name):
+        return name not in values and (not old.get(name) or old.get(DERIVED_FLAGS[name]))
+
     if "gbl_dateRange_drsim" in values and values["gbl_dateRange_drsim"] != old.get(
         "gbl_dateRange_drsim"
     ):
         try:
             expanded = years(values["gbl_dateRange_drsim"] or [])
-            if "gbl_indexYear_im" not in values and not old.get("gbl_indexYear_im"):
+            if automatic("gbl_indexYear_im"):
                 values["gbl_indexYear_im"] = expanded or None
         except ValueError:
             errors.append("gbl_dateRange_drsim: enter ascending YYYY-YYYY ranges")
-    if values.get("dcat_bbox") is not None and values["dcat_bbox"] != old.get("dcat_bbox"):
+    if "dcat_bbox" in values and values["dcat_bbox"] != old.get("dcat_bbox"):
         try:
-            w, s, e, n = box(values["dcat_bbox"])
-            if (
-                not values.get("dcat_centroid", old.get("dcat_centroid"))
-                and "dcat_centroid" not in values
-            ):
-                mid = (w + e) / 2 if w <= e else ((w + e) / 2 + 360) % 360 - 180
-                values["dcat_centroid"] = f"{(s + n) / 2:g},{mid:g}"
+            if values["dcat_bbox"] is None:
+                if automatic("dcat_centroid"):
+                    values["dcat_centroid"] = None
+            else:
+                w, s, e, n = box(values["dcat_bbox"])
+                if automatic("dcat_centroid"):
+                    mid = (w + e) / 2 if w <= e else ((w + e) / 2 + 360) % 360 - 180
+                    values["dcat_centroid"] = f"{coordinate((s + n) / 2)},{coordinate(mid)}"
         except ValueError:
             errors.append("dcat_bbox: enter valid west,south,east,north coordinates")
     if (text := values.get("locn_geometry")) and text != old.get("locn_geometry"):
@@ -159,9 +205,8 @@ def derive(values, old, errors, warnings):
         if value and any(v not in choices for v in (value if isinstance(value, list) else [value])):
             warnings.append(f"{LABELS[name]}: outside the controlled vocabulary")
     for name, pattern in {
-        "b1g_creatorID_sm": r"https?://id.worldcat.org/fast/\d+/?",
-        "b1g_geonames_sm": r"https?://(?:www\.|sws\.)?geonames.org/\d+.*",
-        "b1g_image_ss": r"https://\S+",
+        "b1g_creatorID_sm": r"https?://id\.worldcat\.org/fast/\d+/?",
+        "b1g_geonames_sm": r"https?://(?:(?:www|sws)\.)?geonames\.org/[0-9]+(?:[/?#]\S*)?",
         "b1g_dct_conformsTo_sm": r"(?:https?://|urn:)\S+",
         "dct_license_sm": r"[a-z][-+.a-z0-9]*:\S+",
         "gbl_fileSize_s": r"\d+(?:\.\d+)?\s*(?:[kmgtp]?i?b|bytes?)",
@@ -172,10 +217,14 @@ def derive(values, old, errors, warnings):
             for v in (value if isinstance(value, list) else [value])
         ):
             warnings.append(f"{LABELS[name]}: review the supplied format")
+    if (image := values.get("b1g_image_ss")) and not image_url(image):
+        warnings.append("B1G Image: expected an HTTPS image URL")
     if issued := values.get("dct_issued_s"):
         try:
+            if not re.fullmatch(r"[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?", issued):
+                raise ValueError
             date.fromisoformat(issued + {4: "-01-01", 7: "-01", 10: ""}[len(issued)])
-        except KeyError, ValueError:
+        except ValueError:
             warnings.append("Date Issued: expected YYYY, YYYY-MM or YYYY-MM-DD")
     if value := values.get("dcat_centroid"):
         try:

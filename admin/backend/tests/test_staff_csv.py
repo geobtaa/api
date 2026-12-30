@@ -574,8 +574,12 @@ async def test_default_resource_import_creates_and_updates_by_id(api, database_e
             update(resources).where(resources.c.id == "new-map").values(lock_version=2)
         )
     await apply(client, RESOURCE, changed, status=409)
-    _, stale = await preview(client, RESOURCE, None, "ID,Title,Lock Version\nnew-map,Changed map,1")
-    assert stale["items"][0]["outcome"] == "conflict"
+    # Old spreadsheets remain usable even when their version predates the latest save.
+    for heading in ("Lock Version", "lock_version"):
+        _, legacy = await preview(
+            client, RESOURCE, None, f"ID,Title,{heading}\nnew-map,Changed map,1"
+        )
+        assert legacy["items"][0]["outcome"] == "update"
 
     actors[0] = replace(actors[0], set_ids=frozenset())
     await apply(client, RESOURCE, body, key, status=403)
@@ -655,10 +659,10 @@ async def test_resource_spreadsheet_updates_existing_states_in_place(
         assert all(r["lock_version"] == 2 and r["dct_title_s"].endswith(" revised") for r in saved)
 
 
-async def test_csv_creates_and_transitions_all_publication_states(api, database_engine):
+async def test_csv_creates_and_transitions_profile_publication_states(api, database_engine):
     client, actors, scope, _ = await seed(api)
     actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
-    states = ("draft", "published", "unpublished", "retired")
+    states = ("draft", "published", "unpublished")
     source = document(
         [
             "ID",
@@ -687,10 +691,10 @@ async def test_csv_creates_and_transitions_all_publication_states(api, database_
         ],
     )
     body, plan = await preview(client, RESOURCE, None, source, set_id=scope["set_id"])
-    assert plan["ready"] == 4, plan
+    assert plan["ready"] == len(states), plan
     assert [r["changes"]["publication_state"]["after"] for r in plan["items"]] == list(states)
     await apply(client, RESOURCE, body)
-    # Only change the state, including returning a retired record to draft.
+    # Only change the state, including returning an unpublished record to draft.
     transitions = list(zip(states, states[1:] + states[:1], strict=True))
     source = document(["id", "b1g_publication_state_s"], *transitions)
     body, plan = await preview(client, RESOURCE, None, source)
@@ -701,12 +705,12 @@ async def test_csv_creates_and_transitions_all_publication_states(api, database_
     result = await apply(client, RESOURCE, body, key)
     assert result == await apply(client, RESOURCE, body, key)
     _, repeated = await preview(client, RESOURCE, None, source)
-    assert [r["outcome"] for r in repeated["items"]] == ["unchanged"] * 4
+    assert [r["outcome"] for r in repeated["items"]] == ["unchanged"] * len(states)
     async with database_engine.connect() as db:
         saved = (
             (await db.execute(select(resources).where(resources.c.id.in_(states)))).mappings().all()
         )
-        assert len(saved) == 4
+        assert len(saved) == len(states)
         for row in saved:
             assert (
                 row["publication_state"]
@@ -718,14 +722,31 @@ async def test_csv_creates_and_transitions_all_publication_states(api, database_
             select(activity.c.details).where(activity.c.correlation_id == key)
         )
         assert {(item["from"], item["to"]) for item in details} == set(transitions)
-        assert (
-            await db.scalar(
-                select(func.count())
-                .select_from(projection_requests)
-                .where(projection_requests.c.resource_version == 2)
-            )
-            == 4
+        assert await db.scalar(
+            select(func.count())
+            .select_from(projection_requests)
+            .where(projection_requests.c.resource_version == 2)
+        ) == len(states)
+
+
+async def test_legacy_retired_state_can_roundtrip_or_return_to_draft(api, database_engine):
+    client, actors, _, _ = await seed(api)
+    actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
+    async with database_engine.begin() as db:
+        await db.execute(
+            update(resources).values(publication_state="retired", b1g_publication_state_s="retired")
         )
+    # Unmodified historical IDs and state must survive a spreadsheet round trip.
+    row = "id,b1g_publication_state_s\neditor/test,"
+    _, same = await preview(client, RESOURCE, None, row + "retired")
+    assert same["items"][0]["outcome"] == "unchanged"
+    _, invalid = await preview(client, RESOURCE, None, row + "published")
+    assert "Restore" in str(invalid["items"][0]["errors"])
+    body, plan = await preview(client, RESOURCE, None, row + "draft")
+    assert plan["ready"] == 1
+    await apply(client, RESOURCE, body)
+    async with database_engine.connect() as db:
+        assert await db.scalar(select(resources.c.publication_state)) == "draft"
 
 
 async def test_csv_validates_publication_against_final_metadata_and_rechecks_access(api):
@@ -872,7 +893,7 @@ async def test_csv_rejects_blocked_state_changes_without_applying_metadata(api, 
         await db.execute(update(resources).values(gbl_suppressed_b=True, gbl_resourceClass_sm=None))
     source = (
         "ID,Title,Publication State\neditor/test,Do not save,published\n"
-        "unassigned,No Set,retired\nready,Ready,draft"
+        "unassigned,No Set,unpublished\nready,Ready,draft"
     )
     body, plan = await preview(client, RESOURCE, None, source)
     suppressed, unassigned, ready = plan["items"]

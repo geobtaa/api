@@ -100,6 +100,7 @@ async def test_adoption_preserves_native_rows_associations_and_dependent_fk(
             assert not await conn.fetchval("SELECT to_regclass('public.actors') IS NOT NULL")
             if older_catalog:
                 with monkeypatch.context() as old:
+                    old.setattr(unify, "DERIVATION_DDL", ())
                     old.setattr(unify, "PROFILE_DDL", ())
                     old.setattr(unify, "RESOURCE_CODE_DDL", ())
                     old.setattr(unify, "SET_METADATA_DDL", ())
@@ -173,6 +174,9 @@ async def test_adoption_preserves_native_rows_associations_and_dependent_fk(
             )
             assert await conn.fetchval(
                 "SELECT to_regclass('public.resources_relationship_arrays_gin') IS NOT NULL"
+            )
+            assert await conn.fetchval(
+                "SELECT bool_and(NOT index_year_derived AND NOT centroid_derived) FROM resources"
             )
             assert await conn.fetchval("SELECT to_regclass('public.asset_versions') IS NOT NULL")
             await conn.execute(

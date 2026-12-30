@@ -221,9 +221,8 @@ it('uses a compact section layout and saves only changed fields', async () => {
     target: { value: 'Edited title' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-  expect(await screen.findByText('Saved version 2.')).toBeInTheDocument();
+  expect(await screen.findByText('Changes saved.')).toBeInTheDocument();
   expect(JSON.parse(String(patches[0].body))).toEqual({
-    lock_version: 1,
     values: { dct_title_s: 'Edited title' },
     clear_fields: [],
   });
@@ -262,7 +261,7 @@ it('edits repeatable values and explicit clears across sections', async () => {
     target: { value: 'true' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-  await screen.findByText('Saved version 2.');
+  await screen.findByText('Changes saved.');
   expect(JSON.parse(String(patches[0].body))).toMatchObject({
     values: {
       dct_description_sm: ['Second description'],
@@ -291,7 +290,7 @@ it('adds, labels, reorders, and removes structured Distributions', async () => {
     screen.getByRole('button', { name: 'Remove Distribution 2' })
   );
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-  await screen.findByText('Saved version 2.');
+  await screen.findByText('Changes saved.');
   expect(JSON.parse(String(patches[0].body)).distributions).toEqual([
     {
       distribution_type_id: 8,
@@ -337,7 +336,7 @@ it('retains a draft on save failure and reuses its idempotency key', async () =>
   expect(await screen.findByRole('alert')).toBeInTheDocument();
   expect(screen.getByLabelText('Title')).toHaveValue('Draft');
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-  await screen.findByText('Saved version 2.');
+  await screen.findByText('Changes saved.');
   const calls = fetch.mock.calls.filter(
     ([, options]) => options?.method === 'PATCH'
   );
@@ -368,15 +367,17 @@ it('compares a stale edit with the latest saved record before retrying', async (
   fireEvent.click(
     screen.getByRole('button', { name: 'Load latest for comparison' })
   );
-  await screen.findByRole('heading', { name: 'Review saved version 2' });
+  await screen.findByRole('heading', { name: 'Review latest saved changes' });
   expect(screen.getByLabelText('Title')).toHaveValue('My draft');
   expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
   fireEvent.click(
     screen.getByRole('button', { name: 'Keep my changes on latest version' })
   );
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-  await screen.findByText('Saved version 2.');
-  expect(JSON.parse(String(patches[0].body)).lock_version).toBe(2);
+  await screen.findByText('Changes saved.');
+  expect(JSON.parse(String(patches[0].body))).not.toHaveProperty(
+    'lock_version'
+  );
 });
 it('can discard a conflicting local draft in favor of the latest record', async () => {
   const { fetch } = setup();
@@ -403,7 +404,7 @@ it('can discard a conflicting local draft in favor of the latest record', async 
   fireEvent.click(
     screen.getByRole('button', { name: 'Load latest for comparison' })
   );
-  await screen.findByRole('heading', { name: 'Review saved version 2' });
+  await screen.findByRole('heading', { name: 'Review latest saved changes' });
   fireEvent.click(
     screen.getByRole('button', { name: 'Discard my changes and use latest' })
   );
@@ -444,13 +445,14 @@ it('recovers from editor contract failure', async () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   );
 });
-it('shows nested Distribution validation errors without losing input', async () => {
+it('returns to the invalid Distribution URL without losing input', async () => {
   const { fetch } = setup();
   await ready();
   tab('Distributions');
   fireEvent.change(screen.getByLabelText('URL 1'), {
     target: { value: 'bad' },
   });
+  tab('Description');
   fetch.mockResolvedValueOnce({
     ok: false,
     status: 422,
@@ -464,6 +466,7 @@ it('shows nested Distribution validation errors without losing input', async () 
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'distributions.0.url: Use an HTTP(S) URL'
   );
+  await waitFor(() => expect(screen.getByLabelText('URL 1')).toHaveFocus());
   expect(screen.getByLabelText('URL 1')).toHaveValue('bad');
 });
 
@@ -593,7 +596,7 @@ it('keeps unsaved metadata out of publication and recovers from a stale version'
   expect(select).toBeDisabled();
   expect(screen.getByText('Save your changes first.')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-  await screen.findByText('Saved version 2.');
+  await screen.findByText('Changes saved.');
   fetch.mockResolvedValueOnce({
     ok: false,
     status: 409,
@@ -700,10 +703,41 @@ it('stages Access Links separately from Distributions and preserves drafts acros
   tab('Description');
   expect(screen.getByLabelText('Title')).toHaveValue('New atlas');
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-  await screen.findByText('Saved version 2.');
+  await screen.findByText('Changes saved.');
   const saved = JSON.parse(String(patches[0].body));
   expect(saved.access_links).toEqual([
     { institution_code: 'umn', access_url: 'https://example.org/atlas,1' },
   ]);
   expect(saved.distributions).toBeUndefined();
+});
+
+it('keeps read-only labels and related tables in profile order', async () => {
+  setup();
+  await screen.findByLabelText('Title');
+  const before = (a: string, b: string) =>
+    expect(
+      screen
+        .getByText(a, { exact: true })
+        .compareDocumentPosition(screen.getByText(b, { exact: true })) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  tab('Collection Management');
+  before('Source ID', 'Set ID');
+  tab('Categories');
+  before('Language', 'Language String');
+  before('Language String', 'Local Collection');
+  tab('System');
+  before('Updated At', 'Modified');
+  tab('Distributions');
+  const panel = within(screen.getByRole('tabpanel'));
+  expect(
+    panel
+      .getByText('Format')
+      .compareDocumentPosition(panel.getByText('Distributions')) &
+      Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy();
+  before('Access Links', 'File Size');
+  tab('Temporal');
+  fireEvent.click(screen.getByRole('button', { name: 'Date Range' }));
+  expect(screen.getByPlaceholderText('YYYY-YYYY')).toBeVisible();
 });

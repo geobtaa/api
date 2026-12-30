@@ -3,8 +3,9 @@
 On the Resources page, each result has a badge showing its saved state.
 Draft is gray, Published is green and Unpublished is red. Check a result,
 open **Bulk Actions** and choose **Publish**, **Unpublish** or **Set as Draft**
-under **Publication State**. The action saves immediately and uses the
-individual Resource permissions when one row is checked. Results and facet
+under **Publication State**. With one row checked, the action saves immediately
+and uses individual Resource permissions. For multiple rows or **Select all …
+matches**, review the affected count and confirm the change. Results and facet
 counts refresh after saving. A Resource that no longer matches the filters
 disappears from the list.
 
@@ -42,20 +43,62 @@ requires `resources:read`, `resources:update` and `resources:edit-published`.
 Staff can access standalone Resources they created or use
 `resources:intake-manage` to work with other staff’s standalone Resources.
 For assigned Resources, staff still need access to the managing Set.
+
+### Restore retired Resources to Draft
+
+On a retired Resource, choose **Restore to Draft** beside its state. In
+Resources, check rows or select all matches across pages and choose **Bulk
+Actions → Restore to Draft**. You can also choose **Restore to Draft** in
+the publication controls on a Set or Source. Review the scope and count.
+Cancel or press Escape to leave everything unchanged.
+
+Only retired Resources return to Draft. Ordinary publication commands skip
+them. Restoring preserves metadata (including Date Retired), links, suppression
+and assignments. Anyone with a direct link can view a restored draft again.
+It stays out of ordinary search. Publish it separately when ready.
+
+The staff API returns `can_restore` for individual Resources and
+`restorable` in group publication summaries. Send `"restore_retired": true`
+with `"target": "draft"` on the publication PUT, using the current
+`lock_version` for a Resource or the reviewed `revision` for a group.
+The usual publication permissions, request headers and bulk access checks
+apply. Each restored Resource gets an Activity entry and a Geoportal refresh
+request. Refresh stale records or selections before reviewing again.
+
 Retiring or deleting a Set leaves publication controls available for its
 retained Resources. A retired Resource has no publication dropdown.
 
+## Save draft and unpublished Resources
+
+The editor saves only fields you change or clear. If another editor has saved
+the same field in the meantime, the last save wins. A repeatable field counts
+as one field, including its full list of values. Other fields keep the latest
+saved values. Changes to published metadata still require a reviewed preview.
+
 ## Update metadata by CSV
 
-Export the Resources, edit the spreadsheet and keep each ID and Lock Version.
+Export the Resources, edit the spreadsheet and keep each ID.
 On **Resources CSV import**, choose **All accessible Resources** for a file
 that spans Sets or includes unassigned Resources. Selecting a Set limits
 updates to that Set, including moves into it, and assigns new Resources to it.
 
-For a targeted update, include **ID**, **Lock Version** and just the columns
-you want to edit. Omitted columns keep existing values. A blank editable
+For a targeted update, include **ID** and just the columns you want to edit.
+Omitted columns keep existing values. A blank editable
 metadata cell clears its value, and a blank **Distributions** cell removes
-all links. A new Resource needs an ID and a Title. Review changes in preview.
+all links. New IDs must use letters, digits, hyphens and underscores.
+Keep historical IDs exactly as exported, including spaces or slashes.
+
+When you edit Date Range or Bounding Box, GEOMG refreshes the Index Year
+or Centroid it calculated. This also works when a full export includes
+the previous calculated values. Change those cells to supply your own
+values instead. Clearing a source field removes its calculated value.
+Manual overrides and older values of unknown origin stay in place.
+
+Review the proposed changes before applying them. An older spreadsheet can
+overwrite edits made since export, even if a cell still contains its original
+value. The importer ignores legacy `lock_version` and **Lock Version** columns.
+If a Resource changes between preview and confirmation, preview the file
+again to review the new values.
 
 Keep **CSV Encoding** when editing an export. A title like `'90s street map`
 keeps its apostrophe. The exporter adds a protective apostrophe before
@@ -70,7 +113,7 @@ accounts remain limited to administrators.
 
 Matching IDs update existing Resources in place. Set **Publication State**
 (`publication_state` or `b1g_publication_state_s`) to `draft`, `published`,
-`unpublished` or `retired`. A blank or omitted state keeps the current state
+or `unpublished`. A blank or omitted state keeps the current state
 for existing IDs and creates drafts for new IDs.
 
 State changes require `resources:edit-published`. Existing standalone
@@ -78,13 +121,14 @@ Resources can change state. When importing a new Resource without a Set,
 create it as a draft first.
 Publishing checks the metadata after applying the row's edits. Keep required
 fields populated when editing a published Resource. You can unpublish and
-remove a required value in the same row. Retiring a Resource removes it from
-public search and direct access. CSV can also return a retired Resource to
-another state. For a retired Set, change only the publication state.
+remove a required value in the same row. CSV cannot retire a Resource.
+For an existing retired record, keep the exported state or set it to
+`draft` to restore it. Publish separately. For a retired Set, change only
+the publication state.
 To update Resources retained after Set deletion, choose **All accessible Resources**.
 
 Only ready rows are applied. Check the row report for blocked IDs before
-retrying. If a version is stale, export again and reapply the edits.
+retrying.
 Keep the original IDs when correcting rows to avoid creating new Resources.
 
 ## Assign, change or clear a Resource's Set
@@ -140,8 +184,7 @@ returns `changed`, `unchanged`, `excluded`, `exclusion_reasons` and up to 200
 2. Choose **All accessible Resources** (required for `(none)` and for moves
    out of the selected Set) or select the destination Set. Preview the file
    and check the old and new Sets, Source changes and move count.
-3. Apply the ready rows. Export again before making more edits, since each
-   moved Resource now has a new Lock Version.
+3. Apply the ready rows. Export again to verify the new assignments.
 
 The usual Resource import and editing permissions also apply. Finish or
 cancel active jobs before moving their Resources. Metadata, publication and
@@ -173,7 +216,7 @@ make -C admin e2e
 The GEOMG Admin **Resource CSV end-to-end** CI job runs these tests.
 Playwright opens the built admin in Chromium, signs in with a temporary
 account, downloads the template and uploads four Resources. It checks
-metadata updates with blank states, transitions across all four states,
+metadata updates with blank states, transitions among the three publication states,
 unchanged reimports and duplicate IDs. It imports a Distribution for a published
 Resource with blank optional fields and verifies the catalog and database
 before deleting the test records through Bulk Actions. A second case exports
@@ -181,25 +224,31 @@ seven published Resources from a deleted Set, changes just the Set and Source
 IDs, then checks the entire CSV after reassignment.
 
 The [staff workflow tests](geomg_staff_testing.md) also combine publication,
-selection, export, stale spreadsheet recovery and Set changes across tabs.
+selection, export, targeted CSV updates and Set changes across tabs.
 Each test uses a fresh schema in the disposable local `geomg_test` database.
 The schema is dropped even when assertions fail. Run `make -C admin test-db-down`
 to stop the disposable database after testing.
 
 ## Publish groups of Resources
 
-Source and Set detail pages show state counts for eligible Resources. A Set
-covers its current Resources. A Source covers the Resources managed by its
-current Sets, including retired Sets. For Resources retained after a Set
+Source and Set detail pages show state counts for eligible Resources. Choose
+a target state and select the action beside it to review the change. A Set
+covers its current Resources. A Source covers its standalone Resources and
+Resources managed by its current Sets, including retired Sets. For Resources retained after a Set
 was deleted, use the Resources page. The action leaves Source and Set status
 unchanged and has no effect on future additions.
 
 On the Resources page, search or filter by **Publication state**. Check
 multiple rows or use the checkbox above the results to select the page.
 For a search with more than one page, **Select all … matches** saves the
-matching IDs and versions across every page. Check the selected count beside
-**Bulk Actions** before choosing a publication action. There is no confirmation
-dialog. Use **Clear** to start a new selection.
+matching IDs and versions across every page. Use **Clear** to start a new selection.
+
+Before a group change, the confirmation dialog identifies the scope, counts
+Resources that will change, those already in the target state and those
+excluded, and explains the effect on Geoportal search. Check the count on
+the confirmation button. **Cancel** or Escape keeps the selection without
+saving. If the group changed, refresh counts for a Source or Set, or refresh
+the search results and select the Resources again.
 
 **Bulk Actions** also includes metadata editing, CSV export and selection review.
 **Delete selected** opens a separate review for checked rows or all matches.
@@ -222,34 +271,49 @@ If one fails validation, the entire change is cancelled.
 
 ## Required metadata
 
-Publishing and republishing check the saved ID and the following fields.
+**Save a draft.** Every saved Resource has an ID and a publication state.
+Leave the ID blank on the new Resource form to generate one. For CSV
+creation, supply a unique ID. New Resources default to Draft, Resource
+Class `Other` and Access Rights `Public`. A draft can have a blank Title.
+These defaults do not fill gaps on existing records.
 
-| Editor tab | Required fields |
+**Publish or republish.** Check these two fields before choosing Published.
+The same checks apply to individual and bulk publication. CSV import checks
+the values after applying the row's edits.
+
+| Editor section | Required metadata |
 | --- | --- |
-| Description | Title, Descriptions, Languages, Metadata version (`Aardvark`) |
-| Rights | Access rights (`Public` or `Restricted`) |
+| Description | **Title** (`dct_title_s`) must contain text beyond whitespace. |
+| Categories | **Resource Class** (`gbl_resourceClass_sm`) must contain at least one value. Remove any blank entries. |
 
-**Provider**, **License** and **B1G Language** (Language labels) are optional.
-You can leave these cells blank when publishing or clear them on a published
-Resource. The separate **Language** field (`dct_language_sm`) remains required
-for publication.
+An older published Resource can still receive unrelated edits if a required
+field is missing. To clear an existing Title or Resource Class, unpublish
+first or unpublish in the same CSV row. Supply both fields before republishing.
 
-These checks use the same required descriptive fields as Resource CSV import.
-Date Accessioned and Accrual Method remain import evidence. Staff can unpublish
-an incomplete record and fill in the missing metadata before republishing.
+**Review OGM export warnings.** Description, Institutional Holdings, Language,
+License, Access Rights and Distributions are optional for publication. The
+editor separately flags missing Description, Institutional Holdings, Bounding
+Box, Geometry, Access Rights or Distributions for OGM export. It also flags
+nonstandard Access Rights and a missing Format for a single download.
+These warnings do not block publication. GEOMG supplies Metadata Version
+(`Aardvark`) in the OGM preview.
 
 ### Resource Code
 
-**Code** (`b1g_code_s`) is optional text. Edit it under **Additional metadata**
+**Code** (`b1g_code_s`) is optional text. Edit it under **Collection Management**
 or in CSV. Use the **Code** filter to find exact matches, including leading
 zeros. Clearing the field preserves the original upload history.
 
 The `resource_code_01` migration recovers nonblank text codes from earlier
 imports for undeleted Resources with a missing Code and no recorded edit to
-that field. It advances each affected Resource's Lock Version and queues its
-new version for indexing. Export again before editing affected rows.
+that field. It queues affected Resources for indexing.
 
 ## Staff API
+
+Ordinary `PATCH /api/v1/admin/resources/{resource_id}` requests omit
+`lock_version`. API clients that explicitly send a revision still request
+a conditional write. Publication changes and published edit previews require
+the reviewed revision. The app also uses revisions for bulk undo and refreshes.
 
 Both the search results from `GET /api/v1/admin/resources` and the detail
 response from `GET /api/v1/admin/resources/{resource_id}` include each

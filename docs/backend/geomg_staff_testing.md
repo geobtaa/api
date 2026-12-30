@@ -4,7 +4,7 @@ The [December regression checklist](catalog_regression_checklist.md) maps
 each original catalog report to tests or acceptance steps.
 
 Start with a task a curator needs to finish. For example, find 198 maps,
-change publication across pages, correct a spreadsheet that has gone stale,
+change publication across pages, review a spreadsheet update,
 move a map and verify the next export. A passing test means the curator can
 finish the task and the saved data agrees with what they saw.
 
@@ -76,14 +76,21 @@ blocks requests outside the mounted test app. Use synthetic data only.
   vary. Every browser catalog includes two Sets, standalone and suppressed Resources,
   all four publication states and a record outside the search.
 - Each selection must export exactly the intended IDs, including those
-  ineligible for publication. The menu must explain exclusions. After each
+  ineligible for publication. The menu must explain exclusions. For a page
+  or all matches, confirm the action with the expected changed count.
+  Escape must preserve the all-matches selection and return focus to Bulk Actions. After each
   save the visible badge must agree before and after reload. An independent
   expected catalog checks every ID, assignment, state, version, deletion flag,
   suppression flag, Code and seeded descriptive fields in PostgreSQL.
   Retired records and records already in the target state keep their versions.
-- The manager reuses a stale export. The preview must explain the conflict
-  and disable Apply. A fresh export must let the manager change the title and
-  Set in one revision. The test compares every exported cell by ID afterward.
+- An editor cancels and then confirms an individual restoration. Another
+  restore across all 51 matches changes only the remaining retired Resources.
+  Check the stored states and versions after each step.
+
+- A manager uploads only ID, title and Set ID to move a Resource and edit
+  its title. The test compares every exported cell by ID afterward.
+- Two tabs edit a draft. The second title wins and the first tab’s description
+  survives. Neither ordinary save sends a version number.
 - A second tab removes a Resource from its Set after the first tab saves a
   selection. The bulk move must identify and skip that Resource, preserve the
   new assignment and update only eligible rows. Both tabs share one login.
@@ -127,9 +134,9 @@ copying staff files. Keep different roles separate even when the steps match.
 
 | Next journey | Conditions to vary | What must hold |
 | --- | --- | --- |
-| Edit a Resource and return to the search | Unsaved fields, Set change, back navigation, two staff sessions | Keep the draft and filters. On conflict, show the newer version and allow recovery without overwriting it. |
+| Edit a Resource and return to the search | Unsaved fields, Set change, back navigation, two staff sessions | Keep the draft and filters. Save changed fields on the current draft. The last save wins for the same field. |
 | Bulk edit, preview, apply and revert | Append or remove subjects, mixed eligibility, later edit by another user | Preserve list order and unrelated values. Preview counts match the save. Revert leaves newer edits intact. |
-| Import a mixed spreadsheet | Blank versus omitted fields, duplicate IDs, stale and valid rows together, retry after lost response | Report the affected IDs and recovery step. Apply each ready row once. Verify the next export and Activity. |
+| Import a mixed spreadsheet | Blank versus omitted fields, duplicate IDs, changes after preview, retry after lost response | Report the affected IDs and recovery step. Apply each ready row once. Verify the next export and Activity. |
 | Organize a collection | Create a Source and Sets, reassign records, add or correct review and harvest entries | Preserve IDs, derive the correct Source, update counts and dates, and keep history accessible. |
 | Confirm public visibility in a separate local integration test | Published, unlisted, suppressed, deleted, slow indexing | Check ordinary search, exact import ID, direct detail and sitemap against the [publication rules](geomg_publication.md). |
 
@@ -150,8 +157,24 @@ bulk operations and CSV exchange use this registry. When changing it, run
 journeys above. The focused checks are in `tests/test_resource_profile.py`,
 `tests/test_sets.py`, `ResourceEditor.test.tsx` and `Sets.test.tsx`.
 
+Open **Schema** in the admin header to browse all 12 Resource sections.
+The field guide link in each editor section opens a separate tab so an
+unsaved draft stays in place. Search by label, technical name or CSV heading.
+For example, search for `Provider` to find Institutional Holdings. Expand a
+field for examples, entry rules and CSV mappings. The **CSV field guide**
+link on Resource CSV import opens the standard columns with example cells
+for repeatable fields. Filter by **Required to publish** to see the
+publication checks separately from OGM export warnings.
+
+The read-only endpoint `GET /api/v1/admin/contracts/resources/schema` requires
+`resources:read`. Keep descriptions and examples with the profile rows.
+The endpoint uses the current CSV mappings and controlled vocabularies and
+does not query catalog records. Run `tests/test_api_contracts.py` and the
+schema journey in `tests/staff_browser.py` when the reference changes.
+
 - A new manual draft can generate its ID. CSV uses explicit IDs for matching.
-  A blank title stays empty. Only Title and Resource Class gate publication.
+  A blank title stays empty. Check [Title and Resource Class](geomg_publication.md#required-metadata)
+  before publishing.
   Missing OGM fields appear as export warnings. A legacy published record
   may keep existing gaps when unrelated metadata changes.
 - A Set editor needs Set update and Source use permissions to change the
@@ -159,8 +182,8 @@ journeys above. The focused checks are in `tests/test_resource_profile.py`,
   Set preserves the current Source. For standalone Resources, use the
   Source picker or a CSV with `id,source_id`. Use `(none)` to remove the
   Source. An explicit Source must match a supplied Set.
-- Standard CSV uses technical names. The final two columns support stale
-  edit checks and reversible formula escaping. Lists use JSON arrays except
+- Standard CSV uses technical names. The final column supports reversible
+  formula escaping. Lists use JSON arrays except
   for pipe-separated year ranges. Omitted columns preserve fields. Blank
   editable metadata cells clear existing values. A blank association cell
   keeps the current assignment. Select the destination Set when creating
@@ -178,14 +201,35 @@ journeys above. The focused checks are in `tests/test_resource_profile.py`,
 
 The editor opens on Description and keeps association and publication
 commands available across groups. System dates and language labels are
-read-only. Creation defaults do not repair older records. Existing explicit
-years and centroids take precedence over new derivations. Legacy retired
-records and older ID formats remain supported. The new manual ID form
-requires URL-safe values. Legacy intake continues to accept historical IDs.
+read-only. Creation defaults do not repair older records.
 
-The OGM preview converts a single year range and preserves multiple ranges
-pending agreement on the mapping. Suggestions use a bounded sample of
-visible catalog values. Mediators use the participating libraries from the
+- Search for a managing Set by title or ID on the new Resource form. Check
+  that the selected Set stays selected while you filter the list.
+- Use letters, digits, hyphens and underscores for new IDs in the form and
+  CSV. Keep historical IDs verbatim on update.
+- Try Draft, Published and Unpublished in [Resource CSV](geomg_publication.md#update-metadata-by-csv).
+  A new transition to retired must fail. An existing retired row can retain
+  its state or return to Draft.
+- Change Date Range and Bounding Box twice, then clear them. Confirm that
+  calculated Index Year and Centroid follow both edits and clear with the
+  source. Repeat with manual values and check they survive. Values saved
+  before GEOMG tracked their origin are treated as manual. Bulk undo
+  restores both the old values and whether GEOMG calculated them.
+- OGM preview converts a single `1900-1910` range to `[1900 TO 1910]`.
+  Multiple ranges keep their stored strings pending the
+  [mapping decision in #651](https://github.com/geobtaa/api/issues/651).
+- Check the OGM preview separately from the editing controls. Distributions
+  become a JSON-encoded string in `dct_references_s`. Access Links appear
+  as an object mapping institution codes to URLs in `b1g_access_s`.
+- Verify that a wrong FAST or GeoNames hostname, an HTTPS image URL without
+  a host or a week date in Date Issued produces a warning and preserves the
+  original text. Enter either Luiseño or Luiseno and check that the saved
+  code is `lui` and Language String shows Luiseño.
+- Compare the digits and coordinate order in a high-precision Bounding Box
+  and the exported OGM envelope.
+
+Suggestions use a bounded sample of visible catalog values.
+Mediators use the participating libraries from the
 shared Source vocabulary. Review that list against the
 [BTAA-GIN institutions](https://gin.btaa.org/team/institutions/) when membership changes.
 Self-references and unresolved IDs produce warnings. Resolution checks only

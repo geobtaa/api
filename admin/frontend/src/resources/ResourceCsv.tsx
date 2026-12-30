@@ -255,7 +255,7 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
         {links
           ? 'Upload one link per row. Add links keeps existing links in order. Replace links uses the complete ordered list in your file for each included Resource.'
           : resourceScope
-            ? 'Include id for each Resource. Title and Resource Class are required to publish. Matching IDs update existing Resources. Omit columns to keep existing values. An empty editable metadata cell clears that field on update. Use JSON arrays for lists, and YYYY-YYYY ranges separated by pipes for Date Range.'
+            ? 'Include id for each Resource. Title and Resource Class are required to publish. Matching IDs update existing Resources. Older files can overwrite newer edits. Omitted columns keep their current values. An empty editable metadata cell clears that field on update. Use JSON arrays for lists, and YYYY-YYYY ranges separated by pipes for Date Range.'
             : 'Use stable IDs to create records. To update records, edit a current export and keep its lock_version column.'}
         {!resourceScope &&
           ' Blank cells preserve stored values. Use a companion __clear column with true to clear a field.'}
@@ -268,10 +268,12 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
           destination <strong>Set ID</strong> in the CSV, or <code>(none)</code>{' '}
           to make it standalone. A blank Set ID keeps the current assignment.
           Clearing a Set keeps its Source. Enter a standalone Source ID to
-          assign it or (none) to clear it. Use{' '}
-          <strong>Publication State</strong> to set draft, published,
-          unpublished or retired. Leave it blank to keep the current state or
-          create a draft. Choose a Set when creating a non-draft Resource.
+          assign it or (none) to clear it. New Resource IDs may contain letters,
+          digits, hyphens and underscores. Keep existing IDs on update. Use{' '}
+          <strong>Publication State</strong> to set draft, published or
+          unpublished. Leave it blank to keep the current state or create a
+          draft. Restore retired Resources to draft before publishing. Choose a
+          Set when creating a non-draft Resource.
         </p>
       )}
       <div className="mb-4 flex flex-wrap gap-3">
@@ -290,6 +292,16 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
             <a className={ui.secondary} href={appUrl(base + '/crosswalk')}>
               Download column crosswalk
             </a>
+            <Link
+              className={ui.secondary}
+              to="/schema?filter=Standard+CSV"
+              target="_blank"
+              rel="noopener"
+            >
+              CSV field guide
+              <span aria-hidden="true">↗</span>
+              <span className="sr-only"> (opens in a new tab)</span>
+            </Link>
             <Link
               className={ui.secondary}
               to={

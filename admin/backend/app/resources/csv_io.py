@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+import re
 import sys
 from collections import Counter, defaultdict
 from itertools import chain
@@ -19,10 +20,15 @@ from app.domain import DomainError
 from app.identity.actors import actor_identity
 from app.resources import csv_format, distribution_csv, editor, service, source_membership
 from app.resources.models import distributions, evidence, imports, resources
-from app.resources.profile import EDITABLE, PROFILE, stored_value
+from app.resources.profile import DERIVED_FLAGS, EDITABLE, PROFILE, derivation_flags, stored_value
 from app.resources.projection import queue_projections
 from app.resources.relationships import warn_unresolved
-from app.resources.schemas import DistributionEdit, PublicationState, ResourceUpdate
+from app.resources.schemas import (
+    RESOURCE_ID_PATTERN,
+    DistributionEdit,
+    PublicationState,
+    ResourceUpdate,
+)
 from app.resources.search import resource_visible
 from app.resources.validation import TYPES, normalize
 from app.sets import membership
@@ -32,7 +38,7 @@ from app.sets.service import authorize as authorize_sets
 from app.sets.service import get_set, set_scope, visible
 from app.sources.models import sources as source_table
 
-# CSV exchange also supports the legacy state stored in the catalog.
+# Existing retired rows can be read back from an export, never newly retired.
 CSV_STATES = (*get_args(PublicationState), "retired")
 # Set ID sentinel that makes an existing Resource standalone. A blank Set ID keeps the
 # current Set. Parentheses are not valid in Set IDs, so this never names a real Set.
@@ -106,6 +112,7 @@ def parse_rows(source, command, actor, *, saved_upload=False):
     definitions = fields(actor)
     template = columns(actor)
     allowed = set(template) | {
+        "lock_version",  # Accept and ignore this column from older Resource exports.
         "publication_state",
         "distributions",
         "gbl_mdVersion_s",
@@ -147,14 +154,15 @@ def parse_rows(source, command, actor, *, saved_upload=False):
             if command.mode in {"update", "upsert"}:
                 row["blank_fields"] = [name for name in blank_candidates if raw[name] == ""]
             row["resource_id"] = raw.get("id", "")
-            row["lock_version"] = raw.get("lock_version", "")
+            if saved_upload:
+                row["historical_upload"] = True
             # Historical intake files stored this column as evidence, never as a request to publish.
             if saved_upload and raw.get("publication_state"):
                 row["legacy_source"]["Publication State"] = raw["publication_state"]
             elif state := raw.get("publication_state", "").strip().lower():
                 if state not in CSV_STATES:
                     row["errors"].append(
-                        "Publication State must be draft, published, unpublished or retired."
+                        "Publication State must be draft, published or unpublished."
                     )
                 else:
                     row["publication_state"] = state
@@ -276,14 +284,8 @@ def create_record(row):
 
 
 def update_command(row):
-    version = row["lock_version"]
-    if not version.isascii() or not version.isdigit() or int(version) < 1:
-        raise ValueError(
-            "Export the current Resources, keep the Lock Version column, "
-            "and copy your edits into that file."
-        )
     return ResourceUpdate(
-        lock_version=int(version),
+        lock_version=row["lock_version"],
         values=row["values"],
         clear_fields=row["clear_fields"],
         **({"distributions": row["distributions"]} if "distributions" in row else {}),
@@ -484,6 +486,19 @@ async def plan_rows(connection, actor, command, rows):
             command.mode == "upsert" and row["resource_id"] not in occupied
         )
         change_source = False
+        if (
+            creating
+            and row["resource_id"] not in occupied
+            and not row.pop("historical_upload", False)
+            and not re.fullmatch(RESOURCE_ID_PATTERN, row["resource_id"])
+        ):
+            row["errors"].append(
+                "Use letters, digits, hyphens and underscores for new Resource IDs."
+            )
+        if row.get("publication_state") == "retired" and (
+            creating or not target or target["publication_state"] != "retired"
+        ):
+            row["errors"].append("Publication State must be draft, published or unpublished.")
         if creating and not scope:
             if row.get("source_id") and row["source_id"] not in available:
                 row["errors"].append("Choose an accessible Source")
@@ -506,10 +521,10 @@ async def plan_rows(connection, actor, command, rows):
                     row["distributions"] = []
                 elif name not in row["clear_fields"] and (target[name] is not None):
                     row["clear_fields"].append(name)
+            # Pin the reviewed snapshot in the preview hash for every update mode.
+            row["lock_version"] = target["lock_version"]
             if command.mode == "upsert":
                 row["matched_version"] = target["lock_version"]
-                if not row["lock_version"]:
-                    row["lock_version"] = str(target["lock_version"])
             row["set_id"] = target["set_id"]
             row["set_version"] = target["set_version"]
             if destination is STANDALONE:
@@ -606,12 +621,17 @@ async def plan_rows(connection, actor, command, rows):
                     raise ValueError("Resource missing or unavailable in your selected scope")
                 if command.mode in {"add_links", "replace_links"}:
                     row["next_position"] = next_position.get(row["resource_id"], 0)
-                    row["lock_version"] = str(target["lock_version"])
                     row["distributions"] = distribution_csv.desired_links(
                         command.mode, row["distributions"], saved_links[row["resource_id"]]
                     )
                 current = target["publication_state"]
                 state = row.get("publication_state", current)
+                if current == "retired" and state not in ("retired", "draft"):
+                    raise ValueError("Restore the retired Resource to draft before publishing.")
+                # A full CSV export echoes calculated values. Only changed cells override them.
+                for name, flag in DERIVED_FLAGS.items():
+                    if target[flag] and row["values"].get(name) == target[name]:
+                        row["values"].pop(name, None)
                 effective = target
                 if destination:
                     effective = {
@@ -684,11 +704,7 @@ async def plan_rows(connection, actor, command, rows):
                 else "invalid"
             )
             if exc.code != "no_changes":
-                row["errors"].append(
-                    "Lock Version is stale. Export the current Resource and reapply your edits."
-                    if exc.code == "stale_version"
-                    else exc.message
-                )
+                row["errors"].append(exc.message)
         except (ValueError, ValidationError) as exc:
             row["errors"].append(str(exc))
     await warn_unresolved(
@@ -877,13 +893,13 @@ def columns(actor, format="technical"):
     if format == "geomg":
         ordered = [name for name in csv_format.PRIMARY.values() if name in names or name == "id"]
         ordered += [name for name in names if name not in ordered]
-        ordered += ["set_id", "lock_version", "distributions", "_csv_encoding"]
+        ordered += ["set_id", "distributions", "_csv_encoding"]
         return [csv_format.LABELS[name] for name in ordered]
     return [
         name
         for name in PROFILE
         if name in EDITABLE or name in {"id", "set_id", "source_id", "b1g_publication_state_s"}
-    ] + ["lock_version", "_csv_encoding"]
+    ] + ["_csv_encoding"]
 
 
 async def export(
@@ -957,6 +973,7 @@ async def apply_rows(
                 records.append(
                     {
                         **values,
+                        **derivation_flags(values, record),
                         "set_id": command.set_id,
                         **(
                             {"standalone_source_id": row["source_id"]}
@@ -998,6 +1015,7 @@ async def apply_rows(
                     for name, change in row["changes"].items()
                     if name not in {"distributions", "source_id"}
                 }
+                values.update(derivation_flags(values, row["values"]))
                 if "set_id" in values:
                     values["standalone_source_id"] = (
                         None if values["set_id"] else row["destination_source_id"]
@@ -1027,7 +1045,7 @@ async def apply_rows(
                     "resource_id": identifier,
                     "fields": sorted(row["changes"]),
                     "clear_fields": row["clear_fields"],
-                    "lock_version": int(row["lock_version"]) + 1,
+                    "lock_version": row["lock_version"] + 1,
                 }
                 if move := row["changes"].get("set_id"):
                     associations.extend(

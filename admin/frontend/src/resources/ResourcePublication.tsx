@@ -1,7 +1,8 @@
-import { useId } from 'react';
-import { SelectControl } from '../ui/controls';
+import { useId, useRef, useState } from 'react';
+import { ActionButton, SelectControl } from '../ui/controls';
+import { PublicationDialog } from './PublicationDialog';
 import type { ResourceDetailData } from './ResourceEditor';
-import type { PublicationState } from './publication';
+import type { PublicationAction } from './publication';
 
 const states = ['draft', 'published', 'unpublished'] as const;
 
@@ -26,10 +27,12 @@ export function ResourcePublication({
   dirty: boolean;
   disabled: boolean;
   saving: boolean;
-  change: (target: PublicationState) => void;
+  change: (target: PublicationAction) => void;
 }) {
   const labelId = useId();
   const statusId = useId();
+  const [review, setReview] = useState(false);
+  const restore = useRef<HTMLButtonElement>(null);
   const state = item.publication_state;
   const targets = item.publication_targets ?? [];
   const dot =
@@ -46,7 +49,7 @@ export function ResourcePublication({
         : 'Hidden from Geoportal search.'
       : item.projection_status && projectionMessages[item.projection_status];
   const status =
-    item.publication_blocker ||
+    (!item.can_restore && item.publication_blocker) ||
     (dirty
       ? 'Save your changes first.'
       : saving
@@ -87,6 +90,29 @@ export function ResourcePublication({
             <span className="py-2 pl-8">{stateLabel(state)}</span>
           )}
         </span>
+        {item.can_restore && (
+          <ActionButton
+            ref={restore}
+            disabled={disabled || dirty}
+            onClick={() => setReview(true)}
+          >
+            Restore to Draft
+          </ActionButton>
+        )}
+        {review && item.can_restore && (
+          <PublicationDialog
+            scope={`${item.metadata.dct_title_s ?? 'Resource'} (${item.id})`}
+            target="restore"
+            cancel={() => {
+              setReview(false);
+              restore.current?.focus();
+            }}
+            confirm={() => {
+              setReview(false);
+              change('restore');
+            }}
+          />
+        )}
       </div>
       <span
         id={statusId}

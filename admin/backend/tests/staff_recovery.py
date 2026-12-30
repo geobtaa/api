@@ -135,6 +135,7 @@ async def test_finish_group_publication(page, set_fixture, database_engine, seed
         await menu.click()
     await menu.click()
     publish = page.get_by_role("button", name="Publish", exact=True)
+    confirm = page.get_by_role("dialog").get_by_role("button", name="Publish")
     await expect(publish).to_be_enabled()
     for rid, row in expected.items():
         if rid != "outside-search" and row["publication_state"] in ("draft", "unpublished"):
@@ -143,10 +144,12 @@ async def test_finish_group_publication(page, set_fixture, database_engine, seed
     if fault == "lost-receipt":
         fired = await interrupt(page, endpoint, lose_response=True)
         await publish.click()
+        await confirm.click()
         await expect(page.get_by_role("alert")).to_be_visible()
         assert fired == [200]
         await verify(database_engine, expected)
         await menu.click()
     await publish.click()
+    await confirm.click()
     await expect(page.get_by_role("button", name="Dismiss message")).to_be_visible()
     await verify(database_engine, expected)

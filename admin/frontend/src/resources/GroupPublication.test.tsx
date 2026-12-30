@@ -37,8 +37,19 @@ it('shows exclusions, preserves retry keys and reloads counts after a change', a
   });
   const action = screen.getByRole('button', { name: 'Move to draft (2)' });
   fireEvent.click(action);
+  const dialog = screen.getByRole('dialog');
+  expect(dialog).toHaveTextContent('Resources in this Set');
+  expect(dialog).toHaveTextContent('1 · Retired Resource');
+  expect(dialog).toHaveTextContent('direct link');
+  expect(fetch).toHaveBeenCalledTimes(1);
+  const confirm = () =>
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Move 2 Resources to draft' })
+    );
+  confirm();
   await screen.findByRole('alert');
   fireEvent.click(action);
+  confirm();
   expect(await screen.findByText(/3 draft/)).toBeVisible();
   expect(screen.getByRole('option', { name: 'Draft' })).toBeDisabled();
   expect(fetch.mock.calls[1][1].headers).toEqual(
@@ -49,4 +60,100 @@ it('shows exclusions, preserves retry keys and reloads counts after a change', a
   );
   fireEvent.click(screen.getByRole('button', { name: 'Refresh counts' }));
   await screen.findByRole('alert');
+});
+
+it('requires fresh counts and another confirmation after a Source change', async () => {
+  const summary = (published: number, revision: string) =>
+    new Response(
+      JSON.stringify({ counts: { published }, excluded: 0, revision })
+    );
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(summary(3, 'old'))
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          detail: { code: 'stale_preview', message: 'Resources changed' },
+        }),
+        { status: 409 }
+      )
+    )
+    .mockResolvedValueOnce(summary(4, 'new'))
+    .mockResolvedValueOnce(
+      new Response(JSON.stringify({ changed: 4, target: 'unpublished' }))
+    )
+    .mockResolvedValueOnce(summary(0, 'saved'));
+  vi.stubGlobal('fetch', fetch);
+  render(
+    <GroupPublication
+      scope="Resources in Source “Atlas”"
+      url="/sources/atlas/publication"
+    />
+  );
+  async function review(count: number) {
+    fireEvent.change(await screen.findByRole('combobox'), {
+      target: { value: 'unpublished' },
+    });
+    fireEvent.click(
+      screen.getByRole('button', { name: `Unpublish (${count})` })
+    );
+    expect(screen.getByRole('dialog')).toHaveTextContent('Source “Atlas”');
+    return screen.getByRole('button', { name: `Unpublish ${count} Resources` });
+  }
+  fireEvent.click(await review(3));
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Resources changed'
+  );
+  expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh counts' }));
+  const confirm = await review(4);
+  expect(fetch).toHaveBeenCalledTimes(3);
+  fireEvent.click(confirm);
+  expect(await screen.findByText(/4 Resources unpublished/)).toBeVisible();
+  expect(JSON.parse(fetch.mock.calls[3][1].body)).toEqual({
+    target: 'unpublished',
+    revision: 'new',
+  });
+});
+
+it('offers only restoration when every Resource in a Set is retired', async () => {
+  const json = (body: unknown) => new Response(JSON.stringify(body));
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(
+      json({ counts: {}, excluded: 2, restorable: 2, revision: 'one' })
+    )
+    .mockResolvedValueOnce(json({ changed: 2, target: 'draft' }))
+    .mockResolvedValueOnce(
+      json({
+        counts: { draft: 2 },
+        excluded: 0,
+        restorable: 0,
+        revision: 'two',
+      })
+    );
+  vi.stubGlobal('fetch', fetch);
+  render(
+    <GroupPublication
+      scope="Resources in this Set"
+      url="/sets/maps/publication"
+    />
+  );
+  const select = await screen.findByRole('combobox');
+  for (const name of ['Draft', 'Published', 'Unpublished']) {
+    expect(screen.getByRole('option', { name })).toBeDisabled();
+  }
+  fireEvent.change(select, { target: { value: 'restore' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Restore to Draft (2)' }));
+  expect(fetch).toHaveBeenCalledTimes(1);
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Restore 2 Resources to Draft' })
+  );
+  expect(await screen.findByText(/2 draft/)).toBeVisible();
+  expect(screen.queryByRole('option', { name: 'Restore to Draft' })).toBeNull();
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({
+    target: 'draft',
+    restore_retired: true,
+    revision: 'one',
+  });
 });
