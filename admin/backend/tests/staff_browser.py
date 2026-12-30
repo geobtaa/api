@@ -71,6 +71,18 @@ async def publish(page, rng, scope, ids, expected):
     await export(page, "Export selected CSV", ids, expected)
     await menu.click()
     await page.get_by_role("button", name=ACTIONS[target], exact=True).click()
+    if scope != "one":
+        dialog = page.get_by_role("dialog")
+        if scope == "all":
+            await expect(dialog).to_contain_text(f"All {len(ids)} matches across all pages")
+            await expect(dialog.get_by_role("button", name="Cancel")).to_be_focused()
+            await page.keyboard.press("Escape")
+            await expect(menu).to_be_focused()
+            await menu.click()
+            await page.get_by_role("button", name=ACTIONS[target], exact=True).click()
+        count = f"{len(changed)} Resource" + ("s" if len(changed) != 1 else "")
+        action = f"Move {count} to draft" if target == "draft" else f"{ACTIONS[target]} {count}"
+        await dialog.get_by_role("button", name=action, exact=True).click()
     # Single saves wait up to 12s for a projector. The isolated schema has no worker.
     await expect(page.get_by_role("button", name="Dismiss message")).to_be_visible(timeout=20000)
     await expect(page.get_by_role("button", name="Clear selection")).to_be_hidden()

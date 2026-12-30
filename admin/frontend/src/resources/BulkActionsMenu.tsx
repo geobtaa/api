@@ -54,7 +54,7 @@ export function BulkActionsMenu({
   const [open, setOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [moving, setMoving] = useState(false);
-  const [review, setReview] = useState(false);
+  const [review, setReview] = useState<PublicationAction | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const [group, setGroup] = useState<PublicationSummary | null>(null);
@@ -202,7 +202,11 @@ export function BulkActionsMenu({
                         type="button"
                         className={item}
                         disabled={!enabled}
-                        onClick={() => void run(target)}
+                        onClick={() => {
+                          if (single) return void run(target);
+                          setOpen(false);
+                          setReview(target);
+                        }}
                       >
                         {label}
                       </ActionButton>
@@ -214,7 +218,7 @@ export function BulkActionsMenu({
                     className={item}
                     onClick={() => {
                       setOpen(false);
-                      setReview(true);
+                      setReview('restore');
                     }}
                   >
                     Restore to Draft
@@ -301,13 +305,14 @@ export function BulkActionsMenu({
                 : `${selected.length.toLocaleString()} Resources selected on this page`
           }
           summary={group ?? undefined}
+          target={review}
           cancel={() => {
-            setReview(false);
+            setReview(null);
             trigger.current?.focus();
           }}
           confirm={() => {
-            setReview(false);
-            void run('restore');
+            setReview(null);
+            void run(review);
           }}
         />
       )}
