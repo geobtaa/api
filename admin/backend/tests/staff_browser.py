@@ -290,8 +290,17 @@ async def test_set_move_skips_record_changed_in_another_tab(page, set_fixture, d
 
     await destination.click()
     await expect(
-        page.get_by_text("atlas-000 (Changed since the selection was saved)", exact=False)
+        page.get_by_text(
+            "atlas-000 (Changed since the selection was saved. Select this Resource again.)",
+            exact=False,
+        )
     ).to_be_visible()
+    report = page.get_by_role("link", name="Download all excluded Resources and next steps (CSV)")
+    await expect(report).to_be_visible()
+    async with page.expect_download() as download:
+        await report.click()
+    path = await (await download.value).path()
+    assert "atlas-000" in path.read_text()
     moved = 0
     for rid, row in expected.items():
         if rid not in {"atlas-000", "outside-search"} and row["set_id"] != "south":
