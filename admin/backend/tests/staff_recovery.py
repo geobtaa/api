@@ -112,7 +112,7 @@ async def test_retry_resource_detail(page, set_fixture, database_engine, seed):
     await page.get_by_role("button", name="Retry").click()
     await expect(page.get_by_role("heading", name=title, exact=True)).to_be_visible()
     await page.get_by_role("link", name="← Resources", exact=True).click()
-    await expect(page.get_by_label("Search title or Resource ID")).to_have_value("atlas-")
+    await expect(page.get_by_label("Search keywords or Resource ID")).to_have_value("atlas-")
     await verify(database_engine, expected)
 
 

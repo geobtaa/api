@@ -376,6 +376,68 @@ send the same body with `preview_hash` and the mutation headers to
 selection ownership, access, Set assignments and versions before soft deletion.
 New search matches are never included. A stale selection requires reselection.
 
+## Find Resources for a bulk action
+
+The Resources page has four quick filters. Choose **Date Range** for
+Date Accessioned, Date Created or Date Retired. Choose **Publication Status**
+for draft, published, unpublished or retired records. You can use both
+together, such as finding published Resources accessioned last month.
+
+Choose **Import ID** or **Code** to browse the available values.
+Type part of a value to narrow the list. Select a
+suggestion for an exact match, then choose **Apply**. For example, selecting
+`MN-1` leaves out `MN-10`. Applying typed text without selecting a suggestion
+matches partial values. Batches start with the newest dated imports. Both
+lists show counts and support sorting and paging.
+
+The main search accepts keywords, a Resource ID, a full Import ID or a Code.
+Use double quotes to keep a phrase together. Open **Advanced Search** and
+choose **Add Condition** to combine fields with the keyword search.
+
+- **AND** starts a required group. **OR** adds an alternative to the
+  previous group. For example, `Title: rivers AND Place: Iowa OR Place: Ohio`
+  requires rivers in the title and either Iowa or Ohio in Place.
+- **NOT** excludes a match anywhere in the results. A Resource with no
+  value in that field stays in the results.
+- **Date Accessioned** includes both endpoint days in UTC. Leave either
+  end blank for an open range. **Year Range** matches an index year or an
+  overlapping coverage interval. **Map Overlay** appears when the catalog
+  has readable Allmaps annotations.
+
+Choose an active condition to edit it or × to remove it. **Reset** removes
+advanced conditions. **Clear all** also clears the keyword search. A Set
+opened from its own page stays in scope until you choose **Clear Set filter**.
+**Select all … matches** stays active as you page through the same search.
+Changing the applied criteria clears that selection. Individual checkboxes
+apply to the current page.
+
+### Resource search API
+
+GEOMG searches stored metadata in PostgreSQL. Keyword matching uses
+case-insensitive substrings across the Resource's text and list fields.
+It does not use Geoportal relevance scores, generated summaries, derived
+license names or related collection titles.
+
+Pass `q`, optional `set_id` and the same `filters` object to browse, selection
+creation and filtered CSV export. Encode `filters` as JSON for GET requests.
+For example, the following filter selects a batch and excludes a Code.
+
+```json
+{
+  "adv_q": [
+    {"op": "AND", "f": "imports", "q": "batch-1", "exact": true},
+    {"op": "NOT", "f": "code", "q": "MN-1", "exact": true}
+  ]
+}
+```
+
+`GET /api/v1/admin/resources/facets` lists the available facet keys.
+The builder also accepts `all_fields`, `id`, `title`, `description` and
+`year_range`. Range rows use `from` and/or `to` strings in place of `q`.
+For suggestions, send the other required groups and exclusions to
+`GET /api/v1/admin/resources/facets/{field}`. Omit the row being edited
+and its OR alternatives. Existing facet maps in saved links still work.
+
 ## Export selected Resources
 
 Choose **Select all … matches** to include every page, or check individual

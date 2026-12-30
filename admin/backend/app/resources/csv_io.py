@@ -898,10 +898,11 @@ async def export(
     *,
     selection_id=None,
 ):
-    from app.resources import selections
+    from app.resources import search, selections
     from app.resources.copy_export import query, stream
     from app.resources.selection_models import selection_items
 
+    await search.check_fields(connection, filters)
     statement = query(actor, columns(actor, format), q, set_id, filters, ids)
     if selection_id is not None:
         if q or set_id or ids is not None or filters:

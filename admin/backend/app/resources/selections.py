@@ -13,7 +13,7 @@ from app.identity.actors import actor_identity
 from app.persistence import actors
 from app.resources.editor import can_bulk_edit
 from app.resources.models import resources
-from app.resources.search import parse_filters, predicate, resource_visible
+from app.resources.search import check_fields, parse_filters, predicate, resource_visible
 from app.resources.selection_models import selection_items, selections
 from app.resources.service import publication_options
 from app.sets.models import sets
@@ -150,6 +150,7 @@ async def create(engine, actor, command, key):
             raise DomainError(409, "idempotency_conflict", "Selection key already used")
         selection_id = row["selection_id"]
         if created:
+            await check_fields(connection, filters)
             query = (
                 select(
                     literal(selection_id),
