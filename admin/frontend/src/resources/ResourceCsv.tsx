@@ -45,6 +45,7 @@ export type Preview = {
   preview_hash: string;
   ready: number;
   items: Row[];
+  field_labels?: Record<string, string>;
 };
 
 type Entity = 'resources' | 'distributions' | 'sources' | 'sets';
@@ -205,6 +206,25 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
     }
   }
   const displayed = result ?? preview;
+  const fieldLabel = (name: string) => displayed?.field_labels?.[name] ?? name;
+  function previewValue(value: unknown) {
+    if (
+      entity === 'resources' &&
+      Array.isArray(value) &&
+      value.every(
+        (item) => typeof item === 'string' || typeof item === 'number'
+      )
+    ) {
+      return value
+        .map((item) =>
+          String(item).includes('|')
+            ? '"' + String(item).replaceAll('"', '""') + '"'
+            : item
+        )
+        .join('|');
+    }
+    return JSON.stringify(value);
+  }
   const heading = useRef<HTMLHeadingElement>(null);
   const alert = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
@@ -255,7 +275,7 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
         {links
           ? 'Upload one link per row. Add links keeps existing links in order. Replace links uses the complete ordered list in your file for each included Resource.'
           : resourceScope
-            ? 'Include id for each Resource. Title and Resource Class are required to publish. Matching IDs update existing Resources. Older files can overwrite newer edits. Omitted columns keep their current values. An empty editable metadata cell clears that field on update. Use JSON arrays for lists, and YYYY-YYYY ranges separated by pipes for Date Range.'
+            ? 'Use field labels such as ID and Title. Include an ID for each Resource. Title and Resource Class are required to publish. Matching IDs update existing Resources. Older files can overwrite newer edits. Omitted columns keep their current values. An empty editable metadata cell clears that field on update. Separate multiple values with a pipe, as in Maps|Datasets or 1898|1899. Use YYYY-YYYY for each Date Range.'
             : 'Use stable IDs to create records. To update records, edit a current export and keep its lock_version column.'}
         {!resourceScope &&
           ' Blank cells preserve stored values. Use a companion __clear column with true to clear a field.'}
@@ -282,7 +302,7 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
           href={appUrl(
             downloads +
               '/template' +
-              (entity === 'resources' ? '?format=technical' : '')
+              (entity === 'resources' ? '?format=labels' : '')
           )}
         >
           Download CSV template
@@ -620,7 +640,7 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
                           {result && row.outcome === 'updated'
                             ? 'Cleared fields'
                             : 'Fields to clear'}
-                          : {row.clear_fields.join(', ')}
+                          : {row.clear_fields.map(fieldLabel).join(', ')}
                         </p>
                       )}
                       {row.link_changes && (
@@ -638,17 +658,19 @@ export function ResourceCsv({ entity = 'resources' }: { entity?: Entity }) {
                           </summary>
                           {Object.entries(row.changes).map(([name, change]) => (
                             <dl key={name}>
-                              <dt className="font-semibold">{name}</dt>
+                              <dt className="font-semibold">
+                                {fieldLabel(name)}
+                              </dt>
                               <dd>
                                 Before{' '}
                                 <code className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-                                  {JSON.stringify(change.before)}
+                                  {previewValue(change.before)}
                                 </code>
                               </dd>
                               <dd>
                                 After{' '}
                                 <code className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-                                  {JSON.stringify(change.after)}
+                                  {previewValue(change.after)}
                                 </code>
                               </dd>
                             </dl>

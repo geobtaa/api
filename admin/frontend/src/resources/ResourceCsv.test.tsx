@@ -17,10 +17,15 @@ const row = {
   clear_fields: ['schema_provider_s'],
   changes: {
     schema_provider_s: { before: 'Provider', after: null },
+    dct_subject_sm: { before: ['Maps'], after: ['Maps', 'Land use'] },
     publication_state: { before: 'published', after: 'unpublished' },
   },
 };
 const preview = {
+  field_labels: {
+    schema_provider_s: 'Institutional Holdings',
+    dct_subject_sm: 'Subject',
+  },
   preview_hash: 'a'.repeat(64),
   ready: 1,
   items: [
@@ -56,7 +61,7 @@ function setup(url = '/resources/csv?set_id=source-1') {
 async function prepare() {
   await screen.findByRole('option', { name: 'Fixture collection' });
   fireEvent.change(screen.getByLabelText('CSV text'), {
-    target: { value: 'id,dct_title_s\nmap/1,Map' },
+    target: { value: 'ID,Title\nmap/1,Map' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Preview CSV' }));
   await screen.findByRole('heading', { name: 'Preview changes' });
@@ -68,6 +73,13 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 it('previews exact changes and applies only after confirmation, with a downloadable report', async () => {
   const fetch = setup();
+  expect(
+    screen.getByRole('link', { name: 'Download CSV template' })
+  ).toHaveAttribute(
+    'href',
+    '/api/v1/admin/resources/csv/template?format=labels'
+  );
+  expect(screen.getByText(/Maps\|Datasets/)).toBeVisible();
   expect(screen.queryByLabelText('Import mode')).not.toBeInTheDocument();
   expect(
     screen.queryByRole('link', { name: 'Unassigned drafts' })
@@ -88,8 +100,10 @@ it('previews exact changes and applies only after confirmation, with a downloada
     screen.getByText('Publication State published → unpublished')
   ).toBeVisible();
   expect(screen.getByText('Bad value')).toBeInTheDocument();
+  expect(screen.getByText('Subject')).toBeInTheDocument();
+  expect(screen.getByText('Maps|Land use')).toBeInTheDocument();
   expect(
-    screen.getByText('Fields to clear: schema_provider_s')
+    screen.getByText('Fields to clear: Institutional Holdings')
   ).toBeInTheDocument();
   expect(
     screen.getByRole('button', { name: 'Apply 1 ready row' })
@@ -144,7 +158,7 @@ it('retains input and idempotency key after uncertain commit, and invalidates pr
   expect(fetch).toHaveBeenLastCalledWith(
     '/api/v1/admin/resources/csv/preview',
     expect.objectContaining({
-      body: JSON.stringify({ csv: 'id,dct_title_s\nmap/1,Map' }),
+      body: JSON.stringify({ csv: 'ID,Title\nmap/1,Map' }),
     })
   );
 });
@@ -262,7 +276,7 @@ it('exports all filtered results or selected IDs and clears selection on page ch
     screen.getByRole('link', { name: 'Export filtered CSV' })
   ).toHaveAttribute(
     'href',
-    '/api/v1/admin/resources/csv/export?set_id=source-1&q=Map&format=technical'
+    '/api/v1/admin/resources/csv/export?set_id=source-1&q=Map&format=labels'
   );
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select map/1' }));
   fireEvent.click(screen.getByRole('button', { name: 'Bulk Actions' }));
@@ -270,7 +284,7 @@ it('exports all filtered results or selected IDs and clears selection on page ch
     screen.getByRole('link', { name: 'Export selected CSV' })
   ).toHaveAttribute(
     'href',
-    '/api/v1/admin/resources/csv/export?format=technical&ids=map%2F1&q=Map&set_id=source-1'
+    '/api/v1/admin/resources/csv/export?format=labels&ids=map%2F1&q=Map&set_id=source-1'
   );
   fireEvent.click(
     screen.getByRole('checkbox', { name: 'Select all Resources on this page' })
@@ -364,6 +378,8 @@ it('opens results on page one with all outcomes after applying a filtered previe
   expect(screen.getByRole('link', { name: 'map-1' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Next rows' }));
   expect(screen.getByText('Bad value')).toBeInTheDocument();
+  expect(screen.getByText('Subject')).toBeInTheDocument();
+  expect(screen.getByText('Maps|Land use')).toBeInTheDocument();
 });
 
 it.each(['sources', 'sets'] as const)(

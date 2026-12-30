@@ -82,6 +82,26 @@ On **Resources CSV import**, choose **All accessible Resources** for a file
 that spans Sets or includes unassigned Resources. Selecting a Set limits
 updates to that Set, including moves into it, and assigns new Resources to it.
 
+The standard template and exports use the field labels shown in the editor.
+Enter a single value as plain text. Separate multiple values with a pipe.
+For example, a spreadsheet can contain these rows.
+
+```csv
+ID,Title,Resource Class,Index Year
+map-1,City atlas,Maps,1898
+map-2,County survey,Maps|Datasets,1898|1899
+```
+
+Keep **CSV Encoding** when editing an export. For unusual values like a
+description containing a literal pipe, the exporter quotes each value inside
+the cell. In a `geomg-v2` row, `"A|B"|"C"` represents two values. The marker
+`\0` preserves an empty list separately from a blank cell.
+
+Resource template and export requests default to `format=labels`. Older
+files with technical field names and JSON arrays still import. API clients
+that need those files can request `format=technical`. **Export legacy CSV**
+(`format=geomg`) keeps GEOMGv1 column order and includes Distributions.
+
 For a targeted update, include **ID** and just the columns you want to edit.
 Omitted columns keep existing values. A blank editable
 metadata cell clears its value, and a blank **Distributions** cell removes
@@ -107,7 +127,7 @@ value. The importer ignores legacy `lock_version` and **Lock Version** columns.
 If a Resource changes between preview and confirmation, preview the file
 again to review the new values.
 
-Keep **CSV Encoding** when editing an export. A title like `'90s street map`
+A title like `'90s street map`
 keeps its apostrophe. The exporter adds a protective apostrophe before
 `=`, `+`, `-`, `@`, tab, carriage return, newline or another apostrophe.
 Import removes that extra character in marked rows. To enter a literal
@@ -385,7 +405,7 @@ the current metadata for those Resources. **Export filtered CSV** runs the
 current search again, so its results can change after you select Resources.
 
 For a saved selection, use
-`GET /api/v1/admin/resources/csv/export?selection_id={selection_id}&format=geomg`.
+`GET /api/v1/admin/resources/csv/export?selection_id={selection_id}&format=labels`.
 Only the staff member who created the selection can export it. If any member
 is no longer accessible, the download returns 404. Combining a selection ID
 with search criteria or explicit IDs returns 422.

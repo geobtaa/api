@@ -214,7 +214,7 @@ async def editor_contract(actor: Reader, database: Database):
     summary="Download the Resource import column guide",
 )
 async def csv_crosswalk(actor: Reader):
-    rows = csv_format.crosswalk(csv_io.columns(actor, "geomg"))
+    rows = csv_format.crosswalk(csv_io.columns(actor))
     return Response(
         csv_line(["CSV heading", "Technical field", "Import behavior"])
         + "".join(csv_line(r) for r in rows),
@@ -276,8 +276,8 @@ async def distribution_export(actor: Reader, database: Database, set_id: SetID |
     operation_id="resources_csv_template",
     summary="Download CSV template",
 )
-async def csv_template(actor: Reader, format: Literal["technical", "geomg"] = "technical"):
-    """Download technical or GEOMGv1-style Resource CSV headers."""
+async def csv_template(actor: Reader, format: csv_format.Format = "labels"):
+    """Download Resource field labels by default, or technical or legacy GEOMG headers."""
     from fastapi.responses import Response
 
     return Response(
@@ -325,9 +325,9 @@ async def csv_export(
             description="Export current values for a saved selection instead of a search or IDs."
         ),
     ] = None,
-    format: Literal["technical", "geomg"] = "technical",
+    format: csv_format.Format = "labels",
 ):
-    """Stream scoped Resources. GEOMG format uses readable headers and pipe-separated lists."""
+    """Stream scoped Resources. The default uses field labels and pipe-separated lists."""
     from fastapi.responses import StreamingResponse
 
     return StreamingResponse(

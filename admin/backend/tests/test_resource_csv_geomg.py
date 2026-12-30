@@ -71,12 +71,15 @@ async def test_primary_import_evidence_and_copy_roundtrip(api):
     assert next(csv.reader(io.StringIO(template.text))) == list(row)
 
 
+@pytest.mark.parametrize("format", ["labels", "geomg"])
 @pytest.mark.parametrize(
     "values",
     [
         [],
         ["A|B", "C"],
         ["[literal]"],
+        ['"quoted"', "line\nbreak", "A|B", "C"],
+        [r"\0"],
         [""],
         ["A", ""],
         ["A", " ", "B"],
@@ -84,7 +87,7 @@ async def test_primary_import_evidence_and_copy_roundtrip(api):
         ["Back\\slash", "Unicode café"],
     ],
 )
-async def test_lossless_friendly_lists(api, values):
+async def test_lossless_friendly_lists(api, values, format):
     client, _, scope, _ = await seed(api)
     source = document(
         ["id", "lock_version", "dct_description_sm"], ["editor/test", "1", json.dumps(values)]
@@ -93,9 +96,34 @@ async def test_lossless_friendly_lists(api, values):
     assert (
         await client.post(BASE + "/csv/import", headers=headers(uuid4()), json=body)
     ).status_code == 200
-    exported = await client.get(BASE + "/csv/export?format=geomg")
+    exported = await client.get(BASE + "/csv/export", params={"format": format})
+    if format == "labels":
+        (row,) = csv.DictReader(io.StringIO(exported.text))
+        assert row["Description"] != json.dumps(values)
+        if values == ["A|B", "C"]:
+            assert row["Description"] == '"A|B"|"C"'
     _, plan = await preview(client, scope, exported.text)
     assert plan["items"][0]["outcome"] == "unchanged", plan
+
+
+async def test_standard_export_matches_template_and_preserves_repeated_fields(api):
+    client, _, scope, _ = await seed(api)
+    source = document(
+        ["ID", "Resource Class", "Index Year", "Spatial Resolution as Text"],
+        ["editor/test", "Maps|Datasets", "1898|1899", "30 meters per pixel"],
+    )
+    await import_sheet(client, source)
+    exported = await client.get(BASE + "/csv/export")
+    (row,) = csv.DictReader(io.StringIO(exported.text))
+    assert row["Resource Class"] == "Maps|Datasets"
+    assert row["Index Year"] == "1898|1899"
+    assert row["Spatial Resolution as Text"] == "30 meters per pixel"
+    assert row["Institutional Holdings"] == "Provider"
+    crosswalk = await client.get(BASE + "/csv/crosswalk")
+    headings = [r["CSV heading"] for r in csv.DictReader(io.StringIO(crosswalk.text))]
+    assert [h for h in headings if h in row] == list(row)
+    _, plan = await preview(client, scope, exported.text)
+    assert plan["items"][0]["outcome"] == "unchanged"
 
 
 async def test_friendly_validation_and_preview_conflicts(api):
@@ -117,6 +145,7 @@ async def test_friendly_validation_and_preview_conflicts(api):
     ]:
         _, plan = await preview(client, scope, document(["ID", *names], ["editor/test", *values]))
         assert plan["items"][0]["outcome"] == "invalid"
+        assert plan["items"][0]["errors"][0].startswith(names[0])
     body, plan = await preview(
         client,
         scope,
@@ -209,15 +238,15 @@ async def test_omitted_cells_preserve_provider_and_links_but_empty_cells_clear(a
     assert "schema_provider_s" not in cleared["metadata"] and cleared["distributions"] == []
 
 
-@pytest.mark.parametrize("format", ["geomg", "technical"])
+@pytest.mark.parametrize("format", ["labels", "geomg", "technical"])
 async def test_literal_apostrophes_survive_edit_and_formula_safe_export(api, format):
     client, _, _, _ = await seed(api)
     url = BASE + "/csv/export?format=" + format
     header, row = csv.reader(io.StringIO((await client.get(url)).text))
-    title = header.index("Title" if format == "geomg" else "dct_title_s")
-    subjects = header.index("Subject" if format == "geomg" else "dct_subject_sm")
+    title = header.index("Title" if format != "technical" else "dct_title_s")
+    subjects = header.index("Subject" if format != "technical" else "dct_subject_sm")
     row[title] = "'90s street map"
-    row[subjects] = "'Twas|O'Brien" if format == "geomg" else json.dumps(["'Twas", "O'Brien"])
+    row[subjects] = "'Twas|O'Brien" if format != "technical" else json.dumps(["'Twas", "O'Brien"])
     (item,) = await import_sheet(client, document(header, row))
     assert item["changes"]["dct_title_s"]["after"] == "'90s street map"
     assert item["changes"]["dct_subject_sm"]["after"] == ["'Twas", "O'Brien"]

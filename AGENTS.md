@@ -166,6 +166,15 @@ Do not add:
 
 When a request is rejected, explain why and what the staff member can do.
 
+### Resource CSV standards
+
+- Use field labels such as `Title` and `Resource Class` for import templates,
+  exports and staff examples. Continue accepting older technical headers such
+  as `dct_title_s` on import.
+- Write one value as plain text and separate multiple values with a pipe
+  (`Maps|Datasets` or `1898|1899`). Keep JSON array brackets out of standard
+  Resource CSVs. Preserve compatibility with older exports on import.
+
 ---
 
 ## Public Documentation Hygiene

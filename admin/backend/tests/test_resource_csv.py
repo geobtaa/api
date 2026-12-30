@@ -50,10 +50,23 @@ async def test_csv_round_trip_selective_updates_and_retry(api, database_engine):
     exported = await client.get(BASE + "/csv/export", params={"set_id": scope["set_id"]})
     assert exported.status_code == 200 and "attachment" in exported.headers["content-disposition"]
     rows = list(csv.DictReader(io.StringIO(exported.text)))
-    assert len(rows) == 1 and rows[0]["id"] == "editor/test"
-    assert rows[0]["dct_description_sm"] == '["One", "Two"]'
+    assert len(rows) == 1 and rows[0]["ID"] == "editor/test"
+    assert rows[0]["Description"] == "One|Two"
+    assert rows[0]["Index Year"] == "1900"
+    assert rows[0]["Title"] == "Original title"
+    assert "dct_title_s" not in rows[0] and "Distributions" not in rows[0]
+    template = await client.get(BASE + "/csv/template")
+    assert next(csv.reader(io.StringIO(template.text))) == list(rows[0])
     body, plan = await preview(client, scope, exported.text)
     assert plan["items"][0]["outcome"] == "unchanged"
+    assert plan["field_labels"]["dct_title_s"] == "Title"
+
+    technical = await client.get(BASE + "/csv/export", params={"format": "technical"})
+    (legacy,) = csv.DictReader(io.StringIO(technical.text))
+    assert legacy["dct_description_sm"] == '["One", "Two"]'
+    _, unchanged = await preview(client, scope, technical.text)
+    assert unchanged["items"][0]["outcome"] == "unchanged"
+
     source = document(
         [
             "id",
@@ -147,7 +160,7 @@ async def test_csv_create_validation_export_scope_and_formula_encoding(api):
     assert response.status_code == 200, response.text
     exported = await client.get(BASE + "/csv/export", params={"q": "-formula"})
     rows = list(csv.DictReader(io.StringIO(exported.text)))
-    assert rows[0]["id"] == "'-formula" and rows[0]["dct_title_s"] == "'=1+1"
+    assert rows[0]["ID"] == "'-formula" and rows[0]["Title"] == "'=1+1"
     _, plan = await preview(client, scope, exported.text)
     assert plan["items"][0]["outcome"] == "unchanged"
     selected = await client.get(BASE + "/csv/export", params={"ids": "editor/test"})
@@ -228,7 +241,7 @@ async def test_csv_stale_permissions_invalid_structure_and_rollback(api, databas
     template = await client.get(BASE + "/csv/template")
     assert "__clear" not in template.text
     for path in ("template", "export", "crosswalk"):
-        for fmt in ("technical", "geomg"):
+        for fmt in ("labels", "technical", "geomg"):
             result = await client.get(BASE + "/csv/" + path, params={"format": fmt})
             assert result.status_code == 200
             assert "Lock Version" not in result.text and "lock_version" not in result.text
@@ -267,8 +280,12 @@ async def test_spreadsheet_resave_applies_dates_and_booleans_once(api):
     response = await client.post(BASE + "/csv/import", headers=headers(uuid4()), json=body)
     assert response.status_code == 200, response.text
     exported = await client.get(BASE + "/csv/export", params={"q": "editor/test"})
-    row = next(r for r in csv.DictReader(io.StringIO(exported.text)) if r["id"] == "editor/test")
-    assert [row[name] for name in names] == ["true", "2026-12-01 00:00:00", "2021-03-15"]
+    row = next(r for r in csv.DictReader(io.StringIO(exported.text)) if r["ID"] == "editor/test")
+    assert [row[name] for name in ["Georeferenced", "Date Accessioned", "Date Issued"]] == [
+        "true",
+        "2026-12-01 00:00:00",
+        "2021-03-15",
+    ]
     _, again = await preview(client, scope, source)
     assert again["items"][0]["outcome"] == "unchanged", again
 
@@ -284,7 +301,7 @@ def test_csv_parser_bounds_and_row_failures():
     header = columns(EDITOR)
 
     def row(identifier, title):
-        values = {"id": identifier, "dct_title_s": title}
+        values = {"ID": identifier, "Title": title}
         return [values.get(name, "") for name in header]
 
     source = document(header, row("a", "x"), row("a", "y"), ["b"], row(" ", "z"))
@@ -355,7 +372,7 @@ async def test_stream_export_crosses_chunks_and_preserves_distribution_order(api
         ).status_code == 200
     exported = await client.get(BASE + "/csv/export", params={"q": "Stream record"})
     rows = list(csv.DictReader(io.StringIO(exported.text)))
-    assert len(rows) == 102 and len({row["id"] for row in rows}) == 102
+    assert len(rows) == 102 and len({row["ID"] for row in rows}) == 102
 
     links = [
         {"distribution_type_id": kind, "url": f"https://example.org/{i}", "label": None}
@@ -439,7 +456,7 @@ async def test_ten_thousand_row_create_update_export(api, database_engine):
     exported = await client.get(BASE + "/csv/export", params={"q": "large-"})
     rows = list(csv.DictReader(io.StringIO(exported.text)))
     assert len(rows) == 10_000 and "lock_version" not in rows[0]
-    assert all(row["schema_provider_s"] == "Updated provider" for row in rows)
+    assert all(row["Institutional Holdings"] == "Updated provider" for row in rows)
     friendly = await client.get(BASE + "/csv/export", params={"q": "large-", "format": "geomg"})
     friendly_rows = list(csv.DictReader(io.StringIO(friendly.text)))
     assert len(friendly_rows) == 10_000
@@ -457,7 +474,7 @@ async def test_ten_thousand_row_create_update_export(api, database_engine):
         BASE + "/csv/export", params={"q": "large-", "filters": json.dumps(filters)}
     )
     elapsed_export = time.monotonic() - started_export
-    assert {row["id"] for row in csv.DictReader(io.StringIO(exported.text))} == {
+    assert {row["ID"] for row in csv.DictReader(io.StringIO(exported.text))} == {
         f"large-{i:05}" for i in range(1, 10_000, 2)
     }
     result = (await client.get(BASE, params={"q": "large-", "filters": json.dumps(filters)})).json()
@@ -506,7 +523,9 @@ def test_row_iterator_preserves_csv_rules_without_reading_ahead():
     consumed = []
 
     more_columns = [
-        name for name in columns(EDITOR) if name not in {"id", "lock_version", "dct_title_s"}
+        name
+        for name in columns(EDITOR, "technical")
+        if name not in {"id", "lock_version", "dct_title_s"}
     ]
     empty_cells = "," * len(more_columns)
 

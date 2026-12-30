@@ -53,13 +53,13 @@ async def test_resource_csv_workflow(page: Page, set_fixture, database_engine, t
             for rid, state in zip(ids, states, strict=True):
                 writer.writerow(
                     {
-                        "id": rid,
-                        "dct_title_s": f"{label} {rid}",
-                        "dct_description_sm": '["Synthetic, temporary import check"]',
-                        "dct_language_sm": '["eng"]',
-                        "dct_accessRights_s": "Public",
-                        "gbl_resourceClass_sm": '["Maps"]',
-                        "b1g_publication_state_s": state,
+                        "ID": rid,
+                        "Title": f"{label} {rid}",
+                        "Description": "Synthetic, temporary import check|Second paragraph",
+                        "Language": "eng",
+                        "Access Rights": "Public",
+                        "Resource Class": "Maps",
+                        "Publication State": state,
                     }
                 )
         return path
@@ -113,6 +113,10 @@ async def test_resource_csv_workflow(page: Page, set_fixture, database_engine, t
     for row, state in zip(rows, CHANGED, strict=True):
         assert row["set_id"] == scope["set_id"]
         assert row["publication_state"] == row["b1g_publication_state_s"] == state
+        assert row["dct_description_sm"] == [
+            "Synthetic, temporary import check",
+            "Second paragraph",
+        ]
         assert row["lock_version"] == 3
 
     # Import a link without unpublishing the Resource or filling optional metadata.

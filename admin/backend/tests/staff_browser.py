@@ -37,15 +37,15 @@ async def export(page, name, ids, expected):
     with path.open(encoding="utf-8-sig", newline="") as file:
         rows = list(csv.DictReader(file))
     for row in rows:
-        record = expected[row["id"]]
-        assert row["dct_title_s"] == record["dct_title_s"]
-        assert row["b1g_code_s"] == record["b1g_code_s"]
-        assert row["set_id"] == (record["set_id"] or "")
+        record = expected[row["ID"]]
+        assert row["Title"] == record["dct_title_s"]
+        assert row["Code"] == record["b1g_code_s"]
+        assert row["Set ID"] == (record["set_id"] or "")
         assert "lock_version" not in row
-        assert row["b1g_publication_state_s"] == record["publication_state"]
-        assert json.loads(row["dct_subject_sm"]) == record["dct_subject_sm"]
-    assert sorted(r["id"] for r in rows) == sorted(ids)
-    return {r["id"]: r for r in rows}
+        assert row["Publication State"] == record["publication_state"]
+        assert row["Subject"] == "|".join(record["dct_subject_sm"])
+    assert sorted(r["ID"] for r in rows) == sorted(ids)
+    return {r["ID"]: r for r in rows}
 
 
 async def publish(page, rng, scope, ids, expected):
@@ -169,13 +169,13 @@ async def test_staff_round_trip(page, set_fixture, database_engine, tmp_path, se
     # A targeted upload needs only the ID and the intended changes.
     rid = selections["one"][0]
     destination = "north" if expected[rid]["set_id"] == "south" else "south"
-    edits = {"dct_title_s": f"Revised, Québec {rid}", "set_id": destination}
+    edits = {"Title": f"Revised, Québec {rid}", "Set ID": destination}
     fresh = await export(page, "Export filtered CSV", ids, expected)
-    status = await preview(page, tmp_path / "changes.csv", {"id": rid, **edits})
+    status = await preview(page, tmp_path / "changes.csv", {"ID": rid, **edits})
     await expect(status).to_have_text("1 records ready. update 1")
     await page.get_by_role("button", name="Apply 1 ready row and move 1 Resource").click()
     await expect(status).to_have_text("1 records applied. updated 1")
-    expected[rid].update(set_id=destination, dct_title_s=edits["dct_title_s"])
+    expected[rid].update(set_id=destination, dct_title_s=edits["Title"])
     expected[rid]["lock_version"] += 1
     await verify(database_engine, expected)
     await search(page, size)

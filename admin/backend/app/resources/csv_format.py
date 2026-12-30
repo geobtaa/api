@@ -3,10 +3,16 @@
 Code and Publication State are editable. Other legacy administration stays in evidence.
 """
 
+import csv
+import json
 import re
 from datetime import datetime
+from typing import Literal
 
 from app.resources.profile import LABELS as PROFILE_LABELS
+
+Format = Literal["labels", "technical", "geomg"]
+ENCODINGS = {"labels": "geomg-v2", "geomg": "geomg-v1", "technical": "apostrophe-v1"}
 
 PRIMARY = {
     "Title": "dct_title_s",
@@ -36,7 +42,6 @@ PRIMARY = {
     "GeoNames": "b1g_geonames_sm",
     "Coordinate Reference System": "b1g_dct_conformsTo_sm",
     "Spatial Resolution in Meters": "b1g_dcat_spatialResolutionInMeters_sm",
-    "Spatial Resolution as Text": "b1g_geodcat_spatialResolutionAsText_sm",
     "Georeferenced": "gbl_georeferenced_b",
     "Provenance": "b1g_dct_provenance_sm",
     "Format": "dct_format_s",
@@ -126,6 +131,43 @@ LEGACY_PUBLICATION_FIELDS = {
 ESCAPED_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n", "'")
 
 
+def list_cell(value, name, heading, encoding, kind):
+    """Read standard pipe lists and preserve older files' per-column formats."""
+    technical = heading not in ALIASES and name != "gbl_dateRange_drsim"
+    legacy_array = value.startswith("[") and (
+        encoding == ENCODINGS["geomg"] or heading == "gbl_dateRange_drsim"
+    )
+    if name == "distributions" or technical or legacy_array:
+        parsed = json.loads(value)
+        if not isinstance(parsed, list):
+            raise ValueError("use a JSON array")
+        return parsed
+
+    parts = pipe_values(value, marked=encoding == ENCODINGS["labels"])
+    if kind == "integer_list":
+        try:
+            return [int(part) for part in parts]
+        except ValueError:
+            raise ValueError("Use whole numbers separated by |, such as 1898|1899.") from None
+    return parts
+
+
+def pipe_values(value, *, marked):
+    """Marked exports quote individual values containing literal pipes or line breaks."""
+    if marked:
+        if value == r"\0":
+            return []
+        if value.startswith('"'):
+            try:
+                return next(csv.reader([value], delimiter="|", strict=True))
+            except csv.Error:
+                raise ValueError("Check the quotes around pipe-separated values.") from None
+    parts = value.split("|")
+    if any(not part.strip() for part in parts):
+        raise ValueError("Remove empty values between pipes.")
+    return parts
+
+
 def decode_cell(value):
     if len(value) >= 2 and value[0] == "'" and value[1] in ESCAPED_PREFIXES:
         return value[1:]
@@ -194,6 +236,9 @@ def crosswalk(columns):
         name = field_name(label)
         rule = rules.get(name, "Editable metadata. A blank cell clears the value on update")
         yield label, name, rule
+        if (alias := LABELS.get(name)) and alias != label:
+            yield alias, name, f"Legacy heading for {label}"
+    yield "Distributions", "distributions", rules["distributions"]
     yield "B1G Language", "b1g_language_sm", "Derived from Language. Legacy input ignored."
     for label in sorted(EVIDENCE):
         yield (

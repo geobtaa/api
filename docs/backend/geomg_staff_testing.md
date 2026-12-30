@@ -180,14 +180,16 @@ schema journey in `tests/staff_browser.py` when the reference changes.
 - A Set editor needs Set update and Source use permissions to change the
   parent. Resources in that Set immediately use the new parent. Removing a
   Set preserves the current Source. For standalone Resources, use the
-  Source picker or a CSV with `id,source_id`. Use `(none)` to remove the
+  Source picker or a CSV with `ID,Source ID`. Use `(none)` to remove the
   Source. An explicit Source must match a supplied Set.
-- Standard CSV uses technical names. The final column supports reversible
-  formula escaping. Lists use JSON arrays except
-  for pipe-separated year ranges. Omitted columns preserve fields. Blank
+- Check the template, filtered export and selected export for field labels
+  such as **Title** and **Resource Class**. Verify that `Maps|Datasets` and
+  `1898|1899` each import as two values. Keep **CSV Encoding** and reimport
+  an unchanged export. The preview should show no changes.
+  Omitted columns preserve fields. Blank
   editable metadata cells clear existing values. A blank association cell
   keeps the current assignment. Select the destination Set when creating
-  new managed records. The legacy GEOMG export retains readable headings.
+  new managed records. Older technical exports still import.
 - Import Distributions through the separate distribution workflow. In the
   Distributions group, Access Links CSV uses `institution_code,access_url`
   for one Resource at a time. Review replacement rows and save the edit.

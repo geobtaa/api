@@ -16,6 +16,7 @@ type Attribute = {
   guidance: string | null;
   choices: string[];
   csv_heading: string | null;
+  legacy_csv_heading: string | null;
   csv_example: string | null;
   required_to_publish: boolean;
   ogm_warning: boolean;
@@ -99,15 +100,18 @@ function Field({
             <dd>
               {field.csv_heading ? (
                 <>
-                  Standard heading <code>{field.name}</code>
+                  Standard heading <strong>{field.csv_heading}</strong>
                   {field.multiple && (
                     <div>
                       Example cell <code>{field.csv_example}</code>
                     </div>
                   )}
-                  <div>
-                    GEOMG heading <strong>{field.csv_heading}</strong>
-                  </div>
+                  {field.legacy_csv_heading &&
+                    field.legacy_csv_heading !== field.csv_heading && (
+                      <div>
+                        Also accepts <strong>{field.legacy_csv_heading}</strong>
+                      </div>
+                    )}
                 </>
               ) : (
                 'Excluded from the standard Resource CSV'
@@ -159,6 +163,7 @@ function Guide({ attributes, distribution_types }: Schema) {
       field.name,
       field.description,
       field.csv_heading,
+      field.legacy_csv_heading,
       field.guidance,
       field.section,
       field.example,
