@@ -172,7 +172,9 @@ The endpoint uses the current CSV mappings and controlled vocabularies and
 does not query catalog records. Run `tests/test_api_contracts.py` and the
 schema journey in `tests/staff_browser.py` when the reference changes.
 
-- A new manual draft can generate its ID. CSV uses explicit IDs for matching.
+- When GEOMG generates a Source, Set or Resource ID, expect a 12-character
+  NanoID using letters and digits except `1lI0Oouv5Ss`. GEOMG retries collisions
+  for generated IDs. Existing IDs and IDs supplied for CSV matching stay unchanged.
   A blank title stays empty. Check [Title and Resource Class](geomg_publication.md#required-metadata)
   before publishing.
   Missing OGM fields appear as export warnings. A legacy published record

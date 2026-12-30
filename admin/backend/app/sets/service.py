@@ -7,10 +7,10 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import func, insert, or_, select, true, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.exc import IntegrityError
 
 from app.activity import activity
 from app.auth import Actor
+from app.catalog_ids import insert_catalog_record
 from app.domain import DomainError
 from app.identity.actors import actor_identity
 from app.resources.models import resources
@@ -286,19 +286,16 @@ async def mutate(
             await require_catalog(connection, payload["workflow_catalog_id"])
         if previous is None:
             changed_fields = set(payload) - {"set_id"}
-            set_id = command.set_id
-            try:
-                await connection.execute(
-                    insert(sets).values(
-                        **command.model_dump(),
-                        created_by_actor_id=actor_id,
-                        updated_by_actor_id=actor_id,
-                    )
-                )
-            except IntegrityError as exc:
-                if getattr(exc.orig, "sqlstate", None) == "23505":
-                    raise SetError(409, "duplicate_set_id", "Set ID already exists") from exc
-                raise
+            set_id = await insert_catalog_record(
+                connection,
+                sets.c.set_id,
+                generated="set_id" not in payload,
+                **command.model_dump(),
+                created_by_actor_id=actor_id,
+                updated_by_actor_id=actor_id,
+            )
+            if set_id is None:
+                raise SetError(409, "duplicate_set_id", "Set ID already exists")
         else:
             if previous.status == "retired":
                 raise SetError(409, "retired", "Restore this Set before editing")

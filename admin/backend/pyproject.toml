@@ -10,6 +10,7 @@ dependencies = [
     "boto3>=1.44.19",
     "fastapi==0.141.1",
     "greenlet==3.5.5",
+    "nanoid>=2.0.0",
     "pillow>=13.0.0",
     "pydantic==2.13.4",
     "python-dotenv==1.2.3",
