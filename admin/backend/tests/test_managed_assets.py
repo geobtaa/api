@@ -173,6 +173,35 @@ async def test_inbox_manifest_retry_and_same_name_download(
     response = await client.get(public, follow_redirects=False)
     assert response.status_code == 307
     assert requests.get(response.headers["location"], timeout=5).content == north
+    origin = {"Origin": "https://web.geolibre.app"}
+    reader = public + ".pmtiles"
+    preflight = {
+        **origin,
+        "Access-Control-Request-Method": "GET",
+        "Access-Control-Request-Headers": "Range",
+    }
+    assert (await client.options(reader, headers=preflight)).status_code == 200
+    assert (await client.options(BASE, headers=preflight)).status_code == 400
+    head = await client.head(reader, headers=origin)
+    assert head.status_code == 200
+    assert head.headers["content-length"] == str(len(north))
+    assert not head.content
+    for suffix in [".geojson", ".tif", ".parquet", ".pmtiles"]:
+        data = await client.get(public + suffix, headers=origin)
+        assert data.status_code == 200
+        assert data.content == north
+        assert data.headers["access-control-allow-origin"] == origin["Origin"]
+        assert "access-control-allow-credentials" not in data.headers
+    cross = await client.get(
+        reader, headers={**origin, "Range": "bytes=1-4"}, follow_redirects=True
+    )
+    assert cross.status_code == 206
+    assert cross.content == north[1:5]
+    assert [r.status_code for r in cross.history] == [307]
+    for leg in [*cross.history, cross]:
+        assert leg.headers["access-control-allow-origin"] == origin["Origin"]
+        assert "Content-Range" in leg.headers["access-control-expose-headers"]
+    assert (await client.get(public + ".html", headers=origin)).status_code == 422
     for interval, start, end in [
         ("0-16383", 0, len(north)),
         ("1-4", 1, 5),
@@ -207,6 +236,8 @@ async def test_inbox_manifest_retry_and_same_name_download(
     assert (await client.get(public)).status_code == 404
     assert (await client.get(public, headers={"Range": "bytes=0-1"})).status_code == 404
     assert (await client.get(target)).status_code == 404
+    assert (await client.get(reader, headers=origin)).status_code == 404
+    assert (await client.head(reader, headers=origin)).status_code == 404
     async with database_engine.begin() as conn:
         await conn.execute(update(resources).values(dct_accessRights_s="Public"))
     actors[0] = replace(actors[0], permissions=actors[0].permissions | {"resources:edit-published"})
@@ -217,6 +248,8 @@ async def test_inbox_manifest_retry_and_same_name_download(
     assert (await client.get(public)).status_code == 404
     assert (await client.get(public, headers={"Range": "bytes=0-1"})).status_code == 404
     assert (await client.get(target)).status_code == 404
+    assert (await client.get(reader, headers=origin)).status_code == 404
+    assert (await client.head(reader, headers=origin)).status_code == 404
     await cleanup.purge_removed(database_engine, 1)
     assert requests.get(north_url, timeout=5).content == north
     await cleanup.purge_removed(database_engine, 0)
