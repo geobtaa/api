@@ -17,6 +17,16 @@ import editorContract from './editor.contract.fixture.json';
 import { ResourceDetail, ResourceList } from './ResourcePages';
 
 vi.mock('ogm-viewer', () => ({}));
+// The editor test checks unsaved state, independent of the map library's load time.
+vi.mock('./viewerRecord', () => ({
+  preparePreview: () => ({ choices: [], record: () => ({}) }),
+}));
+customElements.define(
+  'ogm-viewer',
+  class extends HTMLElement {
+    async loadRecord() {}
+  }
+);
 
 const resource = {
   id: 'map/1',
@@ -175,6 +185,8 @@ it('opens standalone metadata and offers first assignment to authorized staff', 
 });
 it('keeps unsaved edits and the active metadata tab when inspecting the saved Resource', async () => {
   const fetch = vi.fn(async (url: string) => {
+    if (url.includes('/metadata?'))
+      return ok({ ...record, gbl_mdVersion_s: 'Aardvark' });
     if (url.includes('/admin/assets?')) return ok({ items: [], total: 0 });
     if (url.includes('/contracts/resources'))
       return ok({ ...editorContract, can_update: true });
@@ -204,7 +216,8 @@ it('keeps unsaved edits and the active metadata tab when inspecting the saved Re
   fireEvent.click(screen.getByRole('tab', { name: 'Description' }));
   expect(screen.getByDisplayValue('Unsaved title')).toBeVisible();
   expect(screen.getByText('Unsaved changes')).toBeVisible();
-  expect(fetch).not.toHaveBeenCalled();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls[0][0]).toContain('/metadata?version=1');
 });
 
 it('reports a missing or inaccessible Resource', async () => {
