@@ -20,6 +20,7 @@ from app.resources.association_models import (
     resource_licensed_accesses,
 )
 from app.resources.models import distributions, evidence, imports, resources
+from app.resources.profile import derivation_flags
 from app.resources.projection import queue_projections
 from app.resources.service import authorize_import, digest
 from app.resources.validation import VOCABULARY, normalize
@@ -308,6 +309,7 @@ async def commit(engine, actor, command, key, version):
             resource_rows.append(
                 dict(
                     values,
+                    **derivation_flags(values, record),
                     set_id=command.set_id,
                     created_by_actor_id=actor_id,
                     publication_state="draft",

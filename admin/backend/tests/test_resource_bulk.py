@@ -423,3 +423,27 @@ async def test_quality_warnings_are_grouped_and_do_not_block_bulk_edits(api, dat
     assert (await apply(client, path)).status_code == 200
     async with database_engine.connect() as conn:
         assert list(await conn.scalars(select(resources.c.dct_issued_s))) == ["Spring"] * 3
+
+
+async def test_bulk_revert_restores_automatic_calculation(api, database_engine):
+    client, _ = api
+    payload = await start(api, database_engine, count=1)
+
+    async def change(values):
+        path = await preview(client, {**payload, "values": values})
+        changes = (await client.get(path)).json()["items"][0]["changes"]
+        assert not {"index_year_derived", "centroid_derived"}.intersection(changes)
+        assert (await apply(client, path)).status_code == 200
+        fresh = await client.post(SELECT, json={}, headers=headers())
+        payload["selection_id"] = fresh.json()["selection_id"]
+        return path, changes
+
+    await change({"gbl_dateRange_drsim": ["2001-2002"], "dcat_bbox": "1,2,3,4"})
+    path, _ = await change({"gbl_indexYear_im": [1950], "dcat_centroid": "46,-93"})
+    undo = (await client.post(path + "/reversions", headers=headers())).json()
+    assert (await apply(client, BASE + "/" + undo["id"])).status_code == 200
+    fresh = await client.post(SELECT, json={}, headers=headers())
+    payload["selection_id"] = fresh.json()["selection_id"]
+    _, changes = await change({"gbl_dateRange_drsim": ["2010-2011"], "dcat_bbox": "2,3,4,5"})
+    assert changes["gbl_indexYear_im"] == {"before": [2001, 2002], "after": [2010, 2011]}
+    assert changes["dcat_centroid"] == {"before": "3,2", "after": "4,3"}

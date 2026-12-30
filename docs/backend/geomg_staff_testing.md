@@ -203,25 +203,30 @@ The editor opens on Description and keeps association and publication
 commands available across groups. System dates and language labels are
 read-only. Creation defaults do not repair older records.
 
-- Use letters, digits, hyphens and underscores for new IDs. The manual form
-  enforces this rule. CSV preview can accept spaces or slashes even for new
-  IDs. Preserve existing IDs when updating historical records.
-- The publication menu offers Draft, Published and Unpublished. For
-  compatibility, [Resource CSV](geomg_publication.md#update-metadata-by-csv)
-  also accepts `retired`.
-- Review Index Year after changing Date Range and Centroid after changing
-  Bounding Box. Existing values take precedence even when GEOMG originally
-  calculated them. Supply the corrected values if necessary.
+- Search for a managing Set by title or ID on the new Resource form. Check
+  that the selected Set stays selected while you filter the list.
+- Use letters, digits, hyphens and underscores for new IDs in the form and
+  CSV. Keep historical IDs verbatim on update.
+- Try Draft, Published and Unpublished in [Resource CSV](geomg_publication.md#update-metadata-by-csv).
+  A new transition to retired must fail. An existing retired row can retain
+  its state or return to Draft.
+- Change Date Range and Bounding Box twice, then clear them. Confirm that
+  calculated Index Year and Centroid follow both edits and clear with the
+  source. Repeat with manual values and check they survive. Values saved
+  before GEOMG tracked their origin are treated as manual. Bulk undo
+  restores both the old values and whether GEOMG calculated them.
 - OGM preview converts a single `1900-1910` range to `[1900 TO 1910]`.
   Multiple ranges keep their stored strings pending the
   [mapping decision in #651](https://github.com/geobtaa/api/issues/651).
 - Check the OGM preview separately from the editing controls. Distributions
   become a JSON-encoded string in `dct_references_s`. Access Links appear
   as an object mapping institution codes to URLs in `b1g_access_s`.
-- Check Creator ID and GeoNames hostnames, B1G Image URLs and Date Issued
-  even when no warning appears. For example, an ISO week date can pass
-  validation even though the profile calls for `YYYY`, `YYYY-MM` or
-  `YYYY-MM-DD`.
+- Verify that a wrong FAST or GeoNames hostname, an HTTPS image URL without
+  a host or a week date in Date Issued produces a warning and preserves the
+  original text. Enter either Luiseño or Luiseno and check that the saved
+  code is `lui` and Language String shows Luiseño.
+- Compare the digits and coordinate order in a high-precision Bounding Box
+  and the exported OGM envelope.
 
 Suggestions use a bounded sample of visible catalog values.
 Mediators use the participating libraries from the

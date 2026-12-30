@@ -34,7 +34,7 @@ async def test_primary_import_evidence_and_copy_roundtrip(api):
             "Admin Note",
         ],
         [
-            "primary/example",
+            "primary-example",
             'Synthetic, quoted "map"',
             "First paragraph\ncontinued|Second",
             "Maps|Datasets",
@@ -51,14 +51,14 @@ async def test_primary_import_evidence_and_copy_roundtrip(api):
     assert any("Admin Note" in item for item in plan["items"][0]["warnings"])
     response = await client.post(BASE + "/csv/import", headers=headers(uuid4()), json=body)
     assert response.status_code == 200, response.text
-    saved = (await client.get(BASE + "/" + encode_id("primary/example"), params={})).json()
+    saved = (await client.get(BASE + "/" + encode_id("primary-example"), params={})).json()
     assert saved["metadata"]["b1g_dct_provenance_sm"] == ["Source statement"]
     assert saved["source_record"]["geomg_v1_source"]["Harvest Workflow"] == "legacy-workflow"
     assert saved["source_record"]["publication_state"] == "draft"
     assert saved["publication_state"] == "draft"
     exported = await client.get(BASE + "/csv/export", params={"format": "geomg"})
     rows = list(csv.DictReader(io.StringIO(exported.text)))
-    row = next(row for row in rows if row["ID"] == "primary/example")
+    row = next(row for row in rows if row["ID"] == "primary-example")
     assert row["Publication State"] == "draft"
     assert list(row)[:3] == ["Title", "Alternative Title", "Description"]
     assert row["Resource Class"] == "Maps|Datasets"

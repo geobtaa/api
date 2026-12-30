@@ -32,6 +32,8 @@ resources = Table(
     "resources",
     metadata,
     Column("id", String, primary_key=True),
+    Column("index_year_derived", Boolean, nullable=False, server_default=false()),
+    Column("centroid_derived", Boolean, nullable=False, server_default=false()),
     Column("dct_title_s", String),
     Column("dct_alternative_sm", ARRAY(String)),
     Column("dct_description_sm", ARRAY(Text)),

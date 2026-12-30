@@ -85,7 +85,14 @@ updates to that Set, including moves into it, and assigns new Resources to it.
 For a targeted update, include **ID** and just the columns you want to edit.
 Omitted columns keep existing values. A blank editable
 metadata cell clears its value, and a blank **Distributions** cell removes
-all links. A new draft needs an ID.
+all links. New IDs must use letters, digits, hyphens and underscores.
+Keep historical IDs exactly as exported, including spaces or slashes.
+
+When you edit Date Range or Bounding Box, GEOMG refreshes the Index Year
+or Centroid it calculated. This also works when a full export includes
+the previous calculated values. Change those cells to supply your own
+values instead. Clearing a source field removes its calculated value.
+Manual overrides and older values of unknown origin stay in place.
 
 Review the proposed changes before applying them. An older spreadsheet can
 overwrite edits made since export, even if a cell still contains its original
@@ -105,7 +112,7 @@ include deleting Resources or managing staff accounts.
 
 Matching IDs update existing Resources in place. Set **Publication State**
 (`publication_state` or `b1g_publication_state_s`) to `draft`, `published`,
-`unpublished` or `retired`. A blank or omitted state keeps the current state
+or `unpublished`. A blank or omitted state keeps the current state
 for existing IDs and creates drafts for new IDs.
 
 State changes require `resources:edit-published`. Existing standalone
@@ -113,9 +120,10 @@ Resources can change state. When importing a new Resource without a Set,
 create it as a draft first.
 Publishing checks the metadata after applying the row's edits. Keep required
 fields populated when editing a published Resource. You can unpublish and
-remove a required value in the same row. Retiring a Resource removes it from
-public search and direct access. CSV can also return a retired Resource to
-another state. For a retired Set, change only the publication state.
+remove a required value in the same row. CSV cannot retire a Resource.
+For an existing retired record, keep the exported state or set it to
+`draft` to restore it. Publish separately. For a retired Set, change only
+the publication state.
 To update Resources retained after Set deletion, choose **All accessible Resources**.
 
 Only ready rows are applied. Check the row report for blocked IDs before
@@ -207,7 +215,7 @@ make -C admin e2e
 The GEOMG Admin **Resource CSV end-to-end** CI job runs these tests.
 Playwright opens the built admin in Chromium, signs in with a temporary
 account, downloads the template and uploads four Resources. It checks
-metadata updates with blank states, transitions across all four states,
+metadata updates with blank states, transitions among the three publication states,
 unchanged reimports and duplicate IDs. It imports a Distribution for a published
 Resource with blank optional fields and verifies the catalog and database
 before deleting the test records through Bulk Actions. A second case exports

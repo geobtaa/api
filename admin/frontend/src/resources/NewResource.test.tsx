@@ -31,9 +31,10 @@ function open(path: string, canCreate = true, failFirst = false) {
     }
     if (url.includes('/sets?'))
       return ok({
-        total: 2,
+        total: 3,
         items: [
           { set_id: 'maps', title: 'County Maps', status: 'active' },
+          { set_id: 'lakes-id', title: 'Hydrology', status: 'active' },
           { set_id: 'old', title: 'Retired maps', status: 'retired' },
         ],
       });
@@ -142,4 +143,25 @@ it('hides creation for a read-only user and explains a direct visit', async () =
   expect(
     screen.queryByRole('button', { name: 'Create draft' })
   ).not.toBeInTheDocument();
+});
+
+it('filters eligible Sets by title or ID without changing the current selection', async () => {
+  const { writes } = open('/resources/new');
+  const search = await screen.findByRole('searchbox', { name: 'Find a Set' });
+  await screen.findByRole('option', { name: 'County Maps (maps)' });
+  fireEvent.change(search, { target: { value: 'LAKES-ID' } });
+  expect(
+    screen.queryByRole('option', { name: 'County Maps (maps)' })
+  ).toBeNull();
+  const select = screen.getByLabelText('Managing Set (optional)');
+  fireEvent.change(select, { target: { value: 'lakes-id' } });
+  fireEvent.change(search, { target: { value: 'County' } });
+  expect(
+    screen.getByRole('option', { name: 'County Maps (maps)' })
+  ).toBeVisible();
+  fireEvent.change(search, { target: { value: 'retired' } });
+  expect(screen.getByText('No matching Sets.')).toBeVisible();
+  expect(select).toHaveValue('lakes-id');
+  fireEvent.keyDown(search, { key: 'Enter' });
+  expect(writes).toHaveLength(0);
 });

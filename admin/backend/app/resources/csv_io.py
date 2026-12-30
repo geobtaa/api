@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+import re
 import sys
 from collections import Counter, defaultdict
 from itertools import chain
@@ -19,10 +20,15 @@ from app.domain import DomainError
 from app.identity.actors import actor_identity
 from app.resources import csv_format, distribution_csv, editor, service, source_membership
 from app.resources.models import distributions, evidence, imports, resources
-from app.resources.profile import EDITABLE, PROFILE, stored_value
+from app.resources.profile import DERIVED_FLAGS, EDITABLE, PROFILE, derivation_flags, stored_value
 from app.resources.projection import queue_projections
 from app.resources.relationships import warn_unresolved
-from app.resources.schemas import DistributionEdit, PublicationState, ResourceUpdate
+from app.resources.schemas import (
+    RESOURCE_ID_PATTERN,
+    DistributionEdit,
+    PublicationState,
+    ResourceUpdate,
+)
 from app.resources.search import resource_visible
 from app.resources.validation import TYPES, normalize
 from app.sets import membership
@@ -32,7 +38,7 @@ from app.sets.service import authorize as authorize_sets
 from app.sets.service import get_set, set_scope, visible
 from app.sources.models import sources as source_table
 
-# CSV exchange also supports the legacy state stored in the catalog.
+# Existing retired rows can be read back from an export, never newly retired.
 CSV_STATES = (*get_args(PublicationState), "retired")
 # Set ID sentinel that makes an existing Resource standalone. A blank Set ID keeps the
 # current Set. Parentheses are not valid in Set IDs, so this never names a real Set.
@@ -148,13 +154,15 @@ def parse_rows(source, command, actor, *, saved_upload=False):
             if command.mode in {"update", "upsert"}:
                 row["blank_fields"] = [name for name in blank_candidates if raw[name] == ""]
             row["resource_id"] = raw.get("id", "")
+            if saved_upload:
+                row["historical_upload"] = True
             # Historical intake files stored this column as evidence, never as a request to publish.
             if saved_upload and raw.get("publication_state"):
                 row["legacy_source"]["Publication State"] = raw["publication_state"]
             elif state := raw.get("publication_state", "").strip().lower():
                 if state not in CSV_STATES:
                     row["errors"].append(
-                        "Publication State must be draft, published, unpublished or retired."
+                        "Publication State must be draft, published or unpublished."
                     )
                 else:
                     row["publication_state"] = state
@@ -478,6 +486,19 @@ async def plan_rows(connection, actor, command, rows):
             command.mode == "upsert" and row["resource_id"] not in occupied
         )
         change_source = False
+        if (
+            creating
+            and row["resource_id"] not in occupied
+            and not row.pop("historical_upload", False)
+            and not re.fullmatch(RESOURCE_ID_PATTERN, row["resource_id"])
+        ):
+            row["errors"].append(
+                "Use letters, digits, hyphens and underscores for new Resource IDs."
+            )
+        if row.get("publication_state") == "retired" and (
+            creating or not target or target["publication_state"] != "retired"
+        ):
+            row["errors"].append("Publication State must be draft, published or unpublished.")
         if creating and not scope:
             if row.get("source_id") and row["source_id"] not in available:
                 row["errors"].append("Choose an accessible Source")
@@ -605,6 +626,12 @@ async def plan_rows(connection, actor, command, rows):
                     )
                 current = target["publication_state"]
                 state = row.get("publication_state", current)
+                if current == "retired" and state not in ("retired", "draft"):
+                    raise ValueError("Restore the retired Resource to draft before publishing.")
+                # A full CSV export echoes calculated values. Only changed cells override them.
+                for name, flag in DERIVED_FLAGS.items():
+                    if target[flag] and row["values"].get(name) == target[name]:
+                        row["values"].pop(name, None)
                 effective = target
                 if destination:
                     effective = {
@@ -946,6 +973,7 @@ async def apply_rows(
                 records.append(
                     {
                         **values,
+                        **derivation_flags(values, record),
                         "set_id": command.set_id,
                         **(
                             {"standalone_source_id": row["source_id"]}
@@ -987,6 +1015,7 @@ async def apply_rows(
                     for name, change in row["changes"].items()
                     if name not in {"distributions", "source_id"}
                 }
+                values.update(derivation_flags(values, row["values"]))
                 if "set_id" in values:
                     values["standalone_source_id"] = (
                         None if values["set_id"] else row["destination_source_id"]
