@@ -224,7 +224,7 @@ async def edit(
     Null clears endpoint_url or workflow_catalog_id. Empty strings clear optional text.
     An empty array clears tags. Omitted fields are preserved.
     Retry the identical request and Idempotency-Key after an uncertain result.
-    State changes use PUT /{set_id}/state; retired Sets cannot be edited.
+    Editing metadata leaves retired Sets retired. Use PUT /{set_id}/state for transitions.
     """
     return await service.mutate(
         database, actor, command, key, request.app.state.settings.app_version, set_id
