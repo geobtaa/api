@@ -7,6 +7,9 @@
 
 /* Primitive document defaults. Components and page layouts use Tailwind utilities. */
 @layer base {
+  html:has(dialog.resource-preview[open]) {
+    overflow: hidden;
+  }
   body {
     @apply min-h-screen bg-surface-muted font-sans text-text-primary antialiased;
   }

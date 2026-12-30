@@ -16,6 +16,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import editorContract from './editor.contract.fixture.json';
 import { ResourceDetail, ResourceList } from './ResourcePages';
 
+vi.mock('ogm-viewer', () => ({}));
+
 const resource = {
   id: 'map/1',
   set_id: 'source-1',
@@ -171,6 +173,40 @@ it('opens standalone metadata and offers first assignment to authorized staff', 
   fireEvent.click(screen.getByText('Import evidence and warnings'));
   expect(screen.getByText('Incomplete source')).toBeVisible();
 });
+it('keeps unsaved edits and the active metadata tab when inspecting the saved Resource', async () => {
+  const fetch = vi.fn(async (url: string) => {
+    if (url.includes('/admin/assets?')) return ok({ items: [], total: 0 });
+    if (url.includes('/contracts/resources'))
+      return ok({ ...editorContract, can_update: true });
+    return ok({ ...resource, editable: true });
+  });
+  vi.stubGlobal('fetch', fetch);
+  render(
+    <RouterProvider
+      router={createMemoryRouter(
+        [{ path: '/resources/:resourceId', element: <ResourceDetail /> }],
+        { initialEntries: ['/resources/~bWFwLzE'] }
+      )}
+    />
+  );
+  fireEvent.change(await screen.findByDisplayValue('Historic map'), {
+    target: { value: 'Unsaved title' },
+  });
+  const credits = screen.getByRole('tab', { name: 'Credits' });
+  fireEvent.click(credits);
+  fetch.mockClear();
+  fireEvent.click(screen.getByRole('button', { name: 'OGM Viewer' }));
+  expect(
+    await screen.findByLabelText('Saved Resource OGM viewer')
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+  expect(credits).toHaveAttribute('aria-selected', 'true');
+  fireEvent.click(screen.getByRole('tab', { name: 'Description' }));
+  expect(screen.getByDisplayValue('Unsaved title')).toBeVisible();
+  expect(screen.getByText('Unsaved changes')).toBeVisible();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 it('reports a missing or inaccessible Resource', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 404 }));
   render(

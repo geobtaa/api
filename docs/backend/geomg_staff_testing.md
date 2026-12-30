@@ -234,6 +234,10 @@ read-only. Creation defaults do not repair older records.
 - OGM preview converts a single `1900-1910` range to `[1900 TO 1910]`.
   Multiple ranges keep their stored strings pending the
   [mapping decision in #651](https://github.com/geobtaa/api/issues/651).
+- Edit a field, switch metadata tabs and open **OGM Viewer** in the Resource
+  header. The dialog shows the last saved version. Press **Escape** or choose
+  **Close** and check that the selected tab and unsaved edits are intact.
+  Save the change and reopen the viewer to check the updated record.
 - Check the OGM preview separately from the editing controls. Distributions
   become a JSON-encoded string in `dct_references_s`. Access Links appear
   as an object mapping institution codes to URLs in `b1g_access_s`.

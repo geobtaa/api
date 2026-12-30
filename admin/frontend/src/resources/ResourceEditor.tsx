@@ -491,14 +491,14 @@ function EditorForm({
         </div>
       )}
       <div
-        className="flex gap-1 overflow-x-auto border-b border-border px-3 pt-2"
+        className="flex flex-wrap gap-1 border-b border-border bg-surface-subtle p-2"
         role="tablist"
         aria-label="Resource metadata sections"
       >
         {sections.map((name, index) => (
           <ActionButton
             key={name}
-            className="shrink-0 rounded-t-md border-b-2 border-transparent px-3 py-3 text-sm font-semibold text-text-secondary hover:bg-surface-subtle aria-selected:border-active aria-selected:bg-active-soft aria-selected:text-primary"
+            className="min-h-10 rounded-md px-2.5 py-2 text-sm font-semibold text-primary hover:bg-active-soft aria-selected:bg-primary aria-selected:text-white"
             id={`resource-tab-${index}`}
             role="tab"
             aria-selected={section === name}
