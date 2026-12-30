@@ -61,20 +61,23 @@ async def inventory(
 async def options(actor: Staff, database: Database, resource_id: str | None = None):
     service.scope(actor)
     rollout = service.allowed_sets()
-    allowed = rollout if service.WRITE.issubset(actor.permissions) else set()
-    if actor.set_ids is not None:
+    writable = service.WRITE.issubset(actor.permissions)
+    personal = writable and "*" in rollout
+    allowed = rollout if writable else set()
+    if personal:
+        allowed = actor.set_ids
+    elif actor.set_ids is not None:
         allowed = allowed.intersection(actor.set_ids)
     async with database.connect() as conn:
         result = await conn.execute(
             text("""SELECT set_id,title,deleted_at FROM sets
-            WHERE (deleted_at IS NOT NULL OR status='active')
-            AND set_id=ANY(cast(:allowed AS text[])) ORDER BY title,set_id"""),
-            {"allowed": sorted(allowed)},
+            WHERE :all_sets OR set_id=ANY(cast(:allowed AS text[])) ORDER BY title,set_id"""),
+            {"all_sets": allowed is None, "allowed": sorted(allowed or [])},
         )
         rows = result.mappings().all()
         sets = [row for row in rows if row.deleted_at is None]
         can_attach = False
-        if sets and resource_id is not None:
+        if writable and resource_id is not None:
             try:
                 await service.resource(conn, actor, resource_id)
                 can_attach = True
@@ -83,6 +86,7 @@ async def options(actor: Staff, database: Database, resource_id: str | None = No
                     raise
         return {
             "can_attach": can_attach,
+            "personal_inbox": personal,
             "writes_enabled": bool(rollout),
             "max_upload_bytes": storage.limit(),
             "download_results": "jobs:artifacts:read" in actor.permissions,
@@ -108,7 +112,7 @@ async def begin_upload(cmd: Upload, actor: Staff, database: Database, key: Reque
             set_id = parent["set_id"]
             if cmd.set_id is not None and cmd.set_id != set_id:
                 raise DomainError(422, "invalid_set", "The inbox must match the Resource")
-        elif cmd.set_id is not None:
+        elif cmd.set_id is not None or "*" in service.allowed_sets():
             set_id = cmd.set_id
             await service.write_set(conn, actor, set_id)
         else:
@@ -182,7 +186,7 @@ async def verify_upload(
     async with database.begin() as conn:
         subject = await actor_identity(conn, actor)
         upload = await verification.reservation(conn, subject, key)
-        await service.write_set(conn, actor, upload["set_id"])
+        service.authorize(actor, upload["set_id"])
         if upload["asset_id"]:
             return service.exposed(await service.get(conn, actor, key))
         if error := upload["verification_error"]:
@@ -292,7 +296,7 @@ async def published_file(version_id: UUID, database: Database):
             await conn.execute(
                 text("""SELECT v.object_key,v.filename FROM asset_versions v JOIN managed_assets a
             USING(asset_id) JOIN resources r ON r.id=a.resource_id WHERE v.version_id=:id
-            AND NOT a.removed AND r.publication_state='published'
+            AND NOT a.removed AND r.deleted_at IS NULL AND r.publication_state='published'
                 AND NOT coalesce(r.gbl_suppressed_b,false)
             AND lower(r."dct_accessRights_s")='public' AND v.integrity='verified'"""),
                 {"id": version_id},

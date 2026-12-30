@@ -66,7 +66,9 @@ export function Uploads({
   const picker = useRef<HTMLInputElement>(null);
   const dragDepth = useRef(0);
   const [dragging, setDragging] = useState(false);
-  const [sid, setSid] = useState(options.sets[0]?.set_id ?? '');
+  const [sid, setSid] = useState(
+    options.personal_inbox ? '' : (options.sets[0]?.set_id ?? '')
+  );
   const [kind, setKind] = useState('download');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
@@ -101,7 +103,7 @@ export function Uploads({
           '/uploads',
           {
             filename: file.name,
-            ...(rid ? { resource_id: rid } : { set_id: sid }),
+            ...(rid ? { resource_id: rid } : { set_id: sid || null }),
             byte_count: file.size,
             sha256: sum,
           },
@@ -166,12 +168,15 @@ export function Uploads({
           <p className="asset-upload-destination">
             {rid
               ? 'Files will be attached to this Resource.'
-              : 'Files go to your private inbox. You can attach them to a Resource later.'}
+              : sid && options.personal_inbox
+                ? 'Staff with access to the selected Set can see these files.'
+                : 'Files go to your private inbox. You can attach them to a Resource later.'}
           </p>
-          {!rid && options.sets.length > 1 && (
+          {!rid && options.sets.length > (options.personal_inbox ? 0 : 1) && (
             <label className={ui.field}>
               Private inbox
               <select value={sid} onChange={(e) => setSid(e.target.value)}>
+                {options.personal_inbox && <option value="">My inbox</option>}
                 {options.sets.map((s) => (
                   <option key={s.set_id} value={s.set_id}>
                     {s.title}
@@ -292,7 +297,10 @@ export function Uploads({
             </button>
           ) : (
             files.length > 0 && (
-              <button className={ui.primary} disabled={!rid && !sid}>
+              <button
+                className={ui.primary}
+                disabled={!rid && !sid && !options.personal_inbox}
+              >
                 Upload {files.length === 1 ? '1 file' : `${files.length} files`}
               </button>
             )

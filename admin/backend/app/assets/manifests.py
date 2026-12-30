@@ -59,6 +59,8 @@ async def preview(conn, actor, rows):
             row["errors"].append("Unknown or inaccessible inbox file")
         try:
             r = await service.resource(conn, actor, row["resource_id"])
+            if r["set_id"] is None:
+                row["errors"].append("Use Manage to attach a file to a standalone Resource.")
             row.update(set_id=r["set_id"], resource_version=r["lock_version"])
         except DomainError:
             row["errors"].append("Unknown, inaccessible or non-editable Resource")

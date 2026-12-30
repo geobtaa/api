@@ -9,7 +9,7 @@ export type Asset = {
   resource_id: string | null;
   resource_title: string | null;
   resource_thumbnail_url: string | null;
-  set_id: string;
+  set_id: string | null;
   filename: string;
   title: string;
   label: string | null;
@@ -29,6 +29,7 @@ export type Options = {
   max_upload_bytes: number;
   writes_enabled: boolean;
   can_attach: boolean;
+  personal_inbox: boolean;
   deleted_inbox_set_ids: string[];
   sets: { set_id: string; title: string }[];
   types: string[];

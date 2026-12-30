@@ -59,6 +59,7 @@ class Options(BaseModel):
     max_upload_bytes: int
     writes_enabled: bool
     can_attach: bool
+    personal_inbox: bool
     sets: list[SetChoice]
     deleted_inbox_set_ids: list[str]
     types: list[str]

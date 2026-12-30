@@ -271,7 +271,7 @@ async def test_inbox_files_can_leave_deleted_set(api, database_engine, monkeypat
         actors[0], permissions=actors[0].permissions | WRITE | {"resources:edit-published"}
     )
     monkeypatch.setenv("ASSET_WRITE_SETS", "one,two")
-    files = [uuid4(), uuid4()]
+    files = [uuid4(), uuid4(), uuid4()]
     async with database_engine.begin() as conn:
         await conn.execute(update(sets).values(status="active"))
         for aid in files:
@@ -293,16 +293,17 @@ async def test_inbox_files_can_leave_deleted_set(api, database_engine, monkeypat
     assert [item["set_id"] for item in options["sets"]] == ["two"]
     body = dict(title="Map", revision=1)
     file_path = f"{assets}/{files[0]}"
-    for invalid in ({}, {"resource_id": "first/record"}):
-        assert (
-            await client.patch(file_path, headers=headers(), json=body | invalid)
-        ).status_code == 409
+    assert (await client.patch(file_path, headers=headers(), json=body)).status_code == 409
     monkeypatch.setenv("ASSET_WRITE_SETS", "two")
     assert (
         await client.patch(file_path, headers=headers(), json=body | {"remove": True})
     ).status_code == 403
     monkeypatch.setenv("ASSET_WRITE_SETS", "one,two")
-    for aid, action in zip(files, [{"resource_id": "second"}, {"remove": True}], strict=True):
+    for aid, action in zip(
+        files,
+        [{"resource_id": "second"}, {"resource_id": "first/record"}, {"remove": True}],
+        strict=True,
+    ):
         res = await client.patch(f"{assets}/{aid}", headers=headers(), json=body | action)
         assert res.status_code == 200, res.text
     assert (await client.get(assets, params={"inbox": True})).json()["total"] == 0

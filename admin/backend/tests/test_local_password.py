@@ -102,6 +102,7 @@ async def test_alpha_accounts(database_engine, set_api_fixture, local_transport)
         assert "identity:manage" not in actor["permissions"]
         # Routine catalog work belongs to the staff role, not to extra grants.
         assert {
+            "assets:manage",
             "resources:bulk-update",
             "resources:import",
             "resources:associate",

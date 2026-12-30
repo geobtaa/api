@@ -133,7 +133,11 @@ export function AssetsPage() {
         <h1>Assets</h1>
       </header>
       {options &&
-        ((rid ? options.can_attach : options.sets.length > 0) ? (
+        ((
+          rid
+            ? options.can_attach
+            : options.personal_inbox || options.sets.length > 0
+        ) ? (
           <Uploads
             key={rid ?? 'inbox'}
             rid={rid}
@@ -145,8 +149,8 @@ export function AssetsPage() {
             {!options.writes_enabled
               ? 'Asset uploads are disabled on this site.'
               : rid
-                ? 'Uploads are unavailable for this Resource.'
-                : 'Uploads are unavailable for your account here.'}{' '}
+                ? 'Check that this Resource is available and within your upload scope.'
+                : 'No upload inbox is available. Ask an administrator to check your Set access.'}{' '}
             You can browse and open existing files.
           </p>
         ))}
