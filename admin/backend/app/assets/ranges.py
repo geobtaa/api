@@ -4,16 +4,26 @@ import asyncio
 import re
 from urllib.parse import quote
 
-from fastapi.responses import Response, StreamingResponse
+from fastapi import HTTPException
+from fastapi.responses import StreamingResponse
 
 from app.assets import storage
 from app.domain import DomainError
 
 
-def byte_range(header: str, size: int) -> tuple[int, int] | None:
+def byte_range(header: str, size: int) -> tuple[int, int]:
+    invalid = HTTPException(
+        status_code=416,
+        detail="Request a single byte range within the file",
+        headers={
+            "Content-Range": f"bytes */{size}",
+            "Accept-Ranges": "bytes",
+            "Cache-Control": "no-store",
+        },
+    )
     match = re.fullmatch(r"bytes=([0-9]*)-([0-9]*)", header.strip(), re.IGNORECASE)
     if not match or not size:
-        return None
+        raise invalid
     left, right = match.groups()
     try:
         if not left:
@@ -22,18 +32,16 @@ def byte_range(header: str, size: int) -> tuple[int, int] | None:
             start = int(left)
             end = min(int(right), size - 1) if right else size - 1
     except ValueError:
-        return None
-    return (start, end) if start <= end else None
+        raise invalid from None
+    if start > end:
+        raise invalid
+    return start, end
 
 
-async def partial_file(key: str, filename: str, size: int, header: str) -> Response:
+async def partial_file(
+    key: str, filename: str, size: int, start: int, end: int
+) -> StreamingResponse:
     headers = {"Accept-Ranges": "bytes", "Cache-Control": "no-store"}
-    interval = byte_range(header, size)
-    if interval is None:
-        headers["Content-Range"] = f"bytes */{size}"
-        return Response(status_code=416, headers=headers)
-
-    start, end = interval
     store = await asyncio.to_thread(storage.client)
     result = await asyncio.to_thread(
         store.get_object, Bucket=storage.bucket(), Key=key, Range=f"bytes={start}-{end}"

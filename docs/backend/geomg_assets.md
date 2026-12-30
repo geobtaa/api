@@ -57,6 +57,8 @@ Keep storage, scanner, retention and deployment settings in the restricted opera
 The delivery route checks publication, access, suppression, removal and file
 integrity for every request. Ordinary downloads redirect to a signed URL.
 For PMTiles and other random-access formats, send one HTTP byte range per
-request. The route streams the requested bytes directly with status 206,
+request. The stable URL redirects to a same-origin path containing the
+byte offsets. The target repeats access checks and streams the requested
+bytes with status 206,
 `Content-Range` and `Content-Length`. Invalid, unsatisfiable and multipart
 ranges receive status 416 with the file size in `Content-Range`.

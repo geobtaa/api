@@ -279,9 +279,45 @@ async def file(aid: UUID, actor: Staff, database: Database, preview: bool = Fals
     status_code=307,
     response_class=RedirectResponse,
     summary="Download an open published asset",
-    responses={206: {"description": "Requested byte range"}, 416: {"description": "Invalid range"}},
+    responses={416: {"description": "Invalid range"}},
 )
 async def published_file(version_id: UUID, database: Database, request: Request):
+    row = await _published_version(version_id, database)
+    if "range" in request.headers:
+        # Keep the public URL a redirect. A relative target keeps the mount
+        # prefix and the offsets survive even if a browser drops Range.
+        start, end = ranges.byte_range(request.headers["range"], row.byte_count)
+        return RedirectResponse(
+            f"./{version_id}/bytes/{start}-{end}",
+            headers={"Cache-Control": "no-store", "Accept-Ranges": "bytes", "Vary": "Range"},
+        )
+    return RedirectResponse(
+        await asyncio.to_thread(storage.signed_url, row.object_key, False, row.filename),
+        headers={"Cache-Control": "no-store", "Accept-Ranges": "bytes", "Vary": "Range"},
+    )
+
+
+@delivery.get(
+    "/asset-files/{version_id}/bytes/{interval}",
+    status_code=206,
+    response_class=Response,
+    summary="Read a byte range of an open published asset",
+    responses={
+        206: {
+            "content": {
+                "application/octet-stream": {"schema": {"type": "string", "format": "binary"}}
+            }
+        },
+        416: {"description": "Invalid range"},
+    },
+)
+async def published_bytes(version_id: UUID, interval: str, database: Database):
+    row = await _published_version(version_id, database)
+    start, end = ranges.byte_range(f"bytes={interval}", row.byte_count)
+    return await ranges.partial_file(row.object_key, row.filename, row.byte_count, start, end)
+
+
+async def _published_version(version_id: UUID, database: Database):
     async with database.connect() as conn:
         row = (
             await conn.execute(
@@ -296,11 +332,4 @@ async def published_file(version_id: UUID, database: Database, request: Request)
         ).first()
     if not row or not row.object_key:
         raise DomainError(404, "not_found", "File unavailable")
-    if "range" in request.headers:
-        return await ranges.partial_file(
-            row.object_key, row.filename, row.byte_count, request.headers["range"]
-        )
-    return RedirectResponse(
-        await asyncio.to_thread(storage.signed_url, row.object_key, False, row.filename),
-        headers={"Cache-Control": "no-store"},
-    )
+    return row
