@@ -17,6 +17,10 @@ import editorContract from './editor.contract.fixture.json';
 import { ResourceDetail, ResourceList } from './ResourcePages';
 
 vi.mock('ogm-viewer', () => ({}));
+// The editor test checks unsaved state, independent of the map library's load time.
+vi.mock('./viewerRecord', () => ({
+  preparePreview: () => ({ choices: [], record: () => ({}) }),
+}));
 customElements.define(
   'ogm-viewer',
   class extends HTMLElement {
