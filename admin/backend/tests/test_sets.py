@@ -90,7 +90,7 @@ async def test_independent_set_create_edit_search_and_evidence(api, database_eng
     client, _ = api
     item = await create(
         client,
-        admin_notes="Staff secret",
+        set_notes="Staff secret",
         code="M01",
         tags=[" maps ", "maps", "", "a|b"],
         endpoint_url="https://example.org/browse?collection=maps#results",
@@ -108,7 +108,7 @@ async def test_independent_set_create_edit_search_and_evidence(api, database_eng
             "lock_version": 1,
             "code": "M02",
             "tags": ["x"],
-            "admin_notes": "Staff secret",
+            "set_notes": "Staff secret",
         },
     )
     assert edited.status_code == 200, edited.text
@@ -116,7 +116,7 @@ async def test_independent_set_create_edit_search_and_evidence(api, database_eng
     assert (edited.json()["code"], edited.json()["tags"]) == ("M02", ["x"])
     assert edited.json()["created_at"] == item["created_at"]
     assert edited.json()["updated_at"] >= item["updated_at"]
-    assert edited.json()["admin_notes"] == "Staff secret"
+    assert edited.json()["set_notes"] == "Staff secret"
     assert (await client.get(path)).json() == edited.json()
     await create(client, set_id="Synthetic_B-02", title="Updated portal")
     page = (await client.get(BASE, params={"q": "PORTAL", "limit": 1})).json()
@@ -292,7 +292,8 @@ async def test_permissions_independent_of_lifecycle_and_no_public_routes(api, da
         {"last_harvested": None},
         {"code": "x" * 129},
         {"description": None},
-        {"admin_notes": "x" * 10001},
+        {"set_notes": "x" * 10001},
+        {"admin_notes": "Old name"},
         {"description": "x" * 5001},
         {"endpoint_url": "javascript:alert(1)"},
         {"endpoint_url": "file:///tmp/data"},
@@ -316,7 +317,7 @@ async def test_invalid_create_is_not_persisted(api, database_engine, fields):
 async def test_patch_clears_and_request_validation(api):
     client, _ = api
     item = await create(
-        client, set_scope="Description", admin_notes="Note", endpoint_url="https://example.org"
+        client, set_scope="Description", set_notes="Note", endpoint_url="https://example.org"
     )
     path = BASE + "/" + item["set_id"]
     for patch in [
@@ -324,7 +325,7 @@ async def test_patch_clears_and_request_validation(api):
         {"lock_version": 1, "title": None},
         {"lock_version": "1", "title": "X"},
         {"lock_version": 1, "set_id": "new"},
-        {"lock_version": 1, "admin_notes": None},
+        {"lock_version": 1, "set_notes": None},
         *(
             {"lock_version": 1, field: "2025-10-01"}
             for field in (
@@ -341,12 +342,12 @@ async def test_patch_clears_and_request_validation(api):
     result = await client.patch(
         path,
         headers=headers(),
-        json={"lock_version": 1, "endpoint_url": None, "set_scope": "", "admin_notes": ""},
+        json={"lock_version": 1, "endpoint_url": None, "set_scope": "", "set_notes": ""},
     )
     assert result.status_code == 200
     assert result.json()["title"] == item["title"]
     assert result.json()["endpoint_url"] is None
-    assert result.json()["set_scope"] == result.json()["admin_notes"] == ""
+    assert result.json()["set_scope"] == result.json()["set_notes"] == ""
     for params in [{"limit": 501}, {"limit": 0}, {"offset": -1}, {"q": "x" * 201}]:
         assert (await client.get(BASE, params=params)).status_code == 422
     assert (await client.post(BASE, json={"title": "Unsafe"})).status_code == 422

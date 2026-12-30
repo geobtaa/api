@@ -192,7 +192,7 @@ export function SetPage({
                             'Review interval': item.review_interval,
                             'Harvest interval': item.harvest_interval,
                             Tags: item.tags?.join('\n'),
-                            'Staff-only notes': item.admin_notes,
+                            'Set notes': item.set_notes,
                           }).map(([label, value]) => (
                             <div key={label}>
                               <dt>{label}</dt>
@@ -248,7 +248,7 @@ const labels = {
   review_interval: 'Review interval',
   harvest_interval: 'Harvest interval',
   tags: 'Tags',
-  admin_notes: 'Staff-only notes',
+  set_notes: 'Set notes',
 };
 type Fields = Record<Exclude<keyof typeof labels, 'tags'>, string> & {
   tags: string[];
@@ -267,7 +267,7 @@ function fields(item: SetRecord | null): Fields {
     review_interval: item?.review_interval ?? '',
     harvest_interval: item?.harvest_interval ?? '',
     tags: item?.tags ?? [],
-    admin_notes: item?.admin_notes ?? '',
+    set_notes: item?.set_notes ?? '',
   };
 }
 function SetForm({
@@ -530,7 +530,7 @@ function SetForm({
             {!item && <p>Status: Active</p>}
             {(Object.keys(labels) as (keyof Fields)[]).map((name) => (
               <div
-                className={`${ui.field} gap-1 ${['tags', 'endpoint_description', 'admin_notes', 'set_scope', 'endpoint_url'].includes(name) ? 'md:col-span-2' : ''}`}
+                className={`${ui.field} gap-1 ${['tags', 'endpoint_description', 'set_notes', 'set_scope', 'endpoint_url'].includes(name) ? 'md:col-span-2' : ''}`}
                 key={name}
               >
                 {name !== 'tags' && (
@@ -618,7 +618,7 @@ function SetForm({
                     </ActionButton>
                   </fieldset>
                 ) : name === 'endpoint_description' ||
-                  name === 'admin_notes' ||
+                  name === 'set_notes' ||
                   name === 'set_scope' ? (
                   <TextArea
                     id={`set-${name}`}
@@ -629,7 +629,7 @@ function SetForm({
                     }
                     value={draft[name]}
                     maxLength={contract.fields[name]?.maxLength}
-                    rows={name === 'admin_notes' ? 8 : 5}
+                    rows={name === 'set_notes' ? 8 : 5}
                     aria-invalid={
                       error?.fields.some((field) => field.field === name) ||
                       undefined

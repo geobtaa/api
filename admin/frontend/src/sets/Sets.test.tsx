@@ -30,7 +30,7 @@ const item: SetRecord = {
   created_at: '2026-09-18T12:00:00Z',
   title: 'State Maps',
   endpoint_url: 'https://example.org/maps',
-  admin_notes: 'Staff context',
+  set_notes: 'Staff context',
   lock_version: 1,
   updated_at: '2026-09-21T12:00:00Z',
 };
@@ -46,7 +46,7 @@ const contract = {
     title: { maxLength: 250 },
     code: { maxLength: 128 },
     endpoint_url: {},
-    admin_notes: { maxLength: 10000 },
+    set_notes: { maxLength: 10000 },
   },
 };
 const ok = (data: unknown) => ({ ok: true, json: async () => data });
@@ -255,7 +255,8 @@ it('compares stale edits, preserves only edited fields on rebase, and clears opt
   click('Add tag');
   input('Tag 1', 'district|maps');
   input('Endpoint URL', '');
-  input('Staff-only notes', '');
+  expect(screen.getByLabelText('Set notes')).toHaveValue(item.set_notes);
+  input('Set notes', '');
   click('Save Set');
   await screen.findByText('Set changed');
   click('Load latest for comparison');
@@ -272,7 +273,7 @@ it('compares stale edits, preserves only edited fields on rebase, and clears opt
     code: 'EDIT',
     tags: ['district|maps'],
     endpoint_url: null,
-    admin_notes: '',
+    set_notes: '',
     lock_version: 2,
   });
   expect(screen.queryByLabelText('Set ID (optional)')).not.toBeInTheDocument();
@@ -365,6 +366,7 @@ it('preserves the parent Source filter through searching, paging, and creation',
   await waitFor(() =>
     expect(router.state.location.search).toContain('offset=25')
   );
+  expect(await screen.findByText('26–26 of 30')).toBeVisible();
   expect(router.state.location.search).toContain('source_id=parent');
   const params = new URLSearchParams(router.state.location.search);
   expect(Object.fromEntries(params)).toMatchObject({
@@ -422,6 +424,7 @@ it('shows the parent and protected Set history, including empty and restricted s
   expect(screen.getByText('Last reviewed')).toBeVisible();
   expect(screen.getByText('2026-09-20')).toBeVisible();
   expect(screen.queryByRole('textbox', { name: 'Last reviewed' })).toBeNull();
+  expect(screen.getByText('Set notes')).toBeVisible();
   expect(screen.getByText('Staff context')).toBeInTheDocument();
   expect(screen.getByText('py_umedia')).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Edit Set' })).toHaveAttribute(

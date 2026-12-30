@@ -69,7 +69,7 @@ title, ID, current code, or legacy code.
 ## Set catalog
 
 New Sets start active. Staff can edit the current code, scope, endpoint, catalog
-workflow, review and harvest intervals, tags, and staff notes. The original code
+workflow, review and harvest intervals, tags, and Set notes. The original code
 is searchable and appears read-only in the editor. Sets without a catalog workflow
 display their historical workflow label. Use the state actions to deactivate,
 retire, restore, or activate a Set. GEOMG shows the effect first and asks for no
@@ -94,6 +94,16 @@ empty tags, and duplicates are removed, preserving first-seen order. A Set can
 have up to 50 tags of 128 characters each. Use a blank `tags` cell with
 `tags__clear=true` to clear the list on update. The Activity Log CSV below
 imports dated events using the Set ID.
+
+The staff API and Set CSV use `set_notes` for Set notes (up to 10,000 characters).
+On update, a blank cell keeps the saved notes. To remove them, leave the cell
+blank and set `set_notes__clear` to `true`. For older Set spreadsheets, rename
+`admin_notes` and `admin_notes__clear` to `set_notes` and `set_notes__clear`.
+Source spreadsheets still use `admin_notes`.
+
+Revision `set_notes_01` renames the Set column in place. Both upgrade and
+downgrade preserve the text. Retrying a previously saved request with its
+original key returns the recorded notes under `set_notes`.
 
 Revision `set_metadata_01` preserves former Set descriptions in staff notes.
 Downgrade keeps those notes, restores an empty description field, and joins

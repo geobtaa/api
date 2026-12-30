@@ -82,7 +82,10 @@ def test_openapi_has_independent_set_contract():
     assert "set_id" not in schemas["SetUpdate"]["properties"]
     assert "source_id" in schemas["SetUpdate"]["properties"]
     assert schemas["SetUpdate"]["properties"]["lock_version"]["minimum"] == 1
-    assert "admin_notes" in schemas["SetResponse"]["properties"]
+    for schema in ("SetCreate", "SetUpdate", "SetResponse"):
+        fields = schemas[schema]["properties"]
+        assert fields["set_notes"]["maxLength"] == 10000
+        assert "admin_notes" not in fields
     assert BASE in document["paths"] and "/api/v1/sets" not in document["paths"]
 
 
@@ -127,3 +130,5 @@ async def test_set_form_contract_is_current_and_protected(kind, permissions, sta
             assert contract[capability] == (permission in permissions)
         assert contract["fields"]["title"]["maxLength"] == 250
         assert contract["fields"]["set_id"]["maxLength"] == 128
+        assert contract["fields"]["set_notes"]["maxLength"] == 10000
+        assert "admin_notes" not in contract["fields"]

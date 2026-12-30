@@ -18,6 +18,8 @@ from app.sets.models import commands, set_activities, sets
 from app.sets.schemas import (
     LegacySetCreate,
     LegacySetUpdate,
+    PreRenameSetCreate,
+    PreRenameSetUpdate,
     SetBrowse,
     SetCreate,
     SetResponse,
@@ -163,6 +165,9 @@ async def list_sets(engine, actor, filters: SetBrowse):
 
 async def replay_set(connection, snapshot):
     """Adapt an old receipt without substituting later Set edits or activity."""
+    if "admin_notes" in snapshot:
+        snapshot = dict(snapshot)
+        snapshot["set_notes"] = snapshot.pop("admin_notes")
     if "source_title" in snapshot:
         return SetResponse.model_validate(snapshot)
     title = await connection.scalar(
@@ -263,7 +268,8 @@ async def mutate(
     if set_id is None and actor.set_ids is not None:
         raise SetError(403, "permission_denied", "Creating a Set requires unrestricted Set scope")
     # Excluding the generated ID makes retries of an omitted-ID create replayable.
-    payload = command.model_dump(mode="json", exclude_unset=True)
+    # Hash historical requests with their original field names.
+    payload = command.model_dump(mode="json", exclude_unset=True, by_alias=True)
     if "source_id" in payload:
         authorize(actor, SOURCE_USE)
     operation = "create" if set_id is None else f"update:{set_id}"
@@ -280,7 +286,9 @@ async def mutate(
         )
         if replay is not None:
             return replay
-        if isinstance(command, (LegacySetCreate, LegacySetUpdate)):
+        if isinstance(
+            command, (LegacySetCreate, LegacySetUpdate, PreRenameSetCreate, PreRenameSetUpdate)
+        ):
             raise SetError(422, "validation_error", "Use the current editable Set fields")
         if "workflow_catalog_id" in payload:
             await require_catalog(connection, payload["workflow_catalog_id"])
