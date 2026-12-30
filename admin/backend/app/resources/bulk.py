@@ -1,6 +1,6 @@
 """Scoped, preview-first metadata edits with append-only reversal evidence."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from uuid import uuid4, uuid5
 
 from fastapi.encoders import jsonable_encoder
@@ -27,6 +27,23 @@ from app.resources.validation import validate_array
 from app.sets.models import sets
 
 CHUNK = 250
+PUBLISHED_ACCESS = (
+    "This Resource is published and your account cannot edit published Resources. "
+    "Ask an administrator for published editing access."
+)
+RETIRED = "This Resource is retired. Restore it to Draft, then select it again."
+# These outcomes have one cause. Read-only rows save their specific reason at preview.
+REASONS = {
+    "unchanged": "This Resource already has the requested values.",
+    "conflict": "This Resource or its Set changed after it was selected. "
+    "Select it again and prepare a new preview.",
+    "active_job": "A job is using this Resource. Wait for it to finish or cancel it, "
+    "then prepare a new preview.",
+}
+READ_ONLY = (
+    "This Resource could not be edited. Check your permissions, its publication state "
+    "and its required metadata."
+)
 
 
 def authorize(actor):
@@ -99,19 +116,32 @@ def current_rows(source, actor, columns=(), *, lock=False):
     return query.with_for_update(of=resources) if lock else query
 
 
+def skip_reason(preview_status, status, messages):
+    """Explain one skipped row from its saved outcome, including older history."""
+    if status in REASONS:
+        return REASONS[status]
+    if status != "read_only":
+        return None
+    if preview_status == "read_only":
+        return messages[0] if messages else READ_ONLY
+    # A state change also changes the version, so only lost access blocks a row that was ready.
+    return PUBLISHED_ACCESS
+
+
 def ineligible(row, actor):
+    """Return the blocking status and, for read-only rows, the reason."""
     if not row["can_read"]:
         raise DomainError(404, "not_found", "Selection unavailable under current access")
     if row["expected"] != row["lock_version"] or row["set_id"] != row["current_set"]:
-        return "conflict"
+        return "conflict", None
     if row["publication_state"] == "published":
         if "resources:edit-published" not in actor.permissions:
-            return "read_only"
+            return "read_only", PUBLISHED_ACCESS
     elif row["publication_state"] not in ("draft", "unpublished"):
-        return "read_only"
+        return "read_only", RETIRED
     if row["active_job"]:
-        return "active_job"
-    return None
+        return "active_job", None
+    return None, None
 
 
 def edit_fields(command):
@@ -166,7 +196,7 @@ def replacements(row, command):
 
 
 def preview_item(row, command, actor):
-    status = ineligible(row, actor)
+    status, reason = ineligible(row, actor)
     changes = {}
     warnings = []
     if status is None:
@@ -195,18 +225,24 @@ def preview_item(row, command, actor):
                 if exc.code != "no_changes":
                     raise
         status = "ready" if changes else "unchanged"
-        if row["publication_state"] == "published" and editor.removed_publication_fields(
+        removed = row["publication_state"] == "published" and editor.removed_publication_fields(
             {k: v["before"] for k, v in changes.items()},
             {k: v["after"] for k, v in changes.items()},
-        ):
+        )
+        if removed:
             # Also protect required values when reversing an edit to an incomplete legacy record.
             status, changes = "read_only", {}
+            labels = " and ".join(editor.LABELS.get(name, name) for name in removed)
+            reason = (
+                f"This change would empty {labels}, required while the Resource is published. "
+                "Keep a value or unpublish the Resource first."
+            )
     return dict(
         resource_id=row["resource_id"],
         set_id=row["set_id"],
         before_version=row["expected"],
         changes=jsonable_encoder(changes),
-        warnings=sorted(set(warnings)) if status == "ready" else [],
+        warnings=sorted(set(warnings)) if status == "ready" else [reason] if reason else [],
         status=status,
     )
 
@@ -309,7 +345,7 @@ async def write_chunk(conn, action, chunk, actor, software_version):
     groups = defaultdict(list)
     events, outcomes = [], []
     for row in chunk:
-        status = ineligible(row, actor) or row["status"]
+        status = ineligible(row, actor)[0] or row["status"]
         version = None
         if status == "ready":
             status, version = "changed", row["expected"] + 1
@@ -410,16 +446,28 @@ async def detail(engine, actor, action_id, offset, limit):
             action = await accessible(conn, actor, action_id)
             state = func.coalesce(results.c.status, items.c.status)
             base = items.outerjoin(results)
+            groups = (items.c.status, state, items.c.warnings)
             total_query = (
+                select(*groups, func.count())
+                .select_from(base)
+                .where(items.c.action_id == action_id, state.not_in(["ready", "changed"]))
+                .group_by(*groups)
+            )
+            totals, skip_reasons = Counter(), Counter()
+            for previewed, status, notes, count in await conn.execute(total_query):
+                totals[status] += count
+                skip_reasons[skip_reason(previewed, status, notes)] += count
+            # Warnings can differ per eligible row, so count those rows without them.
+            eligible = (
                 select(state, func.count())
                 .select_from(base)
-                .where(items.c.action_id == action_id)
+                .where(items.c.action_id == action_id, state.in_(["ready", "changed"]))
                 .group_by(state)
             )
-            totals = dict((await conn.execute(total_query)).all())
+            totals.update(dict((await conn.execute(eligible)).all()))
             messages = (
                 select(func.jsonb_array_elements_text(items.c.warnings).label("message"))
-                .where(items.c.action_id == action_id)
+                .where(items.c.action_id == action_id, items.c.status == "ready")
                 .subquery()
             )
             counts = select(messages.c.message, func.count()).group_by(messages.c.message)
@@ -432,19 +480,28 @@ async def detail(engine, actor, action_id, offset, limit):
                     results.c.after_version,
                     state.label("status"),
                     items.c.changes,
+                    items.c.status.label("preview_status"),
+                    items.c.warnings.label("messages"),
                 )
                 .select_from(base.join(resources, resources.c.id == items.c.resource_id))
                 .where(items.c.action_id == action_id)
                 .order_by(items.c.resource_id)
             )
-            page = (await conn.execute(query.offset(offset).limit(limit))).mappings().all()
+            page = [
+                dict(row)
+                for row in (await conn.execute(query.offset(offset).limit(limit))).mappings()
+            ]
             for row in page:
+                row["reason"] = skip_reason(
+                    row.pop("preview_status"), row["status"], row.pop("messages")
+                )
                 for flag in DERIVED_FLAGS.values():
                     row["changes"].pop(flag, None)
             return {
                 **action,
                 "totals": totals,
                 "warnings": warnings,
+                "skip_reasons": skip_reasons,
                 "total": sum(totals.values()),
                 "offset": offset,
                 "limit": limit,

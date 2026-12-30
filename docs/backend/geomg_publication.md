@@ -407,6 +407,9 @@ Draft, unpublished and published Resources can change, including those in
 retired or deleted Sets. Retired Resources and Resources with active jobs are skipped.
 A change or revert that would empty a populated required field on a published
 Resource marks the entire row read-only. Other eligible rows can still change.
+The preview and results show why each row is skipped and how to fix it, with
+counts by reason across every page. The staff API returns these as `reason` on
+each item and `skip_reasons` on the action.
 
 Use **Preview changes** to check the old and proposed values. Confirmation
 rechecks access and versions, records Activity, and queues a Geoportal refresh
