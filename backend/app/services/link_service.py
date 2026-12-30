@@ -70,7 +70,7 @@ class LinkService:
         if arcgis_links:
             links["Open in ArcGIS"] = arcgis_links
 
-        if self._is_public():
+        if self._is_public() and not self.resource_dict.get("gbl_suppressed_b"):
             references = self._references()
             launch_links = geolibre_links(references, self._wxs_identifier())
             if resource_id := self.resource_dict.get("id"):

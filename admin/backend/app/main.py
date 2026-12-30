@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException
+from starlette.routing import get_route_path
 
 from app import catalog_csv
 from app.api.contracts import ErrorResponse
@@ -47,6 +48,37 @@ from app.fixtures import router as fixture_router
 from app.identity.service import VerifiedIdentity
 
 ReadinessCheck = Callable[[], Awaitable[None]]
+
+
+class DeliveryCORS:
+    """Separate credential-free published reads from the staff origin policy."""
+
+    origin = "https://web.geolibre.app"
+
+    def __init__(self, app, staff_origins):
+        self.public = CORSMiddleware(
+            app,
+            allow_origins=[self.origin],
+            allow_methods=["GET", "HEAD"],
+            allow_headers=["Range", "If-Range", "If-Match"],
+            expose_headers=["Content-Range", "Accept-Ranges", "ETag", "Content-Length"],
+        )
+        self.staff = CORSMiddleware(
+            app,
+            allow_origins=staff_origins,
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
+
+    async def __call__(self, scope, receive, send):
+        if (
+            scope["type"] == "http"
+            and get_route_path(scope).startswith("/api/v1/asset-files/")
+            and Request(scope).headers.get("origin") == self.origin
+        ):
+            return await self.public(scope, receive, send)
+        return await self.staff(scope, receive, send)
 
 
 def create_app(
@@ -174,13 +206,7 @@ def create_app(
     application.state.settings = app_settings
     application.state.authenticator = authenticator or build_authenticator(app_settings)
     application.state.federation_verifier = federation_verifier
-    application.add_middleware(
-        CORSMiddleware,
-        allow_origins=list(app_settings.cors_origins),
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    application.add_middleware(DeliveryCORS, staff_origins=list(app_settings.cors_origins))
     application.include_router(asset_router, prefix="/api/v1")
     application.include_router(asset_delivery, prefix="/api/v1")
     application.include_router(v1_router, prefix="/api/v1")

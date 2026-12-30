@@ -457,11 +457,20 @@ PMTiles downloads without a corresponding viewer tab appear after the tabs’ ar
 A GeoJSON, PMTiles or COG distribution type identifies the file format. A
 download can also qualify through an explicit format label of `GeoJSON`,
 `PMTiles`, `GeoParquet`, `COG` or `Cloud Optimized GeoTIFF`.
-The URL path must end in a corresponding file extension. A generic TIFF or
+For external collections the URL path must end in a corresponding file extension. A generic TIFF or
 Parquet download needs explicit COG or GeoParquet metadata. Landing pages,
 archives and generic map services have no launch action.
 
-Eligible URLs use HTTPS and come from a public file collection checked in
+For a published GEOMG asset on the portal's own HTTPS origin, the launch
+link uses the canonical file version UUID and adds a format extension
+(`.pmtiles`, `.geojson`, `.parquet` or `.tif`). The stored distribution
+and original download address stay unchanged. This rule accepts only the
+public asset route, without credentials, query parameters or fragments.
+The delivery service checks public access on each read. It allows GeoLibre
+to read the response and byte-range headers without staff credentials.
+Suppressed records do not receive a launch link.
+
+Other eligible URLs use HTTPS and come from a public file collection checked in
 GeoLibre. The initial collections are BTAA public catalog assets, the OpenGeos
 collection on Source Cooperative, and GeoLibre’s sample data. The API admits
 ordinary dataset query parameters (`layer`, `version`, `v`, `bbox`, `limit`)

@@ -2,7 +2,7 @@ import asyncio
 import csv
 import io
 import os
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response
@@ -274,6 +274,53 @@ async def file(aid: UUID, actor: Staff, database: Database, preview: bool = Fals
     return RedirectResponse(url, headers={"Cache-Control": "private, no-store"})
 
 
+AssetExtension = Literal["pmtiles", "geojson", "parquet", "tif"]
+BINARY_CONTENT = {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}
+
+
+@delivery.head("/asset-files/{version_id}.{extension}", include_in_schema=False)
+async def published_reader_head(version_id: UUID, extension: AssetExtension, database: Database):
+    row = await _published_version(version_id, database)
+    return Response(
+        media_type="application/octet-stream",
+        headers={
+            "Content-Length": str(row.byte_count),
+            "Accept-Ranges": "bytes",
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@delivery.get(
+    "/asset-files/{version_id}.{extension}",
+    summary="Open a published asset in a browser-based data reader",
+    response_class=Response,
+    responses={
+        200: {"content": BINARY_CONTENT},
+        307: {"description": "Redirect to the requested bytes"},
+        416: {"description": "Invalid range"},
+    },
+)
+async def published_reader(
+    version_id: UUID, extension: AssetExtension, database: Database, request: Request
+):
+    row = await _published_version(version_id, database)
+    if "range" in request.headers:
+        return _range_redirect(version_id, row.byte_count, request.headers["range"])
+    # A full read (e.g. GeoJSON) must also be readable cross-origin. The
+    # separate original download route still redirects to signed storage.
+    return await ranges.stream_file(row.object_key, row.filename, row.byte_count)
+
+
+def _range_redirect(version_id: UUID, size: int, header: str):
+    # Carry offsets on the same origin in case the client drops Range.
+    start, end = ranges.byte_range(header, size)
+    return RedirectResponse(
+        f"./{version_id}/bytes/{start}-{end}",
+        headers={"Cache-Control": "no-store", "Accept-Ranges": "bytes", "Vary": "Range"},
+    )
+
+
 @delivery.get(
     "/asset-files/{version_id}",
     status_code=307,
@@ -284,13 +331,7 @@ async def file(aid: UUID, actor: Staff, database: Database, preview: bool = Fals
 async def published_file(version_id: UUID, database: Database, request: Request):
     row = await _published_version(version_id, database)
     if "range" in request.headers:
-        # Keep the public URL a redirect. A relative target keeps the mount
-        # prefix and the offsets survive even if a browser drops Range.
-        start, end = ranges.byte_range(request.headers["range"], row.byte_count)
-        return RedirectResponse(
-            f"./{version_id}/bytes/{start}-{end}",
-            headers={"Cache-Control": "no-store", "Accept-Ranges": "bytes", "Vary": "Range"},
-        )
+        return _range_redirect(version_id, row.byte_count, request.headers["range"])
     return RedirectResponse(
         await asyncio.to_thread(storage.signed_url, row.object_key, False, row.filename),
         headers={"Cache-Control": "no-store", "Accept-Ranges": "bytes", "Vary": "Range"},
@@ -303,18 +344,14 @@ async def published_file(version_id: UUID, database: Database, request: Request)
     response_class=Response,
     summary="Read a byte range of an open published asset",
     responses={
-        206: {
-            "content": {
-                "application/octet-stream": {"schema": {"type": "string", "format": "binary"}}
-            }
-        },
+        206: {"content": BINARY_CONTENT},
         416: {"description": "Invalid range"},
     },
 )
 async def published_bytes(version_id: UUID, interval: str, database: Database):
     row = await _published_version(version_id, database)
     start, end = ranges.byte_range(f"bytes={interval}", row.byte_count)
-    return await ranges.partial_file(row.object_key, row.filename, row.byte_count, start, end)
+    return await ranges.stream_file(row.object_key, row.filename, row.byte_count, (start, end))
 
 
 async def _published_version(version_id: UUID, database: Database):

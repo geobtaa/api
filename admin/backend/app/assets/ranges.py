@@ -38,18 +38,24 @@ def byte_range(header: str, size: int) -> tuple[int, int]:
     return start, end
 
 
-async def partial_file(
-    key: str, filename: str, size: int, start: int, end: int
+async def stream_file(
+    key: str, filename: str, size: int, interval: tuple[int, int] | None = None
 ) -> StreamingResponse:
     headers = {"Accept-Ranges": "bytes", "Cache-Control": "no-store"}
     store = await asyncio.to_thread(storage.client)
-    result = await asyncio.to_thread(
-        store.get_object, Bucket=storage.bucket(), Key=key, Range=f"bytes={start}-{end}"
-    )
+    params = {}
+    length = size
+    if interval is not None:
+        start, end = interval
+        params["Range"] = f"bytes={start}-{end}"
+        length = end - start + 1
+        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    result = await asyncio.to_thread(store.get_object, Bucket=storage.bucket(), Key=key, **params)
     body = result["Body"]
-    length = end - start + 1
-    content_range = f"bytes {start}-{end}/{size}"
-    if result.get("ContentRange") != content_range or result.get("ContentLength") != length:
+    if (
+        result.get("ContentRange") != headers.get("Content-Range")
+        or result.get("ContentLength") != length
+    ):
         body.close()
         raise DomainError(502, "invalid_range_response", "Storage returned an unexpected range")
 
@@ -62,7 +68,6 @@ async def partial_file(
 
     headers.update(
         {
-            "Content-Range": content_range,
             "Content-Length": str(length),
             "Content-Disposition": "attachment; filename*=UTF-8''" + quote(filename, safe=""),
             "X-Content-Type-Options": "nosniff",
@@ -71,5 +76,8 @@ async def partial_file(
     if result.get("ETag"):
         headers["ETag"] = result["ETag"]
     return StreamingResponse(
-        chunks(), status_code=206, media_type="application/octet-stream", headers=headers
+        chunks(),
+        status_code=206 if interval is not None else 200,
+        media_type="application/octet-stream",
+        headers=headers,
     )
