@@ -97,7 +97,25 @@ class Provider:
         self.usage.cost_nanodollars += actual
         return data
 
-    async def generate(self, instructions: str, context: dict, schema: type[BaseModel]):
+    async def generate(
+        self,
+        instructions: str,
+        context: dict,
+        schema: type[BaseModel],
+        *,
+        preview: str | None = None,
+    ):
+        content = json.dumps(context, ensure_ascii=False)
+        if preview:
+            content = [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": content},
+                        {"type": "input_image", "image_url": preview, "detail": "high"},
+                    ],
+                }
+            ]
         data = await self._call(
             "responses",
             {
@@ -105,7 +123,7 @@ class Provider:
                 "store": False,
                 "max_output_tokens": 900,
                 "instructions": instructions,
-                "input": json.dumps(context, ensure_ascii=False),
+                "input": content,
                 "text": {
                     "format": {
                         "type": "json_schema",

@@ -58,9 +58,20 @@ export interface Evidence {
   url: string;
 }
 
+export interface VisualMatch {
+  id: string;
+  url: string;
+  title: string;
+  period: string;
+  preview: string;
+  description: string;
+}
+
 export interface Answer {
+  visual_matches?: VisualMatch[];
   status: 'answered' | 'empty' | 'keyword' | 'clarify' | 'results';
   answer: string;
+  search_note?: string;
   search_url: string;
   suggestions: string[];
   citations: Evidence[];

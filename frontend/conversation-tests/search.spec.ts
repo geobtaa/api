@@ -16,6 +16,7 @@ for (const width of [390, 1366]) {
         json: {
           meta: {
             query: '',
+            spellingSuggestions: ['births eye'],
             totalCount: 0,
             totalPages: 0,
             currentPage: 1,
@@ -31,6 +32,7 @@ for (const width of [390, 1366]) {
       return route.fulfill({
         json: {
           status: 'answered',
+          search_note: 'I searched for related terms with the same filters.',
           answer: 'A Minneapolis map shows streetcar lines. [1]',
           search_url:
             '/search?q=streetcar&include_filters%5Bgbl_resourceClass_sm%5D%5B%5D=Maps',
@@ -45,6 +47,17 @@ for (const width of [390, 1366]) {
           ],
           suggestions: ['Before 1940'],
           dictionary_matches: [],
+          visual_matches: [
+            {
+              id: 'map',
+              title: 'City panorama',
+              url: '/resources/map',
+              period: '1913',
+              preview:
+                'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=',
+              description: 'An oblique view of a river.',
+            },
+          ],
         },
       });
     });
@@ -69,15 +82,26 @@ for (const width of [390, 1366]) {
       panel.getByText('The 1913 map shows streetcar lines.')
     ).toBeVisible();
     await expect(page).toHaveURL(/q=streetcar/);
+    await expect(panel.getByText(/related terms/)).toBeVisible();
+    await expect(panel.getByText('City panorama')).toBeVisible();
+    await panel.getByText('AI image description').click();
+    await expect(panel.getByText('An oblique view of a river.')).toBeVisible();
+    await expect(page.getByText('births eye')).toHaveCount(0);
     expect(page.url()).not.toContain('Show');
     expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
       true
     );
     await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' });
     const errors = await page.evaluate(async () => {
-      const report = await (window as any).axe.run(
-        'section[aria-labelledby="ask-heading"]'
-      );
+      const report = await (
+        window as typeof window & {
+          axe: {
+            run: (
+              selector: string
+            ) => Promise<{ violations: { id: string }[] }>;
+          };
+        }
+      ).axe.run('section[aria-labelledby="ask-heading"]');
       return report.violations.map((item: { id: string }) => item.id);
     });
     expect(errors).toEqual([]);

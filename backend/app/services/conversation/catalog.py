@@ -41,6 +41,9 @@ class Proposal(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal["discover", "refine", "clarify", "compare"]
     keywords: str | None
+    alternatives: list[str]
+    visual_style: str | None
+    visual_query: str | None
     place: str | None
     relation: Literal["within", "intersects"] | None
     start: int | None
@@ -115,6 +118,7 @@ def explicit_bounds(message: str, proposal: Proposal) -> Proposal:
     ):
         updates.update(
             keywords=None,
+            alternatives=[],
             place=None,
             relation=None,
             resource_class=None,
@@ -125,12 +129,50 @@ def explicit_bounds(message: str, proposal: Proposal) -> Proposal:
     return proposal.model_copy(update=updates)
 
 
+def simple_keywords(value: str) -> str:
+    q = " ".join(value.split())
+    if len(q) > 220 or re.search(r"[^\w\s.,’'-]|\b(?:AND|OR|NOT)\b", q):
+        raise ValueError("Expected simple keywords")
+    return q
+
+
+BIRD_EYE = re.compile(r"\bbird['’]?s?[- ]eye\b", re.I)
+
+
+def related_queries(message: str, proposal: Proposal, query: str) -> list[str]:
+    """Suggest only topic replacements. Never retry with an empty query or fewer filters."""
+    if (
+        not query
+        or not proposal.keywords
+        or re.search(r"\b(?:exactly|only|strictly|must|exclude|without)\b", message, re.I)
+    ):
+        return []
+    candidates = proposal.alternatives[:3]
+    # Catalog titles often use the possessive, including when the patron did not.
+    if BIRD_EYE.search(message) and proposal.resource_class == "Maps":
+        candidates = ["bird's eye view", *candidates, "pictorial"]
+    seen = {query.casefold()}
+    result = []
+    for candidate in candidates:
+        try:
+            term = simple_keywords(candidate)
+        except ValueError:
+            continue
+        if (
+            term.casefold() in seen
+            or not any(c.isalpha() for c in term)
+            or term.casefold() in {"maps", "map", "datasets", "imagery", "data"}
+        ):
+            continue
+        seen.add(term.casefold())
+        result.append(term)
+    return result[:3]
+
+
 async def translate(current: Pairs, p: Proposal) -> tuple[Pairs, list[str]]:
     pairs = current.copy()
     if p.keywords is not None:
-        q = p.keywords.strip()
-        if len(q) > 220 or re.search(r"[^\w\s.,’\'-]|\b(?:AND|OR|NOT)\b", q):
-            raise ValueError("Expected simple keywords")
+        q = simple_keywords(p.keywords)
         # Class names in keyword text can eliminate valid hits (e.g. "streetcar maps").
         if p.resource_class:
             redundant = {
@@ -139,6 +181,8 @@ async def translate(current: Pairs, p: Proposal) -> tuple[Pairs, list[str]]:
                 "Imagery": {"imagery"},
             }.get(p.resource_class, set())
             q = " ".join(word for word in q.split() if word.lower() not in redundant)
+        if p.resource_class == "Maps" and BIRD_EYE.fullmatch(q.removesuffix(" view")):
+            q = "bird's eye view"
         # Avoid requiring an exact textual match on top of a geographic filter.
         if p.place and q.casefold() == p.place.strip().casefold():
             q = ""

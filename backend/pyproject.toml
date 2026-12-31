@@ -75,6 +75,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+visual = ["onnxruntime>=1.22,<2", "tokenizers>=0.21,<0.24", "numpy>=1.26"]
 dev = [
     # pytest-xdist 3.8 uses _nodeid for groups; pytest 9.2 switched to _id.
     "pytest>=9.0.3,<9.2",

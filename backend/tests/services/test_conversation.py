@@ -19,6 +19,9 @@ def plan(**values):
         {
             "action": "discover",
             "keywords": None,
+            "alternatives": [],
+            "visual_style": None,
+            "visual_query": None,
             "place": None,
             "relation": None,
             "start": None,
@@ -84,6 +87,7 @@ async def test_turn_preserves_scope_and_quotes_real_source(monkeypatch, client):
     client.generate.side_effect = [
         plan(keywords="streetcar", resource_class="Maps", end=1939),
         Summary(
+            visual_ids=[],
             claims=[
                 claim,
                 claim.model_copy(update={"record_id": "unknown"}),
@@ -139,7 +143,7 @@ async def test_citation_includes_supporting_description_once():
             "dct_format_s": "TIFF",
         }
     }
-    _, sources = cited(Summary(claims=[claim], suggestions=[]), records)
+    _, sources = cited(Summary(visual_ids=[], claims=[claim], suggestions=[]), records)
     assert sources[0].excerpt == "TIFF · Black and white orthophotos"
 
 
@@ -154,7 +158,11 @@ async def test_untrusted_model_output():
         with pytest.raises(ValueError):
             await catalog.translate([], invalid)
     answer, sources = cited(
-        Summary(claims=[Claim(record_id="no", field="id", statement="invented")], suggestions=[]),
+        Summary(
+            visual_ids=[],
+            claims=[Claim(record_id="no", field="id", statement="invented")],
+            suggestions=[],
+        ),
         {},
     )
     assert not answer and not sources
@@ -353,3 +361,90 @@ async def test_new_topic_with_year_still_changes_search():
     proposal = catalog.explicit_bounds("Only railways before 1940", plan(keywords="railways"))
     pairs, _ = await catalog.translate([("q", "streetcar")], proposal)
     assert dict(pairs)["q"] == "railways"
+
+
+async def test_exploratory_fallback_preserves_filters_and_cites_related_maps(monkeypatch, client):
+    search = AsyncMock(side_effect=[[], ["city"]])
+    monkeypatch.setattr(catalog, "search_ids", search)
+    monkeypatch.setattr(
+        catalog, "evidence", AsyncMock(return_value={"city": {"dct_title_s": "View of Chicago"}})
+    )
+    client.generate.side_effect = [
+        plan(
+            keywords="art deco inspired birds-eye major cities",
+            resource_class="Maps",
+            visual_style="Art Deco",
+        ),
+        Summary(
+            visual_ids=[],
+            claims=[Claim(statement="Chicago panorama", record_id="city", field="dct_title_s")],
+            suggestions=[],
+        ),
+    ]
+    scope = [("include_filters[schema_provider_s][]", "Library")]
+    response = await respond(
+        Turn(
+            message="I’m looking for art deco inspired birds-eye maps of major cities. Help!",
+            search_params="include_filters[year_range][start]=1920",
+        ),
+        scope,
+        client,
+    )
+    assert response.status == "answered"
+    assert dict(response.search_params)["q"] == "bird's eye view"
+    assert "Art Deco" in response.search_note
+    assert "broadened" in response.search_note
+    for call in search.await_args_list:
+        assert scope[0] in call.args[0]
+        assert ("include_filters[year_range][start]", "1920") in call.args[0]
+    assert "Library" not in response.search_url
+
+
+async def test_alternative_keyword_limits():
+    proposal = plan(keywords="rail tourism poster", alternatives=["", "*:*", "rail tourism"])
+    assert catalog.related_queries("Show me rail tourism posters", proposal, proposal.keywords) == [
+        "rail tourism"
+    ]
+    assert not catalog.related_queries("Only rail tourism posters", proposal, proposal.keywords)
+    assert not catalog.related_queries("Maps", plan(alternatives=["rail"]), "")
+
+
+async def test_visual_fallback_only_displays_verified_ids_and_sends_no_images(monkeypatch, client):
+    from app.services.conversation import visual
+    from app.services.conversation.service import VisualMatch
+
+    monkeypatch.setenv("CONVERSATION_VISUAL_ENABLED", "true")
+    monkeypatch.setattr(catalog, "search_ids", AsyncMock(return_value=[]))
+    card = VisualMatch(
+        id="a",
+        title="London",
+        period="1909",
+        description="Illustrated view",
+        url="/resources/a",
+        preview="data:image/jpeg;base64,PRIVATE",
+    )
+    suggestions = AsyncMock(return_value=[card])
+    monkeypatch.setattr(visual, "suggestions", suggestions)
+    client.generate.side_effect = [
+        plan(visual_query="city drawing", keywords="skyline"),
+        Summary(visual_ids=["invented", "a", "a"], claims=[], suggestions=[]),
+    ]
+    response = await respond(Turn(message="Show me skylines"), [], client)
+    assert response.visual_matches == [card]
+    assert response.status == "results"
+    prompt = client.generate.await_args.args[1]
+    assert "PRIVATE" not in str(prompt)
+    assert prompt["previews"][0]["description"] == "Illustrated view"
+
+
+async def test_visual_disabled_stays_off(monkeypatch, client):
+    from app.services.conversation import visual
+
+    monkeypatch.delenv("CONVERSATION_VISUAL_ENABLED", raising=False)
+    lookup = AsyncMock()
+    monkeypatch.setattr(visual, "suggestions", lookup)
+    monkeypatch.setattr(catalog, "search_ids", AsyncMock(return_value=[]))
+    client.generate.return_value = plan(visual_query="hand colored", keywords="hand colored")
+    response = await respond(Turn(message="Show me hand colored maps"), [], client)
+    assert response.status == "empty"
+    lookup.assert_not_called()

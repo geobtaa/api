@@ -69,7 +69,8 @@ query string without a leading question mark, preserving repeated filters.
 Import-scoped and nonpublic searches are ineligible.
 
 The JSON response contains `status`, `answer`, `citations`, `suggestions`,
-`search_params` as ordered pairs, `search_url`, `dictionary_matches` and `usage`.
+`search_params` as ordered pairs, `search_url`, `search_note`, `visual_matches`,
+`dictionary_matches` and `usage`.
 Each citation supplies an ID, title, relative resource URL, supporting field
 and excerpt. Check cited metadata before drawing conclusions about the data.
 
@@ -84,6 +85,83 @@ and excerpt. Check cited metadata before drawing conclusions about the data.
 HTTP 403 and 404 indicate missing pilot access or a disabled pilot. HTTP 422
 indicates invalid input. On 429 or 503 offer standard search and a manual retry.
 Cancellation stops browser updates. Provider work already dispatched can incur cost.
+
+When an exploratory request returns no records, the API can try up to three
+related keyword searches. It keeps existing filters and theme constraints. A
+successful retry changes the editable keywords and explains the change in
+`search_note`. The spelling widget stays hidden for interpreted queries.
+
+## Visual discovery pilot
+
+Visual search compares natural language to the actual pixels of cached public
+map thumbnails. A separate optional sample has AI-generated descriptions.
+Both are experimental discovery aids. The application keeps catalog claims
+and their citations separate from visual suggestions. Style, creator and date
+attributions still need independent verification.
+
+### Build an image index locally
+
+From `backend/`, install the optional dependencies with `uv sync --extra visual`.
+Set `CONVERSATION_VISUAL_DIR` to a private, writable directory outside the
+repository. Obtain the following files from the
+[pinned CLIP model revision](https://huggingface.co/Xenova/clip-vit-base-patch32/tree/6b7c523703ae26e39be4b03774966f8571c7f523)
+and keep these relative paths in that directory.
+
+- `tokenizer.json`
+- `onnx/vision_model_quantized.onnx`
+- `onnx/text_model_quantized.onnx`
+
+The loader checks file digests before use. The following commands preview the
+candidate count and then process up to 500 new or changed previews on CPU.
+
+```sh
+python -m scripts.conversation_visual
+python -m scripts.conversation_visual --limit 500 --apply
+```
+
+The local SQLite index holds 512-dimensional image vectors, resource IDs,
+link versions and image digests. Indexing reads locally stored JPEG and PNG
+thumbnails from public, published, unsuppressed Maps with successful previews.
+It skips missing images, very small images and low-information placeholders.
+It does not fetch provider URLs, index every page of an atlas, or modify
+catalog metadata. Repeating the job rechecks eligibility and skips indexed
+links that have not changed. Rebuild the local index if the underlying cache
+changes in place without updating link timestamps.
+
+Set `CONVERSATION_VISUAL_ENABLED=true` and use the same directory and Python
+environment for the local API. Requests for visual properties use the local
+text encoder. Query-time checks apply the current catalog filters and verify
+publication, the preview link and image bytes. Images appear under **Similar
+map images** with their own record links. They do not change facets or totals.
+
+### Add a small sample of descriptions
+
+The optional caption job sends public thumbnails to OpenAI. It re-encodes
+each image to remove embedded file metadata. Run the dry run before applying
+the sample. The existing daily budget covers both captions and embeddings.
+
+```sh
+python -m scripts.conversation_visual --caption --limit 20
+python -m scripts.conversation_visual --caption --limit 20 --apply
+```
+
+Use repeated `--resource-id` arguments to choose the sample. With no IDs the
+job samples title groups covering map genres, cities and subjects. Each run
+accepts up to 64 previews. Captions are keyed by content digest and model
+version. Inspect the results for mistaken readings, especially on small text.
+
+The visual search embeds the question for comparison with caption vectors
+when those are available. It interleaves image and caption candidates and
+asks the answer model to choose up to three plausible records using titles,
+dates and available descriptions. The answer model receives no image bytes
+during a chat. The API returns the verified thumbnail as a JPEG data URL,
+along with a separate AI description when available. The visual index is
+optional. A missing model or unavailable index leaves catalog search usable.
+
+For evaluation, include visual questions with no literal catalog hits, a
+distinct geographic filter, dates, ordinary keywords and negative controls.
+Review the actual scans for viewpoint, subject, color and style independently.
+Include maps outside the caption sample to detect sampling bias.
 
 ## Dictionary experiment and evaluation
 

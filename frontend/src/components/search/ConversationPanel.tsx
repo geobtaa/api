@@ -3,7 +3,11 @@ import { Link, useSearchParams } from 'react-router';
 import { MessagesSquare, ArrowUp, ExternalLink } from 'lucide-react';
 import { useConversation } from '../../context/ConversationContext';
 import { pushDataLayerEvent } from '../../services/analytics';
-import { supportsConversation, type Evidence } from '../../utils/conversation';
+import {
+  supportsConversation,
+  type Evidence,
+  type VisualMatch,
+} from '../../utils/conversation';
 import type { GeoDocument } from '../../types/api';
 
 const actionStyle =
@@ -34,6 +38,54 @@ function Sources({ items }: { items: Evidence[] }) {
         </li>
       ))}
     </ol>
+  );
+}
+
+function VisualResults({ items }: { items: VisualMatch[] }) {
+  if (!items.length) return null;
+  return (
+    <section aria-label="Visual matches" className="mb-4">
+      <h3 className="text-sm font-semibold text-brand">Similar map images</h3>
+      <p className="mt-0.5 text-xs text-gray-600">
+        Based on public previews. Check the images for style and details.
+      </p>
+      <ul className="mt-2 grid gap-2 sm:grid-cols-3">
+        {items.map((item) => (
+          <li
+            key={item.id}
+            className="overflow-hidden rounded-lg border border-gray-200 bg-white"
+          >
+            <Link
+              className="flex items-start gap-3 p-2 text-sm font-medium text-blue-800 hover:underline sm:block"
+              to={item.url}
+              onClick={() => pushDataLayerEvent('conversation_visual_open')}
+            >
+              <img
+                src={item.preview}
+                alt=""
+                className="h-24 w-28 shrink-0 rounded bg-stone-100 object-contain sm:mb-2 sm:h-40 sm:w-full"
+              />
+              <span>
+                <span className="line-clamp-3">{item.title}</span>
+                {item.period && (
+                  <span className="mt-1 line-clamp-1 text-xs font-normal text-gray-600">
+                    {item.period}
+                  </span>
+                )}
+              </span>
+            </Link>
+            {item.description && (
+              <details className="px-2 pb-2 text-sm">
+                <summary className="cursor-pointer text-xs font-medium text-blue-800">
+                  AI image description
+                </summary>
+                <p className="mt-1 text-gray-700">{item.description}</p>
+              </details>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -126,7 +178,9 @@ export function ConversationPanel({ results }: { results: GeoDocument[] }) {
             {turns.slice(0, -1).map((turn, index) => (
               <div key={index} className="my-3 border-b">
                 <p className="font-medium">{turn.question}</p>
+                {turn.search_note && <p>{turn.search_note}</p>}
                 <p className="whitespace-pre-line">{turn.answer}</p>
+                <VisualResults items={turn.visual_matches || []} />
                 <Sources items={turn.citations} />
               </div>
             ))}
@@ -136,6 +190,17 @@ export function ConversationPanel({ results }: { results: GeoDocument[] }) {
           {latest && (
             <>
               <p className="mb-2 font-semibold">{latest.question}</p>
+              {latest.search_note && (
+                <p className="mb-3 text-sm leading-relaxed text-gray-700">
+                  {latest.search_note}
+                </p>
+              )}
+              <VisualResults items={latest.visual_matches || []} />
+              {latest.visual_matches?.length && latest.citations.length ? (
+                <h3 className="mb-1 text-sm font-semibold text-brand">
+                  From catalog descriptions
+                </h3>
+              ) : null}
               <div className="space-y-1 text-sm leading-relaxed">
                 {latest.answer.split('\n').map((line, index) => {
                   const source = latest.citations[index];

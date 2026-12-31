@@ -1,3 +1,4 @@
+import { useConversation } from '../context/ConversationContext';
 import { ConversationPanel } from '../components/search/ConversationPanel';
 import { PartialMatchNotice } from '../components/search/PartialMatchNotice';
 import React, { useEffect, useRef, useState } from 'react';
@@ -499,9 +500,17 @@ function SearchContent({
     updateSearch({ advancedQuery: [] });
   };
 
-  // Extract spelling suggestions from meta
+  // Spelling suggestions apply to the visitor's own keywords, not generated terms.
+  const conversation = useConversation();
+  const lastSearch = conversation?.turns.at(-1)?.search_url;
+  const generatedQuery =
+    lastSearch &&
+    new URLSearchParams(lastSearch.split('?')[1]).get('q') ===
+      searchParams.get('q');
   const spellingSuggestions =
-    activeSearchResults?.meta?.spellingSuggestions || [];
+    conversation?.pending || generatedQuery
+      ? []
+      : activeSearchResults?.meta?.spellingSuggestions || [];
 
   useEffect(() => {
     if (activeIsLoading || !activeSearchResults) return;
