@@ -71,6 +71,7 @@ country if supplied. For "maps of <place>" set place to that name and keywords t
 remaining topic or an empty string. State names and countries are places even with dates.
 Do not infer borders or coordinates. Use null for unchanged criteria,
 empty keywords to search by filters alone. Return complete desired keyword text on refinement.
+For filter-only refinements leave keywords null to keep the current topic.
 Leave place null for the current map area. Only remove constraints on explicit request.
 Class and date alone suffice for discovery. No place is required.
 Interpret "before" and "after" as exclusive. Do not guess a spatial relation.

@@ -334,3 +334,22 @@ async def test_timeout_keeps_reservation(monkeypatch):
 async def test_inclusive_bounds(message, start, end):
     result = catalog.explicit_bounds(message, plan(end=1940))
     assert (result.start, result.end) == (start, end)
+
+
+@pytest.mark.parametrize("message", ["Only ones before 1940", "Just those from 1910 to 1939."])
+async def test_date_only_follow_up_keeps_current_search(message):
+    current = [
+        ("q", "streetcar"),
+        ("geo_label", "Minneapolis"),
+        ("include_filters[gbl_resourceClass_sm][]", "Maps"),
+    ]
+    proposal = plan(action="refine", keywords="", remove=["place", "class"])
+    pairs, _ = await catalog.translate(current, catalog.explicit_bounds(message, proposal))
+    assert pairs[: len(current)] == current
+    assert dict(pairs)[catalog.YEAR + "[end]"] == "1939"
+
+
+async def test_new_topic_with_year_still_changes_search():
+    proposal = catalog.explicit_bounds("Only railways before 1940", plan(keywords="railways"))
+    pairs, _ = await catalog.translate([("q", "streetcar")], proposal)
+    assert dict(pairs)["q"] == "railways"

@@ -101,11 +101,27 @@ def explicit_bounds(message: str, proposal: Proposal) -> Proposal:
     period = interval or between
     if period:
         updates.update(start=int(period[1]), end=int(period[2]))
-    for op, year in re.findall(r"\b(before |prior to |pre-|after |post-)(\d{4})\b", text):
+    boundary = re.compile(r"\b(before |prior to |pre-|after |post-)(\d{4})\b")
+    for op, year in boundary.findall(text):
         if op in ("before ", "prior to ", "pre-"):
             updates["end"] = int(year) - 1
         else:
             updates["start"] = int(year) + 1
+    # Short date-only follow-ups must not silently replace the current topic.
+    residual = text.replace(period[0], " ") if period else text
+    residual = boundary.sub(" ", residual)
+    if updates and not re.sub(
+        r"\b(?:only|just|the|ones|those|from|and|dated|please)\b|[\s,.?!]", "", residual
+    ):
+        updates.update(
+            keywords=None,
+            place=None,
+            relation=None,
+            resource_class=None,
+            access=None,
+            file_format=None,
+            remove=[],
+        )
     return proposal.model_copy(update=updates)
 
 
