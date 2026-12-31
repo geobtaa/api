@@ -134,7 +134,9 @@ for (const width of [390, 1366]) {
     expect(turns[1].history).toHaveLength(1);
     expect(turns[1].history[0]).toMatchObject({
       visual_query: 'City illustration',
+      visual_ids: ['map'],
     });
+    expect(JSON.stringify(turns[1].history)).not.toContain('data:image');
     expect(turns[1].search_params).toContain('streetcar');
     await page.getByLabel('Message Geoportal').fill('Compare those maps');
     await page.getByRole('link', { name: /Results/ }).click();

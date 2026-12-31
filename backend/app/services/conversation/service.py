@@ -17,6 +17,7 @@ ResourceId = Annotated[str, StringConstraints(min_length=1, max_length=300)]
 
 
 class Exchange(BaseModel):
+    visual_ids: list[ResourceId] = Field(default_factory=list, max_length=3)
     visual_query: str = Field(default="", max_length=280)
     question: Message
     answer: Message
@@ -89,6 +90,10 @@ When seeking maps by appearance (palette, viewpoint, art style, symbols, decorat
 or illustration), set visual_query to one short descriptive phrase suitable for image
 retrieval. Include the requested subject, viewpoint and style. Retain these visual cues
 on follow-ups that refine the results. Use null for nonvisual searches.
+When the last exchange has visual_ids and the user asks about the displayed maps
+(e.g. which to open first, why you chose one, what is in the second, or how they
+compare), use discuss_previews and leave search criteria unchanged. This includes
+implicit references like "which one?". Use refine for changes to filters or subject.
 For a requested artistic style, copy just the style name from the question into
 visual_style and include it in the initial keywords. Otherwise use null. Do not
 convert a style into a date range. A phrase like "major cities" is not a named place.
@@ -227,10 +232,17 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
         "search": [(k, v) for k, v in pairs if not k.startswith(catalog.GEO)],
         "map_filter": any(k.startswith(catalog.GEO) for k, _ in pairs),
     }
+    visual_enabled = os.getenv("CONVERSATION_VISUAL_ENABLED") == "true"
+    previous = turn.history[-1] if turn.history else None
+    discuss = False
     if not turn.selected_ids:
         proposal = await provider.generate(PLAN, context, catalog.Proposal)
         if proposal.action == "clarify":
             return reply("clarify", QUESTIONS.get(proposal.clarification, QUESTIONS["subject"]))
+        discuss = proposal.action == "discuss_previews"
+        if discuss and not (visual_enabled and previous and previous.visual_ids):
+            return reply("clarify", "Which map would you like to know more about?")
+    if not turn.selected_ids and not discuss:
         proposal = catalog.explicit_bounds(turn.message, proposal, pairs)
         try:
             pairs, choices = await catalog.translate(pairs, proposal)
@@ -240,14 +252,28 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
             return reply("clarify", QUESTIONS["location"], suggestions=choices)
 
     scope = pairs + theme
-    if turn.selected_ids:
+    if discuss:
+        # Do not substitute unrelated keyword hits for the maps the user saw.
+        from .visual import revisit
+
+        visual_query = previous.visual_query
+        try:
+            async with asyncio.timeout(7):
+                previews = await revisit(previous.visual_ids, scope)
+        except Exception as exc:
+            logger.warning("Preview lookup unavailable: %s", type(exc).__name__)
+        if not previews:
+            return reply("empty", "I couldn’t reopen those previews with the current filters.")
+        ids = []
+    elif turn.selected_ids:
         ids = await catalog.eligible_ids(
             scope, list(dict.fromkeys(turn.selected_ids)), match_keywords=True
         )
     else:
         ids = await catalog.search_ids(scope)
     records = await catalog.evidence(ids) if ids else {}
-    if not turn.selected_ids and not records:
+    discovering = not turn.selected_ids and not discuss
+    if discovering and not records:
         original = dict(pairs).get("q", "")
         for term in catalog.related_queries(turn.message, proposal, original):
             candidate = [(k, v) for k, v in pairs if k != "q"] + [("q", term)]
@@ -258,11 +284,11 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
                 scope = pairs + theme
                 note = f"I broadened the search to “{term}” and kept your filters."
                 break
-    if not turn.selected_ids:
+    if discovering:
         style = (proposal.visual_style or "").strip()
         if style and len(style) <= 60 and style.casefold() in turn.message.casefold():
             note = (note + f" I can’t verify the {style} style from catalog text alone.").strip()
-    if not turn.selected_ids and os.getenv("CONVERSATION_VISUAL_ENABLED") == "true":
+    if discovering and visual_enabled:
         phrase = proposal.visual_query or (
             turn.message if proposal.visual_style or catalog.BIRD_EYE.search(turn.message) else ""
         )
@@ -279,7 +305,7 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
                 logger.warning("Visual matches unavailable: %s", type(exc).__name__)
     matches = []
     if (
-        not turn.selected_ids
+        discovering
         and os.getenv("CONVERSATION_DICTIONARY_ENABLED") == "true"
         and dict(pairs).get("q")
     ):
@@ -327,9 +353,12 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
         text, citations = cited(summary, records)
     except Exception as exc:
         logger.warning("Answer unavailable: %s", type(exc).__name__)
+        visual_matches = previews[:3]
         return reply(
             "results",
-            "The summary is unavailable. Try a more specific place or subject.",
+            "I couldn’t summarize these previews. You can still open the maps to inspect them."
+            if visual_matches
+            else "I couldn’t summarize the records. You can still open Results to browse them.",
             dictionary_matches=matches,
         )
     suggestions = [

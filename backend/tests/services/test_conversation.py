@@ -448,6 +448,31 @@ async def test_visual_fallback_only_displays_verified_ids_and_sends_no_images(mo
     assert prompt["previews"][0]["description"] == "Illustrated view"
 
 
+async def test_summary_outage_preserves_verified_previews(monkeypatch, client):
+    from app.services.conversation import visual
+    from app.services.conversation.service import VisualMatch
+
+    monkeypatch.setenv("CONVERSATION_VISUAL_ENABLED", "true")
+    cards = [
+        VisualMatch(
+            id=str(i),
+            title="City map",
+            period="",
+            description="",
+            url=f"/resources/{i}",
+            preview="data:image/jpeg;base64,PRIVATE",
+        )
+        for i in range(4)
+    ]
+    monkeypatch.setattr(visual, "suggestions", AsyncMock(return_value=cards))
+    monkeypatch.setattr(catalog, "search_ids", AsyncMock(return_value=[]))
+    client.generate.side_effect = [plan(visual_query="city panorama"), TimeoutError()]
+    result = await respond(Turn(message="Show me city panoramas"), [], client)
+    assert result.visual_matches == cards[:3]
+    assert not result.visual_answer
+    assert "couldn’t summarize" in result.answer
+
+
 async def test_visual_disabled_stays_off(monkeypatch, client):
     from app.services.conversation import visual
 
@@ -530,3 +555,62 @@ async def test_chat_answers_quoted_follow_up_using_verified_preview(monkeypatch,
     context = client.generate.await_args.args[1]
     assert context["recent_conversation"][-1]["answer"] == "Try Chicago."
     assert "PRIVATE" not in str(context)
+
+
+@pytest.mark.parametrize("available", [True, False])
+async def test_follow_up_revisits_displayed_maps_only(monkeypatch, client, available):
+    from app.services.conversation import visual
+    from app.services.conversation.service import VisualMatch
+
+    monkeypatch.setenv("CONVERSATION_VISUAL_ENABLED", "true")
+    card = VisualMatch(
+        id="a",
+        title="Chicago",
+        period="1931",
+        description="Decorative border",
+        url="/resources/a",
+        preview="data:image/jpeg;base64,PRIVATE",
+    )
+    revisit = AsyncMock(return_value=[card] if available else [])
+    monkeypatch.setattr(visual, "revisit", revisit)
+    search = AsyncMock()
+    monkeypatch.setattr(catalog, "search_ids", search)
+    client.generate.side_effect = [
+        plan(action="discuss_previews", keywords="major cities"),
+        Summary(
+            visual_ids=["a"],
+            visual_answer="I'd open Chicago for its border.",
+            claims=[],
+            suggestions=[],
+        ),
+    ]
+    theme = [("include_filters[schema_provider_s][]", "Library")]
+    result = await respond(
+        Turn(
+            message="Which one should I look at first, and why?",
+            history=[
+                {
+                    "question": "Art deco bird's-eye maps?",
+                    "answer": "Chicago, London",
+                    "visual_query": "illustrated city",
+                    "visual_ids": ["a", "b"],
+                }
+            ],
+            search_params="q=city",
+        ),
+        theme,
+        client,
+    )
+    revisit.assert_awaited_once_with(["a", "b"], [("q", "city"), *theme])
+    search.assert_not_called()
+    assert result.search_url == "/search?q=city"
+    assert result.visual_query == "illustrated city"
+    if available:
+        assert result.visual_matches == [card]
+        assert result.visual_answer == "I'd open Chicago for its border."
+        context = client.generate.await_args.args[1]
+        assert not context["records"]
+        assert "PRIVATE" not in str(context)
+    else:
+        assert result.status == "empty"
+        assert client.generate.await_count == 1

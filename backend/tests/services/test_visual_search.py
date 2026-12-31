@@ -89,3 +89,22 @@ def test_invalid_image_does_not_starve_later_batches(monkeypatch, tmp_path):
     for _ in range(3):
         visual.build(1, True)
     assert sorted(fetched) == ["a", "b"]
+
+
+@pytest.mark.asyncio
+async def test_revisit_rechecks_visibility_and_preserves_card_order(monkeypatch, tmp_path):
+    import sqlite3
+
+    monkeypatch.setenv("CONVERSATION_VISUAL_DIR", str(tmp_path))
+    with sqlite3.connect(visual.index_path()) as db:
+        db.execute(
+            "CREATE TABLE previews(id TEXT PRIMARY KEY, asset TEXT, stamp TEXT, digest TEXT)"
+        )
+        db.executemany(
+            "INSERT INTO previews VALUES(?, 'asset', 'stamp', ?)", [(k, k) for k in "abc"]
+        )
+    monkeypatch.setattr(catalog, "eligible_ids", AsyncMock(return_value=["a", "c"]))
+    render = AsyncMock()
+    monkeypatch.setattr(visual, "cards", render)
+    await visual.revisit(["c", "b", "a"], [])
+    assert [row[0] for row in render.await_args.args[0]] == ["c", "a"]

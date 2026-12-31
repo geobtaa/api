@@ -1,5 +1,6 @@
 """Optional local CLIP index for public map thumbnails. No remote image fetching."""
 
+import asyncio
 import hashlib
 import io
 import os
@@ -294,13 +295,35 @@ def ranked_candidates(query, descriptions, query_embedding):
     return result
 
 
-async def suggestions(query, scope, provider):
-    import asyncio
-    from urllib.parse import quote
+def preview_rows(ids):
+    with sqlite3.connect(index_path().as_uri() + "?mode=ro", uri=True) as db:
+        rows = []
+        for rid in dict.fromkeys(ids):
+            row = db.execute(
+                "SELECT id,asset,stamp,digest FROM previews WHERE id=?", (rid,)
+            ).fetchone()
+            if row:
+                rows.append(row)
+        return rows
 
+
+async def revisit(ids, scope):
+    """Reload the displayed cards in order after rechecking the current filters."""
+    from . import catalog
+
+    if not index_path().exists():
+        return []
+    allowed = set(await catalog.eligible_ids(scope, ids))
+    rows = await asyncio.to_thread(preview_rows, [rid for rid in ids if rid in allowed])
+    if not rows:
+        return []
+    descriptions = await asyncio.to_thread(captions)
+    return await cards([r for r in rows if descriptions.get(r[3], (True,))[0]], descriptions)
+
+
+async def suggestions(query, scope, provider):
     from . import catalog
     from .provider import Unavailable
-    from .service import VisualMatch
 
     if not index_path().exists():
         return []
@@ -323,7 +346,15 @@ async def suggestions(query, scope, provider):
             break
     if not visible:
         return []
-    shortlist = visible[:16]
+    return await cards(visible[:16], descriptions)
+
+
+async def cards(shortlist, descriptions):
+    from urllib.parse import quote
+
+    from . import catalog
+    from .service import VisualMatch
+
     records = await catalog.evidence([r[0] for r in shortlist])
     images = await asyncio.to_thread(current_images, shortlist)
     seen = set()

@@ -71,7 +71,11 @@ A request body can be as small as the following.
 
 Use `auto`, `ask` or `keyword` mode. Each history entry contains `question` and
 `answer`. Pass back the optional `visual_query` from the reply to retain visual
-intent across filter refinements. Messages allow 1,200 characters. Pass active search parameters as a
+intent across filter refinements. Include `visual_ids` in display order (up to
+three IDs from `visual_matches`) for questions about the previews. The API
+rechecks visibility, filters and thumbnail contents before discussing those
+maps. It does not require the browser to send images back.
+Messages allow 1,200 characters. Pass active search parameters as a
 query string without a leading question mark, preserving repeated filters.
 Import-scoped and nonpublic searches are ineligible.
 

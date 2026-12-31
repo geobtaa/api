@@ -113,6 +113,7 @@ export function ConversationProvider({
                 visual_matches,
               }) => ({
                 visual_query,
+                visual_ids: visual_matches?.map((item) => item.id),
                 question,
                 answer: [
                   visual_answer,

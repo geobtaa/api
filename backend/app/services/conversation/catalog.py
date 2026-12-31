@@ -39,7 +39,7 @@ LITERAL = re.compile(
 
 class Proposal(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["discover", "refine", "clarify", "compare"]
+    action: Literal["discover", "refine", "clarify", "compare", "discuss_previews"]
     keywords: str | None
     alternatives: list[str]
     visual_style: str | None
