@@ -7,6 +7,10 @@ the record. Select **Results** to edit filters or switch to the map. Use **Back
 to chat** to return with the updated filters and your draft. The plus button
 beside the composer lets you choose up to five results for comparison.
 
+For “Lake Superior maps before 1960”, chat searches the feature name in the
+catalog and applies Maps and an end year of 1959. An explicit spatial request
+can still require choosing between places with the same name.
+
 Share the catalog results URL to reproduce the search. The thread and draft
 live in browser memory and disappear on reload or **New conversation**. Each
 new request sends at most six recent exchanges, without preview image bytes.
@@ -74,17 +78,30 @@ Use `auto`, `ask` or `keyword` mode. Each history entry contains `question` and
 intent across filter refinements. Include `visual_ids` in display order (up to
 three IDs from `visual_matches`) for questions about the previews. The API
 rechecks visibility, filters and thumbnail contents before discussing those
-maps. It does not require the browser to send images back.
+maps. For questions about cited records, send `citation_ids` (up to five IDs
+in citation order). The API checks these against the active catalog search.
+The browser never needs to send images back.
 Messages allow 1,200 characters. Pass active search parameters as a
 query string without a leading question mark, preserving repeated filters.
 Import-scoped and nonpublic searches are ineligible.
+
+Each discovery reply includes `total_count` from the catalog query that produced
+its results. This counts matching catalog records across all pages. Chat uses
+up to eight records for evidence and typically highlights up to three. Visual
+matches come from a separate index. Clarifications, comparisons and discussions
+of previous records have no new catalog total and return `null`.
 
 The JSON response contains `status`, `answer`, `citations`, `suggestions`,
 `search_params` as ordered pairs, `search_url`, `search_note`, `visual_matches`,
 `visual_answer`, `dictionary_matches` and `usage`. The optional visual
 recommendation refers to the first returned preview and its AI description.
 Each citation supplies an ID, title, relative resource URL, supporting field
-and excerpt. Check cited metadata before drawing conclusions about the data.
+and excerpt. A citation can also include a `preview` JPEG data URL for a
+published, public record with a usable local thumbnail. These previews work
+without the visual index. The model receives only the IDs of records that have
+thumbnails, alongside the usual metadata. The browser displays each image
+beside its citation and leaves the image out of conversation history.
+Check cited metadata before drawing conclusions about the data.
 
 | Status | Client behavior |
 | --- | --- |

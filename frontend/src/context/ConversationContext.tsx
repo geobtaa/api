@@ -108,11 +108,13 @@ export function ConversationProvider({
               ({
                 question,
                 answer,
+                citations,
                 visual_query,
                 visual_answer,
                 visual_matches,
               }) => ({
                 visual_query,
+                citation_ids: citations.map((item) => item.id),
                 visual_ids: visual_matches?.map((item) => item.id),
                 question,
                 answer: [

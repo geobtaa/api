@@ -51,6 +51,7 @@ export function conversationParams(source: URLSearchParams) {
 }
 
 export interface Evidence {
+  preview?: string | null;
   id: string;
   title: string;
   field: string;
@@ -68,6 +69,7 @@ export interface VisualMatch {
 }
 
 export interface Answer {
+  total_count?: number | null;
   visual_answer?: string;
   visual_matches?: VisualMatch[];
   visual_query?: string;

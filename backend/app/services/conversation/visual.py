@@ -14,10 +14,9 @@ import numpy as np
 from PIL import Image, ImageOps
 from sqlalchemy import select
 
-from app.services.conversation.catalog import public_rows
+from app.services.conversation.previews import clean_preview, public_thumbnails
 from db.models import generated_visual_asset_links as links
 from db.models import generated_visual_assets as assets
-from db.models import resource_thumbnail_state as state
 from db.models import resources
 from db.session import sync_engine
 
@@ -82,28 +81,8 @@ def pixels(body):
 
 
 def thumbnails():
-    """Select one local thumbnail link per published, public map with a successful preview."""
-    return (
-        select(links.c.resource_id, links.c.asset_hash, links.c.updated_at)
-        .select_from(
-            links.join(resources, resources.c.id == links.c.resource_id)
-            .join(state, state.c.resource_id == links.c.resource_id)
-            .join(assets, assets.c.asset_hash == links.c.asset_hash)
-        )
-        .where(
-            *public_rows(),
-            resources.c.dct_accessRights_s == "Public",
-            resources.c.gbl_resourceClass_sm.any("Maps"),
-            state.c.state == "success",
-            assets.c.asset_kind == "thumbnail",
-            links.c.asset_kind == "thumbnail",
-            assets.c.content_type.in_(["image/png", "image/jpeg"]),
-            assets.c.body.is_not(None),
-            assets.c.byte_size.between(4096, 2097152),
-        )
-        .distinct(links.c.resource_id)
-        .order_by(links.c.resource_id, links.c.updated_at.desc(), links.c.id.desc())
-    )
+    """The vector index is restricted to maps."""
+    return public_thumbnails().where(resources.c.gbl_resourceClass_sm.any("Maps"))
 
 
 def bodies(keys):
@@ -208,19 +187,6 @@ def read_index():
     if not rows:
         return [], np.empty((0, 512), dtype=np.float32)
     return [r[:4] for r in rows], np.stack([np.frombuffer(r[4], dtype=np.float32) for r in rows])
-
-
-def clean_preview(data):
-    """Strip embedded metadata and bound the thumbnail before delivery or captioning."""
-    import base64
-
-    with Image.open(io.BytesIO(data), formats=["JPEG", "PNG"]) as image:
-        if max(image.size) > 2048:
-            raise ValueError("Oversized image")
-        image.thumbnail((640, 640))
-        jpeg = io.BytesIO()
-        image.convert("RGB").save(jpeg, format="JPEG", quality=88)
-    return "data:image/jpeg;base64," + base64.b64encode(jpeg.getvalue()).decode()
 
 
 def current_images(rows):

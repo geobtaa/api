@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import ValidationError
 
 from app.api.v1.endpoint_modules import conversation as endpoint
-from app.services.conversation import catalog, dictionary, provider
+from app.services.conversation import catalog, dictionary, previews, provider
 from app.services.conversation.service import Claim, Summary, Turn, cited, respond
 
 pytestmark = pytest.mark.asyncio
@@ -20,6 +20,7 @@ def plan(**values):
             "action": "discover",
             "keywords": None,
             "alternatives": [],
+            "feature_name": None,
             "visual_style": None,
             "visual_query": None,
             "place": None,
@@ -39,6 +40,7 @@ def plan(**values):
 @pytest.fixture
 def client(monkeypatch):
     monkeypatch.delenv("CONVERSATION_DICTIONARY_ENABLED", raising=False)
+    monkeypatch.setattr(previews, "for_records", lambda ids: {})
     p = provider.Provider()
     p.generate = AsyncMock()
     return p
@@ -78,7 +80,7 @@ async def test_rejects_diagnostic_context(client, raw):
 
 
 async def test_turn_preserves_scope_and_quotes_real_source(monkeypatch, client):
-    search = AsyncMock(return_value=["a/b"])
+    search = AsyncMock(return_value=(["a/b"], 105))
     monkeypatch.setattr(catalog, "search_ids", search)
     monkeypatch.setattr(
         catalog, "evidence", AsyncMock(return_value={"a/b": {"dct_title_s": "Streetcar routes"}})
@@ -105,6 +107,7 @@ async def test_turn_preserves_scope_and_quotes_real_source(monkeypatch, client):
         [("include_filters[schema_provider_s][]", "Library")],
         client,
     )
+    assert result.total_count == 105
     assert result.answer == "Streetcar map [1]"
     assert result.citations[0].url == "/resources/a%2Fb"
     assert result.citations[0].excerpt == "Streetcar routes"
@@ -184,7 +187,7 @@ async def test_selection_is_scoped(monkeypatch, client):
 
 async def test_answer_failure_keeps_search(monkeypatch, client):
     client.generate.side_effect = [plan(keywords="roads"), TimeoutError()]
-    monkeypatch.setattr(catalog, "search_ids", AsyncMock(return_value=["1"]))
+    monkeypatch.setattr(catalog, "search_ids", AsyncMock(return_value=(["1"], 1)))
     monkeypatch.setattr(
         catalog, "evidence", AsyncMock(return_value={"1": {"dct_title_s": "Roads"}})
     )
@@ -368,7 +371,7 @@ async def test_new_topic_with_year_still_changes_search():
 
 
 async def test_exploratory_fallback_preserves_filters_and_cites_related_maps(monkeypatch, client):
-    search = AsyncMock(side_effect=[[], ["city"]])
+    search = AsyncMock(side_effect=[([], 0), (["city"], 36)])
     monkeypatch.setattr(catalog, "search_ids", search)
     monkeypatch.setattr(
         catalog, "evidence", AsyncMock(return_value={"city": {"dct_title_s": "View of Chicago"}})
@@ -397,6 +400,7 @@ async def test_exploratory_fallback_preserves_filters_and_cites_related_maps(mon
     )
     assert response.status == "answered"
     assert dict(response.search_params)["q"] == "bird's eye view"
+    assert response.total_count == 36
     assert "Art Deco" in response.search_note
     assert "broadened" in response.search_note
     for call in search.await_args_list:
@@ -419,7 +423,7 @@ async def test_visual_fallback_only_displays_verified_ids_and_sends_no_images(mo
     from app.services.conversation.service import VisualMatch
 
     monkeypatch.setenv("CONVERSATION_VISUAL_ENABLED", "true")
-    monkeypatch.setattr(catalog, "search_ids", AsyncMock(return_value=[]))
+    monkeypatch.setattr(catalog, "search_ids", AsyncMock(return_value=([], 0)))
     card = VisualMatch(
         id="a",
         title="London",
@@ -465,7 +469,7 @@ async def test_summary_outage_preserves_verified_previews(monkeypatch, client):
         for i in range(4)
     ]
     monkeypatch.setattr(visual, "suggestions", AsyncMock(return_value=cards))
-    monkeypatch.setattr(catalog, "search_ids", AsyncMock(return_value=[]))
+    monkeypatch.setattr(catalog, "search_ids", AsyncMock(return_value=([], 0)))
     client.generate.side_effect = [plan(visual_query="city panorama"), TimeoutError()]
     result = await respond(Turn(message="Show me city panoramas"), [], client)
     assert result.visual_matches == cards[:3]
@@ -479,7 +483,7 @@ async def test_visual_disabled_stays_off(monkeypatch, client):
     monkeypatch.delenv("CONVERSATION_VISUAL_ENABLED", raising=False)
     lookup = AsyncMock()
     monkeypatch.setattr(visual, "suggestions", lookup)
-    monkeypatch.setattr(catalog, "search_ids", AsyncMock(return_value=[]))
+    monkeypatch.setattr(catalog, "search_ids", AsyncMock(return_value=([], 0)))
     client.generate.return_value = plan(visual_query="hand colored", keywords="hand colored")
     response = await respond(Turn(message="Show me hand colored maps"), [], client)
     assert response.status == "empty"
@@ -490,7 +494,7 @@ async def test_date_refinement_preserves_visual_intent(monkeypatch, client):
     from app.services.conversation import visual
 
     monkeypatch.setenv("CONVERSATION_VISUAL_ENABLED", "true")
-    monkeypatch.setattr(catalog, "search_ids", AsyncMock(return_value=[]))
+    monkeypatch.setattr(catalog, "search_ids", AsyncMock(return_value=([], 0)))
     lookup = AsyncMock(return_value=[])
     monkeypatch.setattr(visual, "suggestions", lookup)
     client.generate.return_value = plan(keywords="major cities")
@@ -522,7 +526,7 @@ async def test_chat_answers_quoted_follow_up_using_verified_preview(monkeypatch,
     from app.services.conversation.service import VisualMatch
 
     monkeypatch.setenv("CONVERSATION_VISUAL_ENABLED", "true")
-    monkeypatch.setattr(catalog, "search_ids", AsyncMock(return_value=[]))
+    monkeypatch.setattr(catalog, "search_ids", AsyncMock(return_value=([], 0)))
     card = VisualMatch(
         id="city",
         title="Chicago",
@@ -614,3 +618,150 @@ async def test_follow_up_revisits_displayed_maps_only(monkeypatch, client, avail
     else:
         assert result.status == "empty"
         assert client.generate.await_count == 1
+
+
+async def test_named_water_body_search_and_citation_thumbnails(monkeypatch, client):
+    def match(label, kind):
+        return {"attributes": {"display_name": label, "placetype": kind}}
+
+    items = [
+        match("Lake Superior, United States", "lake"),
+        match("Lake Superior Provincial Park, Ontario", "nature_reserve"),
+        match("Lake Superior, Nigeria", "lake"),
+    ]
+    monkeypatch.setattr(
+        catalog, "build_nominatim_search_response", AsyncMock(return_value={"data": items})
+    )
+    monkeypatch.delenv("CONVERSATION_VISUAL_ENABLED", raising=False)
+    records = {"a": {"dct_title_s": "Lake Superior"}, "b": {"dct_title_s": "Highway"}}
+    monkeypatch.setattr(catalog, "search_ids", AsyncMock(return_value=(list(records), 105)))
+    monkeypatch.setattr(catalog, "evidence", AsyncMock(return_value=records))
+    monkeypatch.setattr(
+        previews, "for_records", lambda ids: {"a": "data:image/jpeg;base64,PRIVATE"}
+    )
+    proposal = plan(keywords="", place="Lake Superior", resource_class="Maps")
+    client.generate.side_effect = [
+        proposal,
+        Summary(
+            visual_answer=None,
+            visual_ids=[],
+            claims=[
+                Claim(record_id=i, field="dct_title_s", statement=records[i]["dct_title_s"])
+                for i in ["b", "a"]
+            ],
+            suggestions=[],
+        ),
+    ]
+    result = await respond(
+        Turn(message="I’m looking for Lake Superior maps before 1960"), [], client
+    )
+    params = dict(result.search_params)
+    assert params["q"] == "Lake Superior"
+    assert params[catalog.YEAR + "[end]"] == "1959"
+    assert params["include_filters[gbl_resourceClass_sm][]"] == "Maps"
+    assert "geo_label" not in params
+    assert result.citations[0].preview is None
+    assert result.citations[1].preview.endswith("PRIVATE")
+    assert not result.visual_matches
+    context = client.generate.await_args.args[1]
+    assert context["thumbnail_ids"] == ["a"]
+    assert "PRIVATE" not in str(context)
+
+    # A specific spatial request still needs a real boundary and excludes the park.
+    client.generate.side_effect = [proposal.model_copy(update={"relation": "within"})]
+    follow = await respond(
+        Turn(message="Show maps entirely within Lake Superior", mode="ask"), [], client
+    )
+    assert follow.total_count is None
+    assert follow.status == "clarify"
+    assert follow.answer == "Which Lake Superior did you mean?"
+    assert follow.suggestions == ["Lake Superior, United States", "Lake Superior, Nigeria"]
+
+
+async def test_missing_place_has_no_fake_suggestion(monkeypatch, client):
+    monkeypatch.setattr(
+        catalog, "build_nominatim_search_response", AsyncMock(return_value={"data": []})
+    )
+    client.generate.return_value = plan(place="Unlocated")
+    result = await respond(Turn(message="Show maps of Unlocated", mode="ask"), [], client)
+    assert result.status == "clarify"
+    assert "Unlocated" in result.answer
+    assert result.suggestions == []
+
+
+@pytest.mark.parametrize("action", ["compare", "discuss_previews"])
+async def test_discuss_prior_citations_rechecks_search_scope(monkeypatch, client, action):
+    eligible = AsyncMock(return_value=["lake"])
+    monkeypatch.setattr(catalog, "eligible_ids", eligible)
+    evidence = AsyncMock(return_value={"lake": {"dct_title_s": "Lake Superior"}})
+    monkeypatch.setattr(catalog, "evidence", evidence)
+    client.generate.side_effect = [
+        plan(action=action, keywords="other topic"),
+        Summary(
+            visual_ids=[],
+            visual_answer=None,
+            claims=[Claim(record_id="lake", field="dct_title_s", statement="Lake Superior")],
+            suggestions=[],
+        ),
+    ]
+    result = await respond(
+        Turn(
+            mode="ask",
+            message="Which of those would you choose?",
+            search_params="q=Lake+Superior",
+            history=[
+                {
+                    "question": "Lake maps?",
+                    "answer": "See these two.",
+                    "citation_ids": ["lake", "hidden"],
+                }
+            ],
+        ),
+        [],
+        client,
+    )
+    assert result.search_url == "/search?q=Lake+Superior"
+    eligible.assert_awaited_once_with(
+        [("q", "Lake Superior")], ["lake", "hidden"], match_keywords=True
+    )
+    evidence.assert_awaited_once_with(["lake"])
+    assert result.total_count is None
+    assert [c.id for c in result.citations] == ["lake"]
+
+
+async def test_catalog_count_is_independent_of_evidence_limit(monkeypatch):
+    service = catalog.SearchService()
+    monkeypatch.setattr(catalog, "SearchService", lambda: service)
+    service.search = AsyncMock(
+        return_value={"meta": {"pages": {"total_count": 2187}}, "data": [{"id": "first"}]}
+    )
+    ids, count = await catalog.search_ids([("q", "lake")])
+    assert ids == ["first"]
+    assert count == 2187
+    assert service.search.await_args.kwargs["limit"] == 8
+
+
+async def test_regional_coverage_does_not_confirm_named_feature(monkeypatch, client):
+    monkeypatch.setattr(catalog, "eligible_ids", AsyncMock(return_value=["lake"]))
+    monkeypatch.setattr(
+        catalog,
+        "evidence",
+        AsyncMock(return_value={"lake": {"dct_title_s": "Lake Superior and northern Michigan"}}),
+    )
+    client.generate.return_value = plan(action="compare", feature_name="Isle Royale")
+    result = await respond(
+        Turn(
+            mode="ask",
+            message="Which of those show Isle Royale?",
+            search_params="q=Lake+Superior",
+            history=[
+                {"question": "Lake maps?", "answer": "A regional map.", "citation_ids": ["lake"]}
+            ],
+        ),
+        [],
+        client,
+    )
+    assert not result.citations
+    assert "can’t confirm" in result.answer
+    assert result.suggestions == ["Find maps of Isle Royale"]
+    client.generate.assert_awaited_once()

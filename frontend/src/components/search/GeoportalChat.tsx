@@ -151,12 +151,29 @@ function CitedText({ turn }: { turn: Answer }) {
       {turn.answer.split('\n').map((line, i) => {
         const source = turn.citations[i];
         return (
-          <p key={i}>
+          <p key={i} className="flow-root">
             {source ? (
               <>
+                {source.preview && (
+                  <Link
+                    to={source.url}
+                    aria-label={'Open previewed record, ' + source.title}
+                    className="float-right mb-2 ml-3 rounded-md border border-gray-200 bg-gray-50"
+                    onClick={() =>
+                      pushDataLayerEvent('conversation_source_open')
+                    }
+                  >
+                    <img
+                      className="h-28 w-28 rounded-md object-contain sm:h-36 sm:w-44"
+                      src={source.preview}
+                      alt=""
+                    />
+                  </Link>
+                )}
                 {line.replace(/ \[\d+\]$/, '')}{' '}
                 <Link
                   to={source.url}
+                  className="gc-citation"
                   aria-label={'Source ' + (i + 1) + ', ' + source.title}
                   onClick={() => pushDataLayerEvent('conversation_source_open')}
                 >
@@ -170,6 +187,37 @@ function CitedText({ turn }: { turn: Answer }) {
         );
       })}
     </div>
+  );
+}
+
+function MatchCount({ turn }: { turn: Answer }) {
+  const total = turn.total_count;
+  if (total == null) return null;
+  const query = new URLSearchParams(turn.search_url.split('?')[1]);
+  const classes = [
+    ...query.getAll('include_filters[gbl_resourceClass_sm][]'),
+    ...query.getAll('fq[gbl_resourceClass_sm][]'),
+  ];
+  const noun = classes.length === 1 && classes[0] === 'Maps' ? 'map' : 'record';
+  const count = total.toLocaleString() + ' ' + noun + (total === 1 ? '' : 's');
+  if (!query.has('view')) query.set('view', 'list');
+  const visual = turn.visual_matches?.length || 0;
+  const cited = turn.citations.length;
+  return (
+    <p className="mb-3">
+      <Link
+        to={'/search?' + query}
+        className="font-semibold text-blue-700 underline"
+      >
+        {count}
+      </Link>{' '}
+      {total === 1 ? 'matches' : 'match'} your catalog search.
+      {visual > 0
+        ? ` Image search also suggested ${visual} ${visual === 1 ? 'preview' : 'previews'}.`
+        : cited > 0 && cited < total
+          ? ` Here ${cited === 1 ? 'is' : 'are'} ${cited} to explore.`
+          : null}
+    </p>
   );
 }
 
@@ -199,6 +247,7 @@ function Reply({ turn }: { turn: Answer }) {
   return (
     <div className="gc-assistant">
       <div className="mb-2 font-semibold text-brand">Geoportal</div>
+      <MatchCount turn={turn} />
       {turn.visual_answer && <p>{turn.visual_answer}</p>}
       {turn.search_note && (
         <p className={turn.visual_answer ? 'gc-note' : ''}>
@@ -268,6 +317,9 @@ export function GeoportalChat({
   const input = useRef<HTMLTextAreaElement>(null);
   const thread = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLDivElement>(null);
+  // Keep the server-rendered composer read-only until React can retain input.
+  const [ready, setReady] = useState(false);
+  useEffect(() => setReady(true), []);
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const pending = chat?.pending;
@@ -486,6 +538,7 @@ export function GeoportalChat({
                   send(draft);
                 }
               }}
+              readOnly={!ready}
               aria-label="Message Geoportal"
               placeholder={
                 ids.length

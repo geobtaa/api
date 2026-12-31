@@ -9,6 +9,7 @@ from urllib.parse import quote, urlencode
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from . import catalog
+from . import previews as catalog_previews
 from .provider import Provider, Usage
 
 logger = logging.getLogger(__name__)
@@ -17,6 +18,7 @@ ResourceId = Annotated[str, StringConstraints(min_length=1, max_length=300)]
 
 
 class Exchange(BaseModel):
+    citation_ids: list[ResourceId] = Field(default_factory=list, max_length=5)
     visual_ids: list[ResourceId] = Field(default_factory=list, max_length=3)
     visual_query: str = Field(default="", max_length=280)
     question: Message
@@ -37,6 +39,7 @@ class Citation(BaseModel):
     title: str
     url: str
     excerpt: str
+    preview: str | None = None
     field: str
 
 
@@ -67,6 +70,7 @@ class VisualMatch(BaseModel):
 class Reply(BaseModel):
     status: Literal["answered", "clarify", "empty", "keyword", "results"]
     answer: str
+    total_count: int | None = Field(default=None, ge=0)
     search_url: str
     search_params: catalog.Pairs
     citations: list[Citation] = Field(default_factory=list)
@@ -90,10 +94,15 @@ When seeking maps by appearance (palette, viewpoint, art style, symbols, decorat
 or illustration), set visual_query to one short descriptive phrase suitable for image
 retrieval. Include the requested subject, viewpoint and style. Retain these visual cues
 on follow-ups that refine the results. Use null for nonvisual searches.
-When the last exchange has visual_ids and the user asks about the displayed maps
+When the last exchange has a nonempty list of visual_ids and the user asks about the displayed maps
 (e.g. which to open first, why you chose one, what is in the second, or how they
 compare), use discuss_previews and leave search criteria unchanged. This includes
-implicit references like "which one?". Use refine for changes to filters or subject.
+implicit references like "which one?". For questions about specific previous
+citations, or "which of those" when only citation_ids are present, use compare
+and leave criteria unchanged. For "which of those show [named feature]?" or
+similar requests to verify coverage on previously cited maps, copy just the
+literal proper name from the question into feature_name. Otherwise set it to
+null. Use refine for changes to filters or subject.
 For a requested artistic style, copy just the style name from the question into
 visual_style and include it in the initial keywords. Otherwise use null. Do not
 convert a style into a date range. A phrase like "major cities" is not a named place.
@@ -104,6 +113,9 @@ Preserve place qualifiers. Extract explicitly requested resource class,
 format, access, dates and place separately. Place must be a geographic name, with region or
 country if supplied. For "maps of <place>" set place to that name and keywords to the
 remaining topic or an empty string. State names and countries are places even with dates.
+For maps of named lakes, rivers, seas and oceans, use the full feature name as
+keywords and leave place null unless the patron requests a spatial filter.
+Do not ask which region a named body of water is in for a subject search.
 Do not infer borders or coordinates. Use null for unchanged criteria,
 empty keywords to search by filters alone. Return complete desired keyword text on refinement.
 For filter-only refinements leave keywords null to keep the current topic.
@@ -134,6 +146,8 @@ you would choose, recommend one and say why. Never display record IDs,
 field names, "this record" or "matches". Don't repeat the search note in the claims.
 Return up to three short claims for discovery and up to five for comparisons.
 Use one per relevant resource. Cite the exact record_id and metadata field.
+For equally relevant records, prefer those in thumbnail_ids. Lead with the most
+direct match. Thumbnail availability is not evidence of content.
  For a comparison mention relevant differences.
 Do not give URLs, counts, citation numbers, general knowledge or speculate about contents.
 Use exact resource IDs, with no repeats. Cite the field that best explains the match.
@@ -142,11 +156,18 @@ where available. Prefer relevant cities over smaller towns if requested. Never c
 a visual style from a date, title, or technique. You have not inspected the images.
 Do not claim a partial match meets every requirement. Suggest a different catalog
 term or date range when a style is unverified. Avoid restating the same search.
+When checking whether any listed maps show a specific feature, require direct
+support in that record's metadata. Regional coverage, expected geography, date,
+and scale cannot establish the presence of a particular feature. Never infer
+that a map depicts an island from the name of its lake, or a landmark from its
+city. If none confirm the requested detail, return an empty claims list. Offer
+a follow-up search for the named feature instead of guessing or recommending
+an unverified record. Never use the question or prior answers as evidence.
 If evidence is insufficient return no claims. Suggest at most two short follow-ups
 of under eight words in the voice of the patron. Use plain text and no quote marks.
 Suggest dates only when relevant to the question."""
 QUESTIONS = {
-    "location": "Which city, state or country should I search?",
+    "location": "Which place do you mean? A nearby city or region would help.",
     "period": "What year or range of years should I use?",
     "subject": "I can help find maps and geospatial data. What place or topic should I search?",
 }
@@ -192,6 +213,7 @@ def cited(summary: Summary, records: dict) -> tuple[str, list[Citation]]:
 
 async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply:
     pairs = catalog.parse_context(turn.search_params)
+    total_count = None
     note = ""
     visual_answer = ""
     visual_query = ""
@@ -202,6 +224,7 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
         return Reply(
             status=status,
             answer=answer,
+            total_count=total_count,
             search_url="/search?" + urlencode(pairs),
             search_params=pairs,
             usage=provider.usage,
@@ -234,22 +257,35 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
     }
     visual_enabled = os.getenv("CONVERSATION_VISUAL_ENABLED") == "true"
     previous = turn.history[-1] if turn.history else None
+    selected = turn.selected_ids
+    feature = ""
     discuss = False
-    if not turn.selected_ids:
+    if not selected:
         proposal = await provider.generate(PLAN, context, catalog.Proposal)
         if proposal.action == "clarify":
             return reply("clarify", QUESTIONS.get(proposal.clarification, QUESTIONS["subject"]))
-        discuss = proposal.action == "discuss_previews"
-        if discuss and not (visual_enabled and previous and previous.visual_ids):
-            return reply("clarify", "Which map would you like to know more about?")
-    if not turn.selected_ids and not discuss:
+        if previous and proposal.action in {"compare", "discuss_previews"}:
+            if (
+                previous.visual_ids
+                and visual_enabled
+                and (proposal.action == "discuss_previews" or not previous.citation_ids)
+            ):
+                discuss = True
+            elif previous.citation_ids:
+                selected = previous.citation_ids
+                feature = (proposal.feature_name or "").strip()
+            elif proposal.action == "discuss_previews":
+                return reply("clarify", "Which map would you like to know more about?")
+    if not selected and not discuss:
         proposal = catalog.explicit_bounds(turn.message, proposal, pairs)
         try:
             pairs, choices = await catalog.translate(pairs, proposal)
         except ValueError:
             return reply("clarify", "Check the search terms and date range, then try again.")
+        if choices is None:
+            return reply("clarify", f"I couldn’t locate {proposal.place}. What region is it in?")
         if choices:
-            return reply("clarify", QUESTIONS["location"], suggestions=choices)
+            return reply("clarify", f"Which {proposal.place} did you mean?", suggestions=choices)
 
     scope = pairs + theme
     if discuss:
@@ -265,21 +301,42 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
         if not previews:
             return reply("empty", "I couldn’t reopen those previews with the current filters.")
         ids = []
-    elif turn.selected_ids:
-        ids = await catalog.eligible_ids(
-            scope, list(dict.fromkeys(turn.selected_ids)), match_keywords=True
-        )
+    elif selected:
+        ids = await catalog.eligible_ids(scope, list(dict.fromkeys(selected)), match_keywords=True)
     else:
-        ids = await catalog.search_ids(scope)
+        ids, total_count = await catalog.search_ids(scope)
     records = await catalog.evidence(ids) if ids else {}
-    discovering = not turn.selected_ids and not discuss
+    # Regional overlap alone cannot confirm a named feature on a particular map.
+    if (
+        records
+        and feature
+        and len(feature) <= 100
+        and feature.casefold() in turn.message.casefold()
+    ):
+        records = {
+            rid: fields
+            for rid, fields in records.items()
+            if any(
+                feature.casefold() in fields.get(key, "").casefold()
+                for key in ("dct_title_s", "dct_description_sm", "dct_spatial_sm")
+            )
+        }
+        if not records:
+            return reply(
+                "results",
+                f"I can’t confirm from those catalog descriptions whether the maps show {feature}. "
+                "You can open the maps above to check.",
+                suggestions=[f"Find maps of {feature}"],
+            )
+    discovering = not selected and not discuss
     if discovering and not records:
         original = dict(pairs).get("q", "")
         for term in catalog.related_queries(turn.message, proposal, original):
             candidate = [(k, v) for k, v in pairs if k != "q"] + [("q", term)]
-            ids = await catalog.search_ids(candidate + theme)
+            ids, candidate_count = await catalog.search_ids(candidate + theme)
             records = await catalog.evidence(ids) if ids else {}
             if records:
+                total_count = candidate_count
                 pairs = candidate
                 scope = pairs + theme
                 note = f"I broadened the search to “{term}” and kept your filters."
@@ -319,16 +376,24 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
         return reply(
             "empty",
             "None of the selected records are in the current results."
-            if turn.selected_ids
+            if selected
             else "No match with these filters. Which place, period or subject matters most?",
             dictionary_matches=matches,
         )
+    thumbnails = {}
+    if records:
+        try:
+            async with asyncio.timeout(2):
+                thumbnails = await asyncio.to_thread(catalog_previews.for_records, list(records))
+        except Exception as exc:
+            logger.warning("Catalog previews unavailable: %s", type(exc).__name__)
     try:
         summary = await provider.generate(
             ANSWER,
             {
                 "message": turn.message,
                 "records": records,
+                "thumbnail_ids": list(thumbnails),
                 "recent_conversation": context["history"][-2:],
                 "search_note": note,
                 "visual_query": visual_query,
@@ -351,6 +416,9 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
         ):
             visual_answer = lead
         text, citations = cited(summary, records)
+        if not visual_matches:
+            for citation in citations:
+                citation.preview = thumbnails.get(citation.id)
     except Exception as exc:
         logger.warning("Answer unavailable: %s", type(exc).__name__)
         visual_matches = previews[:3]
@@ -367,14 +435,15 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
         if s.strip() and "://" not in s and not catalog.literal(s, pairs)
     ]
     if not citations:
-        return reply(
-            "results",
-            "These previews look related. Check the images for the details you need."
-            if visual_matches
-            else "I couldn’t verify that in the records. Which detail matters most?",
-            dictionary_matches=matches,
-            suggestions=suggestions,
-        )
+        message = "I couldn’t verify that in the records. Which detail matters most?"
+        if visual_matches:
+            message = "These previews look related. Check the images for the details you need."
+        elif selected and not turn.selected_ids:
+            message = (
+                "The catalog descriptions for those records don’t confirm that detail. "
+                "You can open the records above to check, or ask me to search the full catalog."
+            )
+        return reply("results", message, dictionary_matches=matches, suggestions=suggestions)
     return reply(
         "answered", text, citations=citations, dictionary_matches=matches, suggestions=suggestions
     )

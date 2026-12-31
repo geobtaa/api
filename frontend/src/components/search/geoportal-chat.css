@@ -126,7 +126,7 @@
   font-size: 14px;
   color: #4b5563;
 }
-.gc-prose a {
+.gc-citation {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -139,7 +139,7 @@
   font-size: 13px;
   font-weight: 650;
 }
-.gc-prose a:hover {
+.gc-citation:hover {
   background: #dbeafe;
 }
 .gc-previews {

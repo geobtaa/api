@@ -42,6 +42,7 @@ class Proposal(BaseModel):
     action: Literal["discover", "refine", "clarify", "compare", "discuss_previews"]
     keywords: str | None
     alternatives: list[str]
+    feature_name: str | None
     visual_style: str | None
     visual_query: str | None
     place: str | None
@@ -173,7 +174,7 @@ def related_queries(message: str, proposal: Proposal, query: str) -> list[str]:
     return result[:3]
 
 
-async def translate(current: Pairs, p: Proposal) -> tuple[Pairs, list[str]]:
+async def translate(current: Pairs, p: Proposal) -> tuple[Pairs, list[str] | None]:
     pairs = current.copy()
     if p.keywords is not None:
         q = simple_keywords(p.keywords)
@@ -228,12 +229,26 @@ async def translate(current: Pairs, p: Proposal) -> tuple[Pairs, list[str]]:
             for x in choices
             if label in {x["display_name"].casefold(), x["display_name"].split(",")[0].casefold()}
         ]
-        if len(exact) == 1:
+        # A map of a named water body is usually about the feature. A
+        # rectangular overlap also retrieves unrelated maps of nearby places.
+        # Respect explicit spatial constraints and existing map filters.
+        if (
+            exact
+            and not p.relation
+            and not any(k.startswith(GEO) for k, _ in current)
+            and all(
+                x.get("placetype") in {"lake", "river", "reservoir", "sea", "ocean"} for x in exact
+            )
+        ):
+            topic = dict(pairs).get("q", "") if p.keywords is not None else ""
+            name = p.place.strip()
+            if label not in topic.casefold():
+                topic = f"{name} {topic}".strip()
+            return [(k, v) for k, v in pairs if k != "q"] + [("q", simple_keywords(topic))], []
+        if exact:
             choices = exact
         if len(choices) != 1:
-            return current, [x["display_name"][:180] for x in choices] or [
-                "Specify a city and state or country."
-            ]
+            return current, [x["display_name"][:180] for x in choices] or None
         place = choices[0]
         pairs.append(("geo_label", place["display_name"]))
         for key, value in {
@@ -290,7 +305,7 @@ async def eligible_ids(pairs: Pairs, ids: list[str], *, match_keywords: bool = F
     return [rid for rid in ids if rid in found]
 
 
-async def search_ids(pairs: Pairs) -> list[str]:
+async def search_ids(pairs: Pairs) -> tuple[list[str], int]:
     criteria = arguments(pairs)
     params = dict(pairs)
     result = await SearchService().search(
@@ -304,7 +319,7 @@ async def search_ids(pairs: Pairs) -> list[str]:
     )
     if "error" in result:
         raise RuntimeError("Search unavailable")
-    return [row["id"] for row in result["data"]]
+    return [row["id"] for row in result["data"]], result["meta"]["pages"]["total_count"]
 
 
 def public_rows():
