@@ -645,6 +645,7 @@ See [the viewer integration](ogm-viewer.md) for dependency and upgrade policy.
 ## Conversational search
 
 Run `npx playwright test -c playwright.conversation.config.ts` in `frontend/`
-to check question routing, citations, follow-ups, keyboard-only search and
+to check the dedicated chat route, citations, visual previews, follow-ups,
+draft retention across catalog navigation, new chats, keyword search and
 accessibility with mocked responses. See [Ask the Geoportal](../backend/conversational_search.md)
 for the API contract and optional live evaluation.

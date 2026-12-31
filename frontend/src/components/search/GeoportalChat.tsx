@@ -1,0 +1,562 @@
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router';
+import {
+  ArrowUp,
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Clipboard,
+  Columns2,
+  ListFilter,
+  Map as MapIcon,
+  Plus,
+  ScanLine,
+  Square,
+  SquarePen,
+  ThumbsDown,
+  ThumbsUp,
+  TrainFront,
+  X,
+} from 'lucide-react';
+import { useConversation } from '../../context/ConversationContext';
+import { pushDataLayerEvent } from '../../services/analytics';
+import type { Answer, Evidence, VisualMatch } from '../../utils/conversation';
+import type { GeoDocument } from '../../types/api';
+import './geoportal-chat.css';
+
+const starters = [
+  [MapIcon, 'Find illustrated bird’s-eye maps of big cities'],
+  [TrainFront, 'Show me streetcar maps of Minneapolis before 1940'],
+  [ScanLine, 'Find aerial photos of Wisconsin from the 1950s'],
+] as const;
+
+function Compass({ large = false }: { large?: boolean }) {
+  return (
+    <svg
+      aria-hidden="true"
+      className={large ? 'gc-compass gc-large' : 'gc-compass'}
+      viewBox="0 0 48 48"
+    >
+      <circle cx="24" cy="24" r="23" fill="#073f56" />
+      <circle
+        cx="24"
+        cy="24"
+        r="16"
+        fill="none"
+        stroke="#afd5d2"
+        strokeWidth="1"
+      />
+      <path
+        d="M24 4v6m0 28v6M4 24h6m28 0h6"
+        stroke="#f4f6ef"
+        strokeWidth="1.6"
+      />
+      <path d="M36 10 28 28 12 38l8-18Z" fill="#6ee2c4" />
+      <path d="m36 10-8 18-8-8Z" fill="white" />
+      <circle cx="24" cy="24" r="2.7" fill="#073f56" />
+    </svg>
+  );
+}
+
+function Welcome({
+  send,
+  scoped,
+  total,
+}: {
+  send: (q: string) => void;
+  scoped: boolean;
+  total?: number;
+}) {
+  return (
+    <div className="gc-welcome">
+      <div className="gc-art">
+        <svg viewBox="0 0 440 130" aria-hidden="true" fill="none">
+          {Array.from({ length: 16 }, (_, i) => (
+            <path
+              key={i}
+              d={`M0 ${39 + i * 4}C70 ${-58 + i * 10} 110 ${180 - i * 6} 218 ${58 + i * 1.6}S360 ${154 - i * 9} 440 ${49 + i * 3}`}
+              stroke="currentColor"
+              strokeWidth=".85"
+            />
+          ))}
+        </svg>
+        <Compass large />
+      </div>
+      <h2>
+        {scoped ? 'Let’s explore these results' : 'What are you looking for?'}
+      </h2>
+      <p>
+        {scoped
+          ? 'Ask about this search or choose records to compare.'
+          : 'Describe a map, a place, or the data you need.'}
+      </p>
+      <div className="gc-starters">
+        {starters.map(([Icon, text], i) => {
+          const message = scoped
+            ? [
+                'Which records should I look at first?',
+                'Which of these maps are publicly available?',
+                'What years do these records cover?',
+              ][i]
+            : text;
+          return (
+            <button key={text} onClick={() => send(message)}>
+              <span>
+                <Icon size={18} aria-hidden />
+              </span>
+              {message}
+              <ArrowUpRight aria-hidden size={17} />
+            </button>
+          );
+        })}
+      </div>
+      {scoped && total !== undefined && (
+        <p>{total.toLocaleString()} catalog results</p>
+      )}
+    </div>
+  );
+}
+
+function Sources({
+  items,
+  title = 'Sources',
+}: {
+  items: Evidence[];
+  title?: string;
+}) {
+  if (!items.length) return null;
+  return (
+    <details className="gc-sources">
+      <summary>
+        <span>
+          {title} ({items.length})
+        </span>
+        <ChevronDown size={15} aria-hidden />
+      </summary>
+      <ol>
+        {items.map((item, i) => (
+          <li key={item.id}>
+            <Link
+              to={item.url}
+              onClick={() => pushDataLayerEvent('conversation_source_open')}
+            >
+              {i + 1}. {item.title}
+              <ArrowUpRight size={14} aria-hidden />
+            </Link>
+            <blockquote>{item.excerpt}</blockquote>
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
+function Previews({ items }: { items: VisualMatch[] }) {
+  if (!items.length) return null;
+  return (
+    <ul aria-label="Visual matches" className="gc-previews">
+      {items.map((item) => (
+        <li key={item.id}>
+          <Link
+            to={item.url}
+            onClick={() => pushDataLayerEvent('conversation_visual_open')}
+          >
+            <img src={item.preview} alt="" />
+            <span className="gc-record-title">{item.title}</span>
+            <span className="gc-record-period">
+              {item.period}
+              <ArrowUpRight aria-hidden size={16} />
+            </span>
+          </Link>
+          {item.description && (
+            <details>
+              <summary>
+                AI image description
+                <ChevronDown size={14} aria-hidden />
+              </summary>
+              <p>{item.description}</p>
+            </details>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function CitedText({ turn }: { turn: Answer }) {
+  return (
+    <div className="gc-prose">
+      {turn.answer.split('\n').map((line, i) => {
+        const source = turn.citations[i];
+        return (
+          <p key={i}>
+            {source ? (
+              <>
+                {line.replace(/ \[\d+\]$/, '')}{' '}
+                <Link
+                  to={source.url}
+                  aria-label={'Source ' + (i + 1) + ', ' + source.title}
+                  onClick={() => pushDataLayerEvent('conversation_source_open')}
+                >
+                  {i + 1}
+                </Link>
+              </>
+            ) : (
+              line
+            )}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
+function Reply({ turn }: { turn: Answer }) {
+  const [rating, setRating] = useState<boolean | null>(null);
+  const [copied, setCopied] = useState(false);
+  const previews = turn.visual_matches || [];
+  const copy = async () => {
+    const text = [
+      turn.visual_answer,
+      turn.search_note,
+      turn.answer,
+      ...[...turn.citations, ...previews].map(
+        (c) => c.title + ' ' + new URL(c.url, window.location.origin)
+      ),
+    ]
+      .filter(Boolean)
+      .join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCopied(false);
+    }
+  };
+  return (
+    <div className="gc-assistant">
+      <div className="gc-byline">
+        <Compass />
+        Geoportal
+      </div>
+      {turn.visual_answer && <p>{turn.visual_answer}</p>}
+      {turn.search_note && (
+        <p className={turn.visual_answer ? 'gc-note' : ''}>
+          {turn.search_note}
+        </p>
+      )}
+      <Previews items={previews} />
+      {previews.length && turn.citations.length ? (
+        <details className="gc-sources">
+          <summary>
+            More from the catalog
+            <ChevronDown aria-hidden size={15} />
+          </summary>
+          <CitedText turn={turn} />
+        </details>
+      ) : (
+        !turn.visual_answer && <CitedText turn={turn} />
+      )}
+      <Sources items={turn.citations} />
+      <Sources
+        items={turn.dictionary_matches}
+        title="Experimental dictionary matches"
+      />
+      {turn.status === 'answered' && (
+        <div className="gc-tools">
+          {typeof navigator !== 'undefined' && navigator.clipboard && (
+            <button
+              onClick={copy}
+              aria-label={copied ? 'Copied' : 'Copy answer'}
+            >
+              {copied ? <Check size={16} /> : <Clipboard size={16} />}
+            </button>
+          )}
+          {[true, false].map((helpful) => (
+            <button
+              key={String(helpful)}
+              aria-label={helpful ? 'Helpful' : 'Not helpful'}
+              aria-pressed={rating === helpful}
+              onClick={() => {
+                if (rating === helpful) return;
+                setRating(helpful);
+                pushDataLayerEvent('conversation_feedback', { helpful });
+              }}
+            >
+              {helpful ? <ThumbsUp size={16} /> : <ThumbsDown size={16} />}
+            </button>
+          ))}
+          {rating !== null && <span>Thanks for your feedback</span>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function GeoportalChat({
+  results,
+  total,
+  scoped = false,
+}: {
+  results: GeoDocument[];
+  total?: number;
+  scoped?: boolean;
+}) {
+  const chat = useConversation();
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const input = useRef<HTMLTextAreaElement>(null);
+  const thread = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLElement>(null);
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
+  const pending = chat?.pending;
+  const failure = chat?.failure;
+  const turns = chat?.turns;
+  const draft = chat?.draft || '';
+  // iOS Safari resizes the visual viewport independently of CSS viewport units.
+  useEffect(() => {
+    const vp = window.visualViewport;
+    const el = root.current;
+    if (!vp || !el) return;
+    const sync = () => {
+      if (vp.scale !== 1) return;
+      el.style.height = vp.height + 'px';
+      el.style.top = vp.offsetTop + 'px';
+    };
+    sync();
+    vp.addEventListener('resize', sync);
+    vp.addEventListener('scroll', sync);
+    return () => {
+      vp.removeEventListener('resize', sync);
+      vp.removeEventListener('scroll', sync);
+    };
+  }, []);
+  useEffect(() => {
+    const el = input.current;
+    if (el) {
+      el.style.height = 'auto';
+      el.style.height = Math.min(el.scrollHeight, 128) + 'px';
+    }
+  }, [draft]);
+  useEffect(() => {
+    const scroll = thread.current;
+    if (!scroll) return;
+    const last = scroll.querySelector<HTMLElement>('[data-latest]');
+    if (last) scroll.scrollTop = last.offsetTop - 20;
+  }, [turns, pending, failure]);
+
+  if (!chat || !turns) return null;
+  const ids = results.filter((r) => selected.includes(r.id)).map((r) => r.id);
+  const latest = turns.at(-1);
+  const attempt = pending || failure;
+  const empty = !latest && !attempt;
+  const reset = () => {
+    chat.reset();
+    setSelecting(false);
+    setSelected([]);
+    void navigate('/ask', { replace: true });
+    input.current?.focus();
+  };
+  const send = (question: string) => {
+    if (!question.trim() || pending) return;
+    chat.ask(question, ids);
+    chat.setDraft('');
+    setSelecting(false);
+    setSelected([]);
+  };
+  const fallback = new URLSearchParams(failure?.params);
+  if (failure) fallback.set('q', failure.message);
+  const catalogParams = new URLSearchParams(params);
+  if (!catalogParams.has('view')) catalogParams.set('view', 'list');
+
+  return (
+    <main className="geo-chat" ref={root}>
+      <header className="gc-bar">
+        <div className="gc-brand">
+          <Compass />
+          <h1 id="ask-heading">
+            Geoportal <span>Chat</span>
+          </h1>
+        </div>
+        <Link to={'/search?' + catalogParams} className="gc-results">
+          <ListFilter size={17} aria-hidden />
+          {scoped ? 'Results' : 'Catalog'}
+          {scoped && total !== undefined && (
+            <span>{total.toLocaleString()}</span>
+          )}
+        </Link>
+        <button
+          aria-label="New conversation"
+          title="New conversation"
+          onClick={reset}
+        >
+          <SquarePen size={20} />
+        </button>
+      </header>
+      <section className="gc-thread" aria-labelledby="ask-heading" ref={thread}>
+        <div className="gc-flow">
+          {empty && <Welcome send={send} total={total} scoped={scoped} />}
+          {turns.map((turn, index) => (
+            <article
+              key={index}
+              data-latest={
+                !attempt && index === turns.length - 1 ? 'true' : undefined
+              }
+            >
+              <p className="gc-user">
+                <span className="sr-only">You </span>
+                {turn.question}
+              </p>
+              <Reply turn={turn} />
+            </article>
+          ))}
+          {attempt && (
+            <article data-latest="true">
+              <p className="gc-user">{attempt.message}</p>
+              {pending && (
+                <div className="gc-thinking" role="status">
+                  <Compass />
+                  Searching the catalog<span aria-hidden="true">…</span>
+                </div>
+              )}
+              {failure && (
+                <div role="alert" className="gc-failure">
+                  <p>{failure.reason}</p>
+                  <button onClick={chat.retry}>Retry</button>
+                  <Link to={'/search?' + fallback} onClick={chat.reset}>
+                    Search as keywords
+                  </Link>
+                </div>
+              )}
+            </article>
+          )}
+          {latest && !attempt && latest.suggestions.length > 0 && (
+            <div className="gc-suggestions">
+              {latest.suggestions.map((text, i) => (
+                <button key={i} onClick={() => send(text)}>
+                  {text}
+                  <ChevronRight size={16} aria-hidden />
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+      <footer className="gc-bottom">
+        <div className="gc-composer">
+          {selecting && (
+            <div className="gc-select">
+              <h2>Ask about specific results ({ids.length}/5)</h2>
+              <div>
+                {results.map((r) => (
+                  <label key={r.id}>
+                    <input
+                      type="checkbox"
+                      checked={ids.includes(r.id)}
+                      disabled={ids.length >= 5 && !ids.includes(r.id)}
+                      onChange={(e) =>
+                        setSelected(
+                          e.target.checked
+                            ? [...ids, r.id]
+                            : ids.filter((id) => id !== r.id)
+                        )
+                      }
+                    />
+                    {r.attributes?.ogm?.dct_title_s || r.id}
+                  </label>
+                ))}
+              </div>
+              {ids.length > 1 && (
+                <button
+                  onClick={() =>
+                    send(
+                      'Compare the selected records by coverage, date, format and access.'
+                    )
+                  }
+                  disabled={!!pending}
+                >
+                  <Columns2 size={16} />
+                  Compare selected
+                </button>
+              )}
+            </div>
+          )}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              send(draft);
+            }}
+          >
+            {!!results.length && (
+              <button
+                type="button"
+                aria-label="Ask about specific results"
+                title="Choose records to compare"
+                aria-expanded={selecting}
+                className="gc-add"
+                onClick={() => setSelecting(!selecting)}
+              >
+                {selecting ? <X size={19} /> : ids.length || <Plus size={21} />}
+              </button>
+            )}
+            <textarea
+              rows={1}
+              ref={input}
+              value={draft}
+              maxLength={1200}
+              onChange={(e) => chat.setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (
+                  e.key === 'Enter' &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing
+                ) {
+                  e.preventDefault();
+                  send(draft);
+                }
+              }}
+              aria-label="Message Geoportal"
+              placeholder={
+                ids.length
+                  ? 'Ask about your selection…'
+                  : latest
+                    ? 'Ask a follow-up…'
+                    : 'Message Geoportal…'
+              }
+            />
+            {pending ? (
+              <button
+                type="button"
+                aria-label="Stop response"
+                className="gc-send"
+                onClick={() => {
+                  chat.cancel();
+                  if (!draft) chat.setDraft(pending.message);
+                }}
+              >
+                <Square size={15} fill="currentColor" />
+              </button>
+            ) : (
+              <button
+                className="gc-send"
+                aria-label="Send message"
+                disabled={!draft.trim()}
+              >
+                <ArrowUp size={21} />
+              </button>
+            )}
+          </form>
+        </div>
+        <div className="gc-disclosure">
+          Uses OpenAI. Omit personal details and check sources.
+        </div>
+        <span className="sr-only" aria-live="polite">
+          {!attempt && latest ? latest.visual_answer || latest.answer : ''}
+        </span>
+      </footer>
+    </main>
+  );
+}

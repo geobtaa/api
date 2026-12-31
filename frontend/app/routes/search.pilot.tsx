@@ -14,7 +14,7 @@ export async function action({ request }: ActionFunctionArgs) {
   );
   if (!cookie)
     return { error: 'Check your pilot invitation code and try again.' };
-  return redirect('/search', {
+  return redirect('/ask', {
     headers: { 'Set-Cookie': cookie, 'Cache-Control': 'no-store' },
   });
 }

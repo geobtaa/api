@@ -22,6 +22,8 @@ interface Attempt {
   params: string;
 }
 interface Conversation {
+  draft: string;
+  setDraft: (text: string) => void;
   turns: Array<Answer & { question: string }>;
   pending: Attempt | null;
   failure: (Attempt & { reason: string }) | null;
@@ -44,6 +46,7 @@ export function ConversationProvider({
   enabled: boolean;
   children: ReactNode;
 }) {
+  const [draft, setDraft] = useState('');
   const [turns, setTurns] = useState<Conversation['turns']>([]);
   const [pending, setPending] = useState<Attempt | null>(null);
   const [failure, setFailure] = useState<Conversation['failure']>(null);
@@ -58,6 +61,7 @@ export function ConversationProvider({
   };
   const reset = () => {
     cancel();
+    setDraft('');
     setTurns([]);
     setFailure(null);
   };
@@ -67,7 +71,7 @@ export function ConversationProvider({
     previous.current = location.key;
     if (
       pending &&
-      (location.pathname !== '/search' ||
+      (location.pathname !== '/ask' ||
         conversationParams(new URLSearchParams(location.search)).toString() !==
           pending.params)
     )
@@ -100,11 +104,26 @@ export function ConversationProvider({
           search_params: attempt.params,
           history: turns
             .slice(-6)
-            .map(({ question, answer, visual_query }) => ({
-              visual_query,
-              question,
-              answer: answer.slice(0, 1200),
-            })),
+            .map(
+              ({
+                question,
+                answer,
+                visual_query,
+                visual_answer,
+                visual_matches,
+              }) => ({
+                visual_query,
+                question,
+                answer: [
+                  visual_answer,
+                  visual_matches?.map((v) => v.title).join(', '),
+                  answer,
+                ]
+                  .filter(Boolean)
+                  .join('\n')
+                  .slice(0, 1200),
+              })
+            ),
         }),
       });
       if (isTurnstileRequiredResponse(result)) signalTurnstileRequired();
@@ -128,16 +147,20 @@ export function ConversationProvider({
         void navigate(answer.search_url);
         return;
       }
-      setTurns((previous) =>
-        [...previous, { ...answer, question: attempt.message }].slice(-6)
-      );
+      setTurns((previous) => [
+        ...previous,
+        { ...answer, question: attempt.message },
+      ]);
       pushDataLayerEvent('conversation_turn', {
         outcome: answer.status,
         follow_up: turns.length > 0,
         comparison: attempt.selected.length > 0,
       });
       if (answer.status !== 'clarify' && !attempt.selected.length)
-        void navigate(answer.search_url);
+        void navigate(answer.search_url.replace('/search?', '/ask?'), {
+          replace: true,
+          preventScrollReset: true,
+        });
     } catch {
       if (!controller.signal.aborted) setFailure({ ...attempt, reason });
     } finally {
@@ -149,9 +172,9 @@ export function ConversationProvider({
   }
   const ask = (message: string, selected: string[] = []) => {
     const params = conversationParams(new URLSearchParams(location.search));
-    if (location.pathname !== '/search') {
-      params.delete('q');
-      void navigate('/search?' + params);
+    if (location.pathname !== '/ask') {
+      if (location.pathname !== '/search') params.delete('q');
+      void navigate('/ask?' + params);
     }
     void submit({
       message: message.trim(),
@@ -164,6 +187,8 @@ export function ConversationProvider({
       value={
         enabled
           ? {
+              draft,
+              setDraft,
               turns,
               pending,
               failure,

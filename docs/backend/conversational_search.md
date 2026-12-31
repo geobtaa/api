@@ -1,9 +1,15 @@
 # Ask the Geoportal
 
-Visitors can ask questions in the main search box, refine an existing search, or
-compare up to five results. The interpretation produces a normal Geoportal search
-with removable filters. Share that URL to reproduce the search. The last six
-exchanges live in browser memory and disappear on reload or New conversation.
+Open `/ask` to start a chat. Questions in the main search box also open this
+view. The message composer stays on screen while you scroll through the thread.
+Swipe through preview images on a phone, or open a numbered citation to inspect
+the record. Select **Results** to edit filters or switch to the map. Use **Back
+to chat** to return with the updated filters and your draft. The plus button
+beside the composer lets you choose up to five results for comparison.
+
+Share the catalog results URL to reproduce the search. The thread and draft
+live in browser memory and disappear on reload or **New conversation**. Each
+new request sends at most six recent exchanges, without preview image bytes.
 
 ## Local development
 
@@ -29,11 +35,11 @@ documentation.
 
 In Auto mode, try “Show me streetcar maps of Minneapolis, Minnesota before 1940.”
 Then ask “Only public maps.” Open a numbered source to check the record, expand
-its excerpt, or hide the conversation to work with the map and facets.
+its excerpt, or open **Results** to work with the map and facets.
 
 - Keywords only keeps submissions on ordinary search. Quoted, Boolean,
-  identifier and advanced searches stay literal. The separate Ask mode lets a
-  visitor send a short topic explicitly.
+  identifier and advanced searches stay literal in the catalog search box.
+  The dedicated chat accepts short topics and quoted follow-up questions.
 - Only submissions initiate paid work. New questions go through a same-origin
   POST. Opening a link, editing filters and paging results do not replay turns.
 - OpenAI receives the question, recent context and a limited set of public
@@ -71,7 +77,8 @@ Import-scoped and nonpublic searches are ineligible.
 
 The JSON response contains `status`, `answer`, `citations`, `suggestions`,
 `search_params` as ordered pairs, `search_url`, `search_note`, `visual_matches`,
-`dictionary_matches` and `usage`.
+`visual_answer`, `dictionary_matches` and `usage`. The optional visual
+recommendation refers to the first returned preview and its AI description.
 Each citation supplies an ID, title, relative resource URL, supporting field
 and excerpt. Check cited metadata before drawing conclusions about the data.
 

@@ -72,13 +72,11 @@ for (const width of [390, 1366]) {
       page.getByRole('button', { name: 'Ask the Geoportal' })
     ).toBeVisible({ timeout: 15000 });
     await input.press('Enter');
-    const panel = page.getByRole('region', { name: /Ask the Geoportal/ });
+    const panel = page.getByRole('region', { name: /Geoportal Chat/ });
     await expect(panel).toBeVisible();
-    await expect(panel.getByText('Why this matched')).toBeVisible();
-    await panel.getByRole('button', { name: 'Hide' }).click();
-    await expect(panel.getByText('Why this matched')).toBeHidden();
-    await panel.getByRole('button', { name: 'Show', exact: true }).click();
-    await panel.getByText('Why this matched').click();
+    await expect(page).toHaveURL(/\/ask\?/);
+    await expect(page.getByRole('searchbox')).toHaveCount(0);
+    await panel.getByText('Sources (1)').click();
     await expect(
       panel.getByText('The 1913 map shows streetcar lines.')
     ).toBeVisible();
@@ -102,19 +100,32 @@ for (const width of [390, 1366]) {
             ) => Promise<{ violations: { id: string }[] }>;
           };
         }
-      ).axe.run('section[aria-labelledby="ask-heading"]');
+      ).axe.run('main.geo-chat');
       return report.violations.map((item: { id: string }) => item.id);
     });
     expect(errors).toEqual([]);
     await panel.getByRole('button', { name: 'Before 1940' }).click();
-    await expect(panel.getByText(/Earlier questions/)).toBeVisible();
+    await expect(panel.getByRole('article')).toHaveCount(2);
+    await expect(panel.getByText('Show me streetcar maps')).toBeVisible();
+    await expect(panel.getByText('Sources (1)')).toHaveCount(2);
+    await expect(page.getByLabel('Message Geoportal')).toBeInViewport();
     expect(turns[1].history).toHaveLength(1);
     expect(turns[1].history[0]).toMatchObject({
       visual_query: 'City illustration',
     });
     expect(turns[1].search_params).toContain('streetcar');
-    await panel.getByRole('button', { name: 'New conversation' }).click();
-    await expect(panel).not.toBeVisible();
+    await page.getByLabel('Message Geoportal').fill('Compare those maps');
+    await page.getByRole('link', { name: /Results/ }).click();
+    await expect(page).toHaveURL(/\/search\?.*streetcar/);
+    await page.getByRole('link', { name: 'Back to chat' }).click();
+    await expect(page.getByLabel('Message Geoportal')).toHaveValue(
+      'Compare those maps'
+    );
+    await expect(panel.getByRole('article')).toHaveCount(2);
+    await page.getByRole('button', { name: 'New conversation' }).click();
+    await expect(panel.getByText('What are you looking for?')).toBeVisible();
+    await expect(page.getByLabel('Message Geoportal')).toHaveValue('');
+    await page.getByRole('link', { name: 'Catalog' }).click();
     await page.getByLabel('Search mode').selectOption('keyword');
     await input.fill('Where are the maps?');
     await input.press('Enter');

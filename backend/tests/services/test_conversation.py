@@ -87,6 +87,7 @@ async def test_turn_preserves_scope_and_quotes_real_source(monkeypatch, client):
     client.generate.side_effect = [
         plan(keywords="streetcar", resource_class="Maps", end=1939),
         Summary(
+            visual_answer=None,
             visual_ids=[],
             claims=[
                 claim,
@@ -143,7 +144,9 @@ async def test_citation_includes_supporting_description_once():
             "dct_format_s": "TIFF",
         }
     }
-    _, sources = cited(Summary(visual_ids=[], claims=[claim], suggestions=[]), records)
+    _, sources = cited(
+        Summary(visual_answer=None, visual_ids=[], claims=[claim], suggestions=[]), records
+    )
     assert sources[0].excerpt == "TIFF · Black and white orthophotos"
 
 
@@ -159,6 +162,7 @@ async def test_untrusted_model_output():
             await catalog.translate([], invalid)
     answer, sources = cited(
         Summary(
+            visual_answer=None,
             visual_ids=[],
             claims=[Claim(record_id="no", field="id", statement="invented")],
             suggestions=[],
@@ -376,6 +380,7 @@ async def test_exploratory_fallback_preserves_filters_and_cites_related_maps(mon
             visual_style="Art Deco",
         ),
         Summary(
+            visual_answer=None,
             visual_ids=[],
             claims=[Claim(statement="Chicago panorama", record_id="city", field="dct_title_s")],
             suggestions=[],
@@ -427,10 +432,16 @@ async def test_visual_fallback_only_displays_verified_ids_and_sends_no_images(mo
     monkeypatch.setattr(visual, "suggestions", suggestions)
     client.generate.side_effect = [
         plan(visual_query="city drawing", keywords="skyline"),
-        Summary(visual_ids=["invented", "a", "a"], claims=[], suggestions=[]),
+        Summary(
+            visual_answer="Unverified lead",
+            visual_ids=["invented", "a", "a"],
+            claims=[],
+            suggestions=[],
+        ),
     ]
     response = await respond(Turn(message="Show me skylines"), [], client)
     assert response.visual_matches == [card]
+    assert not response.visual_answer
     assert response.status == "results"
     prompt = client.generate.await_args.args[1]
     assert "PRIVATE" not in str(prompt)
@@ -479,3 +490,43 @@ async def test_date_refinement_preserves_visual_intent(monkeypatch, client):
     assert filters["q"] == "bird's eye view"
     assert filters[catalog.YEAR + "[start]"] == "1920"
     assert filters[catalog.YEAR + "[end]"] == "1939"
+
+
+async def test_chat_answers_quoted_follow_up_using_verified_preview(monkeypatch, client):
+    from app.services.conversation import visual
+    from app.services.conversation.service import VisualMatch
+
+    monkeypatch.setenv("CONVERSATION_VISUAL_ENABLED", "true")
+    monkeypatch.setattr(catalog, "search_ids", AsyncMock(return_value=[]))
+    card = VisualMatch(
+        id="city",
+        title="Chicago",
+        period="1931",
+        description="Buildings with ornate lettering",
+        url="/resources/city",
+        preview="data:image/jpeg;base64,PRIVATE",
+    )
+    monkeypatch.setattr(visual, "suggestions", AsyncMock(return_value=[card]))
+    client.generate.side_effect = [
+        plan(visual_query="city maps", keywords="Chicago"),
+        Summary(
+            visual_ids=["city"],
+            visual_answer="I'd start with Chicago for its lettering.",
+            claims=[],
+            suggestions=[],
+        ),
+    ]
+    result = await respond(
+        Turn(
+            message='Why did you recommend "Chicago"?',
+            mode="ask",
+            history=[{"question": "Illustrated maps?", "answer": "Try Chicago."}],
+        ),
+        [],
+        client,
+    )
+    assert result.visual_answer == "I'd start with Chicago for its lettering."
+    assert result.visual_matches == [card]
+    context = client.generate.await_args.args[1]
+    assert context["recent_conversation"][-1]["answer"] == "Try Chicago."
+    assert "PRIVATE" not in str(context)

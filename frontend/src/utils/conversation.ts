@@ -68,6 +68,7 @@ export interface VisualMatch {
 }
 
 export interface Answer {
+  visual_answer?: string;
   visual_matches?: VisualMatch[];
   visual_query?: string;
   status: 'answered' | 'empty' | 'keyword' | 'clarify' | 'results';
