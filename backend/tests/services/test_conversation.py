@@ -252,7 +252,8 @@ async def test_concurrent_budget(monkeypatch):
     monkeypatch.setattr(provider, "async_session", async_sessionmaker(engine))
     monkeypatch.setenv("CONVERSATION_DAILY_USD", "0.000000100")
     async with engine.begin() as conn:
-        await conn.run_sync(provider.spend.create)
+        await conn.run_sync(provider.daily.create)
+        await conn.run_sync(provider.backfills.create)
     try:
         results = await asyncio.gather(
             *(provider.reserve(30) for _ in range(10)), return_exceptions=True
@@ -262,10 +263,17 @@ async def test_concurrent_budget(monkeypatch):
         await provider.reconcile(day, 30, 10)
         assert await provider.reserve(30) == day
         with pytest.raises(provider.BudgetExceeded):
+            await provider.reserve(1, True)
+        monkeypatch.setenv("CONVERSATION_BACKFILL_USD", "0.000000050")
+        await provider.reserve(50, True)
+        with pytest.raises(provider.BudgetExceeded):
+            await provider.reserve(1, True)
+        with pytest.raises(provider.BudgetExceeded):
             await provider.reserve(1)
     finally:
         async with engine.begin() as conn:
-            await conn.run_sync(provider.spend.drop)
+            await conn.run_sync(provider.daily.drop)
+            await conn.run_sync(provider.backfills.drop)
         await engine.dispose()
 
 

@@ -152,6 +152,7 @@ export function useSearch({ enabled = true }: { enabled?: boolean } = {}) {
 
     if (query !== undefined) {
       // An empty query browses all results while preserving other constraints.
+      if (query !== newParams.get('q')) newParams.delete('research_set');
       newParams.set('q', query);
       newParams.delete('page'); // Reset page when query changes
     }

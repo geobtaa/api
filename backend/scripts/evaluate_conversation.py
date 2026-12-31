@@ -59,12 +59,15 @@ async def evaluate(live, fields):
     print("Keyword routing passed", len(CASES["keyword"]), flush=True)
     try:
         if fields:
-            await compare(p)
+            field_provider = Provider(backfill=True)
+            await compare(field_provider)
+            print(f"Dictionary cost ${field_provider.usage.cost_nanodollars / BILLION:.6f}")
         if live:
             passed = 0
             durations = []
             for i, (q, expected) in enumerate(CASES["questions"], 1):
                 start = time.monotonic()
+                p.calls = 0
                 result = await respond(Turn(message=q), [], p)
                 actual = dict(result.search_params)
                 ok = (

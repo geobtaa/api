@@ -14,7 +14,13 @@ import {
   isTurnstileRequiredResponse,
   signalTurnstileRequired,
 } from '../services/turnstile';
-import { conversationParams, type Answer } from '../utils/conversation';
+import {
+  conversationParams,
+  readAnswer,
+  StreamError,
+  type Progress,
+  type Answer,
+} from '../utils/conversation';
 
 interface Attempt {
   message: string;
@@ -22,6 +28,9 @@ interface Attempt {
   params: string;
 }
 interface Conversation {
+  progress: Progress | null;
+  allowExternal: boolean;
+  setAllowExternal: (value: boolean) => void;
   draft: string;
   setDraft: (text: string) => void;
   turns: Array<Answer & { question: string }>;
@@ -46,18 +55,60 @@ export function ConversationProvider({
   enabled: boolean;
   children: ReactNode;
 }) {
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [allowExternal, setAllowExternal] = useState(true);
+  const [restored, setRestored] = useState(false);
   const [draft, setDraft] = useState('');
   const [turns, setTurns] = useState<Conversation['turns']>([]);
   const [pending, setPending] = useState<Attempt | null>(null);
   const [failure, setFailure] = useState<Conversation['failure']>(null);
   const location = useLocation();
   const navigate = useNavigate();
+  const storageKey = 'btaa.research.v2';
+  useEffect(() => {
+    if (!enabled) return;
+    try {
+      const raw = sessionStorage.getItem(storageKey);
+      if (raw) {
+        const saved = JSON.parse(raw);
+        setDraft(saved.draft || '');
+        setTurns(saved.turns || []);
+        setAllowExternal(saved.allowExternal !== false);
+      }
+    } catch {
+      /* Storage can be disabled. */
+    }
+    setRestored(true);
+  }, [enabled]);
+  useEffect(() => {
+    if (!restored || !enabled) return;
+    try {
+      if (!draft && !turns.length && allowExternal) {
+        sessionStorage.removeItem(storageKey);
+        return;
+      }
+      const snapshot = { draft, turns: turns.slice(-30), allowExternal };
+      try {
+        sessionStorage.setItem(storageKey, JSON.stringify(snapshot));
+      } catch {
+        sessionStorage.setItem(
+          storageKey,
+          JSON.stringify(snapshot, (key, value) =>
+            key === 'preview' ? undefined : value
+          )
+        );
+      }
+    } catch {
+      /* Keep memory-only behavior in private browsing. */
+    }
+  }, [restored, enabled, draft, turns, allowExternal]);
   const previous = useRef(location.key);
   const active = useRef<AbortController | null>(null);
   const cancel = () => {
     active.current?.abort();
     active.current = null;
     setPending(null);
+    setProgress(null);
   };
   const reset = () => {
     cancel();
@@ -85,7 +136,10 @@ export function ConversationProvider({
     active.current = controller;
     setPending(attempt);
     setFailure(null);
-    const headers = new Headers({ 'Content-Type': 'application/json' });
+    const headers = new Headers({
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    });
     const token = getTurnstileSessionToken();
     const visit = getVisitToken();
     if (token) headers.set('X-Turnstile-Session', token);
@@ -100,6 +154,8 @@ export function ConversationProvider({
         body: JSON.stringify({
           message: attempt.message,
           selected_ids: attempt.selected,
+          allow_external: allowExternal,
+          research: turns.at(-1)?.research,
           mode: 'ask',
           search_params: attempt.params,
           history: turns
@@ -144,7 +200,9 @@ export function ConversationProvider({
           reason = 'Shorten your question or remove unsupported filters.';
         throw new Error();
       }
-      const answer: Answer = await result.json();
+      const answer = await readAnswer(result, (value) => {
+        if (!controller.signal.aborted) setProgress(value);
+      });
       if (controller.signal.aborted) return;
       if (!answer.search_url.startsWith('/search?')) throw new Error();
       if (answer.status === 'keyword') {
@@ -170,12 +228,14 @@ export function ConversationProvider({
           replace: true,
           preventScrollReset: true,
         });
-    } catch {
+    } catch (error) {
+      if (error instanceof StreamError) reason = error.message;
       if (!controller.signal.aborted) setFailure({ ...attempt, reason });
     } finally {
       if (active.current === controller) {
         active.current = null;
         setPending(null);
+        setProgress(null);
       }
     }
   }
@@ -196,6 +256,9 @@ export function ConversationProvider({
       value={
         enabled
           ? {
+              progress,
+              allowExternal,
+              setAllowExternal,
               draft,
               setDraft,
               turns,

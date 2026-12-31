@@ -11,8 +11,10 @@ For “Lake Superior maps before 1960”, chat searches the feature name in the
 catalog and applies Maps and an end year of 1959. An explicit spatial request
 can still require choosing between places with the same name.
 
-Share the catalog results URL to reproduce the search. The thread and draft
-live in browser memory and disappear on reload or **New conversation**. Each
+Ordinary catalog URLs are shareable. Research shortlists expire and are scoped to
+the pilot visitor. Chat keeps the draft, up to 30 turns and the outside-source
+choice in tab session storage. Reloading restores them when storage is available.
+**New conversation** clears the draft and thread and keeps the privacy choice. Each
 new request sends at most six recent exchanges, without preview image bytes.
 
 ## Local development
@@ -25,7 +27,7 @@ docker compose up -d api frontend
 docker compose exec api bash -lc 'cd /app/backend && python -m db.migrations.create_conversation_spend'
 ```
 
-The idempotent migration adds a daily spending counter. It does not store patron
+The idempotent migration adds daily and offline spending counters. It does not store patron
 identities, questions or answers. Existing keyword search works without it.
 
 For a local pilot, enable `CONVERSATION_ENABLED=true` for the API and frontend
@@ -47,13 +49,13 @@ its excerpt, or open **Results** to work with the map and facets.
 - Only submissions initiate paid work. New questions go through a same-origin
   POST. Opening a link, editing filters and paging results do not replay turns.
 - OpenAI receives the question, recent context and a limited set of public
-  metadata fields. The place resolver uses Nominatim. Omit sensitive information.
+  metadata fields, including any matching evidence passages. The place resolver uses Nominatim. Omit sensitive information.
   The application sets `store: false`. See [OpenAI data controls](https://developers.openai.com/api/docs/guides/your-data/).
 - A visitor can make five turns per minute. A shared UTC daily ledger reserves a
   conservative maximum before each provider call and reconciles reported tokens
   at standard rates. Unknown outcomes keep their reservations. The default
-  `CONVERSATION_DAILY_USD` is 5. The allowance covers this feature and the field
-  experiment. Other OpenAI workloads have independent billing. Review the
+  `CONVERSATION_DAILY_USD` is 5. The allowance covers interactive turns and query embeddings.
+  Offline enrichment uses its own limit, described below. Other OpenAI workloads have independent billing. Review the
   provider price constants before changing models.
 
 ## API
@@ -114,8 +116,7 @@ Check cited metadata before drawing conclusions about the data.
 
 When someone asks where else to search, chat offers a short list of reviewed
 destinations. The initial list includes USDA agricultural sources, an Iowa
-county table on hogs and pigs, and Data.gov. The service does not browse the web
-or send the patron's question to these sites. Explicit outside-source requests
+county table on hogs and pigs, and Data.gov. With external lookups disabled, these are static referrals. Explicit outside-source requests
 can skip model calls entirely.
 
 HTTP 403 and 404 indicate missing pilot access or a disabled pilot. HTTP 422
@@ -137,10 +138,128 @@ search that supplied the citations. Include `related_topic` in the corresponding
 history entry so subsequent comparisons can recheck the cited records.
 A missing catalog term does not rule out information inside an asset.
 
-When an exploratory request returns no records, the API can try up to three
+With the original pilot enabled and research mode off, when an exploratory request returns no records, the API can try up to three
 related keyword searches. It keeps existing filters and theme constraints. A
 successful retry changes the editable keywords and explains the change in
 `search_note`. The spelling widget stays hidden for interpreted queries.
+
+## Research mode
+
+Enable `CONVERSATION_RESEARCH_ENABLED=true` on the local API for the second
+retriever. Keep the original conversation switch on. Turn off research mode
+to revert to catalog search with the original optional experiments. Disabling
+conversation also disables access to existing shortlists.
+
+The request accepts the previous response's `research` object and
+`allow_external` (false when absent). Current URL filters override prior state.
+Chat requests `Accept: text/event-stream`. The API emits `progress`, preliminary
+`local` titles and their keyword count on discovery, optional `checking`, then
+`final` or `error`. Non-streaming requests get a single JSON reply.
+Stopping a stream cancels pending server work. Uncertain paid calls retain
+their original reservation. Each interactive turn permits at most six provider
+calls. Search, optional verification of selected resources and broader discovery
+are bounded operations.
+
+Elasticsearch supplies catalog candidates with date and geographic constraints.
+The evidence index contributes lexical and MiniLM nearest-neighbor results.
+Optional CLIP and dictionary rankings join by parent ID through reciprocal rank
+fusion. Recheck public status, scope and source revision before use. Rerank up
+to 30 parents by subject terms, visual relevance, matching fields or pages,
+and title. Pass up to eight records to the answer model. Quotes must occur
+in the cited field. A title and date can be shown directly if no summary
+survives. OCR is a tentative reading and visual similarity is a lead.
+Matching terms and valid quotes alone cannot establish every generated claim.
+
+`catalog_total` is the keyword count. `inspected_count` counts reviewed
+candidates and `supported_count` counts candidates with the search terms or
+eligible filter-only matches. `total_count` is the count for the linked search.
+When evidence adds parents outside the keyword results, `research_set`
+identifies a 30-minute shortlist. Redis stores IDs under a random visitor-
+and query-scoped key. Results, facets and H3 reapply filters to those IDs.
+The normal catalog sort controls display order. Returning to keyword results
+removes the shortlist. An expired or mismatched link returns HTTP 410.
+Partial retrieval is reported in `unavailable`.
+
+### Local evidence build
+
+Install the backend visual extra and local Tesseract. For staged PDF guides
+install Poppler's `pdftotext`. Set `CONVERSATION_MODEL_DIR` to a directory
+containing `tokenizer.json` and `model_quantized.onnx` from
+[Xenova/all-MiniLM-L6-v2](https://huggingface.co/Xenova/all-MiniLM-L6-v2/tree/751bff37182d3f1213fa05d7196b954e230abad9).
+Copy the quantized file from the model's `onnx` directory. The local encoder
+checks both hashes. Run from the backend directory.
+
+```sh
+python -m scripts.conversation_research
+python -m scripts.conversation_research --apply
+```
+
+The inventory chooses 2,000 maps and 500 datasets, grouped across providers,
+places, dates, types and description availability. Maps need a successful
+preview state and datasets with dictionaries are prioritized. This is a
+discovery sample. It cannot establish full collection coverage. Apply writes
+a separate research index containing metadata, dictionary definitions,
+preview OCR and approved staged passages. There are no remote model calls.
+The Celery task `app.tasks.conversation_research.refresh_research` runs the same
+incremental build. Rerun after source changes. Bump `RESEARCH_ASSET_VERSION`
+to invalidate changed extraction logic or use `--force` to retry failed OCR.
+Each passage records the parent, locator, confidence, revision, model version,
+creation time and digest. OCR coordinates refer to the resized image.
+
+For richer assets, set `CONVERSATION_STAGED_ASSETS` to a local directory of
+reviewed public files. Supply a `manifest.json` array with entries like this
+illustrative example, substituting the actual distribution URL and digest.
+
+```json
+[{"distribution_id":42,"source":"https://example.org/guide.pdf",
+  "file":"guide.pdf","kind":"documentation","permitted":true,"sha256":"..."}]
+```
+
+The distribution ID, type and URL must agree with the current public record.
+Use `documentation` for guides and codebooks, `image` for map images and
+`iiif` with a numeric `canvas` for reviewed IIIF derivatives. The loader
+accepts up to four files per record, 32 MiB each and 40 pages per PDF.
+It reads local files only. No automatic downloads, raw data rows or arbitrary
+patron URLs are ingested. Remove manifest permission when terms change and
+rebuild. An absent manifest directory leaves cached previews and fields usable.
+
+### Outside research and cost controls
+
+With `CONVERSATION_EXTERNAL_ENABLED=true`, a checked opt-in on the request
+allows official sources on gaps and requests for help elsewhere. The chat
+checkbox is on initially and can be cleared before sending. Only controlled
+topic terms, recognized state names and validated years may leave the service.
+The Library of Congress and USDA Census of Agriculture adapters work without
+credentials. Data.gov and USDA Quick Stats are optional and require their own
+server credentials. See the [Data.gov catalog API](https://resources.data.gov/catalog-api/)
+and [Library of Congress API](https://www.loc.gov/apis/json-and-yaml/requests/).
+Adapters time out independently. Retrieved links carry `retrieved=true`.
+Curated referrals remain available offline. Neither contributes to local totals.
+
+`CONVERSATION_BACKFILL_USD` defaults to zero and is a cumulative limit separate
+from the daily chat ledger. Review dry-run estimates and obtain approval before
+raising it. The image estimate is a planning scenario based on encoded size.
+The actual reservation uses the input payload. Offline dictionary, caption
+and research evaluation jobs use this counter. The interactive dictionary
+experiment is independently gated by `CONVERSATION_DICTIONARY_ENABLED`.
+
+### Research evaluation
+
+Run `python -m scripts.evaluate_research` to validate 100 questions and 30
+multi-turn scenarios offline. After approval, enable research mode and use
+`--collect <new-directory>` for a paid run. Keep generated artifacts outside
+the repository. Share only the shuffled `*.review.json` files with judges.
+Grade each record 0 (irrelevant), 1 (context), 2 (useful), or 3 (direct).
+Check preservation on each follow-up, citation grounding on each cited answer
+and the corresponding Results count. Record booleans in `preserved` and
+`grounded` and an integer in `linked_total`. Use `--score <directory>` with
+the corresponding private keys. The score compares the same interpreted
+catalog query with the shortlist. Check links while shortlists remain valid.
+
+Proposed expansion thresholds are 95% preserved follow-ups, 95% grounded
+cited answers, 100% linked totals, 25% relative improvement in nDCG@10 and
+p95 time to preliminary local results of two seconds or less. Review failure
+cases by query type before expanding. Unit tests alone cannot satisfy these gates.
 
 ## Visual discovery pilot
 
@@ -189,7 +308,7 @@ map images** with their own record links. They do not change facets or totals.
 
 The optional caption job sends public thumbnails to OpenAI. It re-encodes
 each image to remove embedded file metadata. Run the dry run before applying
-the sample. The existing daily budget covers both captions and embeddings.
+the sample. The offline allowance covers captions and batch embeddings.
 
 ```sh
 python -m scripts.conversation_visual --caption --limit 20
@@ -233,7 +352,7 @@ changes or an interrupted batch. Content fingerprints skip unchanged entries,
 and stale definitions drop out of eligibility before the next sync. Query-time
 filters restrict parent IDs before vector and lexical retrieval. Results group
 by parent and include the original field definition. Three experimental
-suggestions can appear separately from the resource list, totals, facets and map.
+suggestions appear separately in the original pilot. Research mode also considers their parents when forming the shortlist.
 
 The evaluation command without options checks free routing. The two flags
 use paid model calls. The versioned fixture has 15 literal queries, 20

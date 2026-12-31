@@ -87,6 +87,7 @@ celery_app.conf.update(
         "app.tasks.entities",
         "app.tasks.summarization",
         "app.tasks.ocr",
+        "app.tasks.conversation_research",
         "app.tasks.spatial_facets",
         "app.tasks.allmaps",
         "app.tasks.analytics_events",

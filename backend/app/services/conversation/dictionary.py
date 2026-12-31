@@ -15,7 +15,6 @@ from db.session import async_session
 
 from .catalog import Pairs, eligible_ids, public_rows
 from .provider import EMBEDDING_MODEL, Provider
-from .service import Citation
 
 INDEX = os.getenv("ELASTICSEARCH_INDEX", "btaa_geospatial_api") + "-dictionary-pilot-v1"
 MAX_FIELDS = 10000
@@ -212,6 +211,8 @@ async def rankings(query: str, rows: dict, provider: Provider, *, evaluate=False
 
 
 async def suggestions(pairs: Pairs, provider: Provider):
+    from .service import Citation
+
     rows = await scoped_rows(pairs)
     ranked = await rankings(dict(pairs)["q"], rows, provider)
     return [

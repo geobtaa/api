@@ -52,6 +52,7 @@ from app.elasticsearch import close_elasticsearch, init_elasticsearch
 from app.geomg import geomg_v2_enabled
 from app.middleware.rate_limit_middleware import RateLimitMiddleware
 from app.middleware.turnstile_middleware import TurnstileMiddleware
+from app.services.conversation.sets import ResearchResults
 from app.services.sitemap_service import (
     SITEMAP_ROOT_NAME,
     build_robots_txt,
@@ -307,6 +308,7 @@ app.add_middleware(
 )
 
 # Add cross-origin headers middleware
+app.add_middleware(ResearchResults)
 app.add_middleware(CrossOriginHeadersMiddleware)
 
 # Add rate limiting middleware

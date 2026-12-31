@@ -240,6 +240,8 @@ def _build_exact_filter_clauses(
     ``term`` clause per selected value; sibling clauses in ``bool.filter`` are
     conjunctive, which produces drill-down faceting for multi-valued fields.
     """
+    if field == "research_ids":
+        return [{"terms": {"id": values if isinstance(values, list) else [values]}}]
     resolved_field = _resolve_filter_field(field)
     if not isinstance(values, list):
         return [{"term": {resolved_field: values}}]

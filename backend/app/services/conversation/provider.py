@@ -10,7 +10,8 @@ from pydantic import BaseModel
 from sqlalchemy import update
 from sqlalchemy.dialects.postgresql import insert
 
-from db.models import conversation_spend as spend
+from db.models import conversation_backfill_spend as backfills
+from db.models import conversation_spend as daily
 from db.session import async_session
 
 # Nanodollars per token. Keep these paired with the fixed model IDs.
@@ -34,11 +35,19 @@ class Usage(BaseModel):
     cost_nanodollars: int = 0
 
 
-async def reserve(amount: int):
-    cap = int(Decimal(os.getenv("CONVERSATION_DAILY_USD", "5")) * BILLION)
+async def reserve(amount: int, backfill=False):
+    spend = backfills if backfill else daily
+    cap = int(
+        Decimal(
+            os.getenv("CONVERSATION_BACKFILL_USD", "0")
+            if backfill
+            else os.getenv("CONVERSATION_DAILY_USD", "5")
+        )
+        * BILLION
+    )
     if amount <= 0 or amount > cap:
         raise BudgetExceeded
-    day = datetime.now(UTC).date()
+    day = datetime(1970, 1, 1, tzinfo=UTC).date() if backfill else datetime.now(UTC).date()
     statement = insert(spend).values(day=day, nanodollars=amount)
     total = spend.c.nanodollars + amount
     statement = statement.on_conflict_do_update(
@@ -50,7 +59,8 @@ async def reserve(amount: int):
     return day
 
 
-async def reconcile(day, reserved: int, actual: int):
+async def reconcile(day, reserved: int, actual: int, backfill=False):
+    spend = backfills if backfill else daily
     async with async_session.begin() as session:
         await session.execute(
             update(spend)
@@ -65,7 +75,9 @@ def input_bound(payload: dict) -> int:
 
 
 class Provider:
-    def __init__(self):
+    def __init__(self, *, backfill=False):
+        self.backfill = backfill
+        self.calls = 0
         self.usage = Usage()
 
     async def _call(self, endpoint: str, payload: dict) -> dict:
@@ -76,7 +88,10 @@ class Provider:
         bound = input_bound(payload) * price + payload.get("max_output_tokens", 0) * OUTPUT
         # Reserve before opening a connection. Timeouts and uncertain outcomes retain
         # the full reservation. No open transaction while waiting on the provider.
-        day = await reserve(bound)
+        self.calls += 1
+        if not self.backfill and self.calls > 6:
+            raise BudgetExceeded
+        day = await reserve(bound, True) if self.backfill else await reserve(bound)
         async with httpx.AsyncClient(timeout=12) as client:
             response = await client.post(
                 "https://api.openai.com/v1/" + endpoint,
@@ -91,7 +106,10 @@ class Provider:
         if inputs < 1 or outputs < 0:
             raise Unavailable
         actual = inputs * price + outputs * OUTPUT
-        await reconcile(day, bound, actual)
+        if self.backfill:
+            await reconcile(day, bound, actual, True)
+        else:
+            await reconcile(day, bound, actual)
         self.usage.input_tokens += inputs
         self.usage.output_tokens += outputs
         self.usage.cost_nanodollars += actual

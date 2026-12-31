@@ -12,7 +12,7 @@ async def captions(args, limit):
     from app.services.conversation.visual_descriptions import describe
     from db.session import async_engine
 
-    provider = Provider()
+    provider = Provider(backfill=True)
     try:
         await describe(provider, limit, apply=args.apply, selected=args.resource_id)
     finally:

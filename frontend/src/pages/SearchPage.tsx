@@ -98,6 +98,9 @@ function SearchContent({
   const normalizedQuery = query || '';
   const searchPageTitle = buildSearchPageTitle(searchParams);
   const currentSearchParamsKey = searchParams.toString();
+  const ordinaryParams = new URLSearchParams(searchParams);
+  ordinaryParams.delete('research_set');
+  ordinaryParams.delete('page');
   const currentContext = getSearchContext(searchParams);
   const shouldFetchClientSearch = clientSearchEnabled && !searchResults;
   const clientSearch = useSearch({ enabled: shouldFetchClientSearch });
@@ -337,6 +340,7 @@ function SearchContent({
 
     if (query !== undefined) {
       // Always set 'q' param, even if empty, to ensure loader is invoked.
+      if (query !== newParams.get('q')) newParams.delete('research_set');
       newParams.set('q', query);
       newParams.delete('page'); // Reset page when query changes
     }
@@ -853,8 +857,20 @@ function SearchContent({
                   )}
                 </div>
               )}
+              {searchParams.has('research_set') && (
+                <div className="my-2 text-sm text-brand">
+                  {error
+                    ? 'This research shortlist is unavailable or has expired.'
+                    : 'Showing the research shortlist.'}{' '}
+                  <Link className="underline" to={'/search?' + ordinaryParams}>
+                    Search the full catalog with these terms
+                  </Link>
+                </div>
+              )}
               {error ? (
-                <ErrorMessage message={error} />
+                !searchParams.has('research_set') && (
+                  <ErrorMessage message={error} />
+                )
               ) : hasNoSearchResults ? (
                 <NoResultsSearchHelp
                   query={normalizedQuery}

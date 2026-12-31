@@ -8,9 +8,10 @@ from urllib.parse import quote, urlencode
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from . import catalog, guidance
+from . import catalog, guidance, research, sets
 from . import previews as catalog_previews
 from .provider import Provider, Usage
+from .research import State
 
 logger = logging.getLogger(__name__)
 Message = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1200)]
@@ -28,6 +29,8 @@ class Exchange(BaseModel):
 
 class Turn(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    research: State | None = None
+    allow_external: bool = False
     message: Message
     history: list[Exchange] = Field(default_factory=list, max_length=6)
     search_params: str = Field(default="", max_length=8192)
@@ -51,12 +54,20 @@ class Claim(BaseModel):
     field: str
 
 
+class GroundedClaim(Claim):
+    quote: str
+
+
 class Summary(BaseModel):
     model_config = ConfigDict(extra="forbid")
     visual_ids: list[str]
     visual_answer: str | None
     claims: list[Claim]
     suggestions: list[str]
+
+
+class GroundedSummary(Summary):
+    claims: list[GroundedClaim]
 
 
 class VisualMatch(BaseModel):
@@ -69,6 +80,11 @@ class VisualMatch(BaseModel):
 
 
 class Reply(BaseModel):
+    research: State | None = None
+    catalog_total: int | None = None
+    inspected_count: int | None = None
+    supported_count: int | None = None
+    unavailable: list[str] = Field(default_factory=list)
     status: Literal["answered", "clarify", "empty", "keyword", "results", "guidance"]
     answer: str
     external_sources: list[guidance.Destination] = Field(default_factory=list)
@@ -201,6 +217,17 @@ def cited(summary: Summary, records: dict) -> tuple[str, list[Citation]]:
         record = records.get(claim.record_id)
         if not record or not record.get(claim.field) or not claim.statement.strip():
             continue
+        if isinstance(claim, GroundedClaim):
+            excerpt = claim.quote.strip()
+            if not excerpt or excerpt not in record[claim.field]:
+                continue
+            # Reject invented dates, quantities and scales even with a valid source.
+            import re
+
+            if set(re.findall(r"\d+", claim.statement)) - set(
+                re.findall(r"\d+", " ".join(record.values()))
+            ):
+                continue
         if claim.record_id in seen or "://" in claim.statement or "[" in claim.statement:
             continue
         seen.add(claim.record_id)
@@ -223,12 +250,52 @@ def cited(summary: Summary, records: dict) -> tuple[str, list[Citation]]:
                 ),
             )
         )
+        if isinstance(claim, GroundedClaim):
+            sources[-1].excerpt = excerpt
         statement = " ".join(claim.statement.split())
         if len(claim.record_id) > 6:
             statement = statement.replace(claim.record_id, record["dct_title_s"])
         statement = statement[:360]
         lines.append(f"{statement} [{len(sources)}]")
     return "\n".join(lines), sources
+
+
+def complete_examples(text, citations, records, direct, thumbnails, query):
+    """Use verbatim catalog entries if a model omits a match or its quote fails validation."""
+    seen = {c.id for c in citations}
+    needs_preview = not any(c.preview for c in citations)
+    minimum = 2 if not citations else len(citations) + int(needs_preview)
+    for rid in sorted(records, key=lambda key: key not in thumbnails):
+        if len(citations) >= min(3, minimum):
+            break
+        if rid not in direct or rid in seen or rid in {".", ".."}:
+            continue
+        if citations and needs_preview and rid not in thumbnails:
+            continue
+        row = records[rid]
+        field = next(
+            (k for k, v in row.items() if not k.startswith("ocr ·") and research.exact(v, query)),
+            "dct_title_s",
+        )
+        title = row["dct_title_s"]
+        detail = title
+        if field.startswith(("field ·", "document ·")):
+            detail += " — " + row[field][:150]
+        elif year := row.get("gbl_indexYear_im", "").split(",")[0]:
+            if year not in detail:
+                detail += f" ({year})"
+        citations.append(
+            Citation(
+                id=rid,
+                title=title,
+                field=field,
+                excerpt=row[field],
+                url="/resources/" + quote(rid, safe=""),
+                preview=thumbnails.get(rid),
+            )
+        )
+        text = (text + "\n" + detail + f" [{len(citations)}]").strip()
+    return text, citations
 
 
 def no_match(pairs: catalog.Pairs, follow_up: bool) -> str:
@@ -255,8 +322,15 @@ def no_match(pairs: catalog.Pairs, follow_up: bool) -> str:
     return f"I couldn’t find {subject}{topic} with these filters."
 
 
-async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply:
+async def respond(
+    turn: Turn, theme: catalog.Pairs, provider: Provider, *, visitor="", emit=None
+) -> Reply:
     pairs = catalog.parse_context(turn.search_params)
+    enhanced = os.getenv("CONVERSATION_RESEARCH_ENABLED") == "true"
+    current_set = dict(pairs).get("research_set")
+    pairs = [(k, v) for k, v in pairs if k != "research_set"]
+    result = None
+    broader = ""
     total_count = None
     related_url = None
     related_count = None
@@ -267,16 +341,32 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
     visual_matches = []
     previews = []
 
+    selected = turn.selected_ids
+
+    discuss = False
+
     def reply(status, answer, **kwargs):
+        token = result.token if result else ""
+        if current_set and (status in {"guidance", "clarify"} or selected or discuss):
+            token = current_set
+        params = pairs + ([("research_set", token)] if token else [])
+        refs = [c.id for c in kwargs.get("citations", [])] + [v.id for v in visual_matches]
         return Reply(
+            research=research.state(pairs, broader or related_topic, visual_query, refs)
+            if enhanced
+            else None,
+            inspected_count=result.inspected if result else None,
+            supported_count=len(result.direct) if result else None,
+            catalog_total=result.catalog_total if result else None,
+            unavailable=result.warnings if result else [],
             status=status,
             answer=answer,
             total_count=total_count,
             related_url=related_url,
             related_topic=related_topic,
             related_count=related_count,
-            search_url="/search?" + urlencode(pairs),
-            search_params=pairs,
+            search_url="/search?" + urlencode(params),
+            search_params=params,
             usage=provider.usage,
             search_note=note,
             visual_answer=visual_answer,
@@ -314,15 +404,21 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
         "search": [(k, v) for k, v in pairs if not k.startswith(catalog.GEO)],
         "map_filter": any(k.startswith(catalog.GEO) for k, _ in pairs),
     }
+    if enhanced and turn.research:
+        context["prior_state"] = turn.research.model_dump()
     visual_enabled = os.getenv("CONVERSATION_VISUAL_ENABLED") == "true"
     previous = turn.history[-1] if turn.history else None
-    selected = turn.selected_ids
     feature = ""
-    discuss = False
     if not selected:
         proposal = catalog.confirmation(turn.message, pairs) if previous else None
         if proposal is None:
-            proposal = await provider.generate(PLAN, context, catalog.Proposal)
+            if enhanced:
+                proposal = await provider.generate(
+                    PLAN + research.INSTRUCTIONS, context, research.Plan
+                )
+                proposal = research.adjust(proposal, pairs, turn.message, turn.research)
+            else:
+                proposal = await provider.generate(PLAN, context, catalog.Proposal)
         proposal = catalog.explicit_bounds(turn.message, proposal, pairs)
         if proposal.action == "guidance":
             return outside()
@@ -337,6 +433,12 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
                 discuss = True
             elif previous.citation_ids:
                 selected = previous.citation_ids
+                if enhanced and getattr(proposal, "references", []):
+                    selected = [
+                        selected[i - 1] for i in proposal.references if 1 <= i <= len(selected)
+                    ][:5]
+                    if not selected:
+                        return reply("clarify", "Which of the cited records did you mean?")
                 feature = (proposal.feature_name or "").strip()
             elif proposal.action == "discuss_previews":
                 return reply("clarify", "Which map would you like to know more about?")
@@ -351,7 +453,23 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
         if choices:
             return reply("clarify", f"Which {proposal.place} did you mean?", suggestions=choices)
 
-        pairs = catalog.refine_scope(turn.message, proposal, pairs, previous_pairs)
+        pairs = catalog.refine_scope(
+            turn.message, proposal, pairs, previous_pairs, controlled=not enhanced
+        )
+        if enhanced:
+            query = dict(pairs).get("q", "")
+            expanded, broader = research.vocabulary(query)
+            if expanded != query and not any(
+                w in turn.message.lower().split()
+                for w in ("except", "only", "exclude", "without", "not")
+            ):
+                pairs = [(k, v) for k, v in pairs if k != "q"] + [("q", expanded)]
+            broader = broader or catalog.broader_topic(turn.message, proposal, query)
+            if any(
+                word in turn.message.casefold().split()
+                for word in ("only", "strictly", "exactly", "exclude", "without")
+            ):
+                broader = ""
     scope = pairs + theme
     if discuss:
         # Do not substitute unrelated keyword hits for the maps the user saw.
@@ -375,10 +493,35 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
             if term:
                 scope = [(k, v) for k, v in pairs if k != "q"] + [("q", term)] + theme
                 related_topic = term
-        ids = await catalog.eligible_ids(scope, list(dict.fromkeys(selected)), match_keywords=True)
+        if enhanced and current_set and visitor:
+            allowed = await sets.resolve(visitor, current_set, dict(pairs).get("q", ""))
+            ids = await catalog.eligible_ids(scope, [i for i in selected if i in allowed])
+        else:
+            ids = await catalog.eligible_ids(
+                scope, list(dict.fromkeys(selected)), match_keywords=True
+            )
+    elif enhanced:
+        visual_query = (
+            proposal.visual_query
+            or (
+                turn.message
+                if proposal.visual_style or catalog.BIRD_EYE.search(turn.message)
+                else ""
+            )
+        ).strip()[:280]
+        result = await research.retrieve(scope, visual_query, provider, visitor, emit)
+        ids = result.ids
+        total_count = result.total
+        previews = result.images
     else:
         ids, total_count = await catalog.search_ids(scope)
-    records = await catalog.evidence(ids) if ids else {}
+    records = result.records if result else (await catalog.evidence(ids) if ids else {})
+    if enhanced and selected and ids:
+        try:
+            docs, _ = await research.passages(scope, feature or dict(pairs).get("q", ""), ids)
+            research.attach(records, docs)
+        except Exception:
+            logger.warning("Could not recheck selected passages")
     # Regional overlap alone cannot confirm a named feature on a particular map.
     if (
         records
@@ -391,7 +534,8 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
             for rid, fields in records.items()
             if any(
                 feature.casefold() in fields.get(key, "").casefold()
-                for key in ("dct_title_s", "dct_description_sm", "dct_spatial_sm")
+                for key in fields
+                if key in ("dct_title_s", "dct_description_sm", "dct_spatial_sm") or " · " in key
             )
         }
         if not records:
@@ -402,7 +546,7 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
                 suggestions=[f"Find maps of {feature}"],
             )
     discovering = not selected and not discuss
-    if discovering and not records:
+    if discovering and not records and not previews and not enhanced:
         original = dict(pairs).get("q", "")
         for term in catalog.related_queries(turn.message, proposal, original):
             candidate = [(k, v) for k, v in pairs if k != "q"] + [("q", term)]
@@ -418,7 +562,7 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
         style = (proposal.visual_style or "").strip()
         if style and len(style) <= 60 and style.casefold() in turn.message.casefold():
             note = (note + f" I can’t verify the {style} style from catalog text alone.").strip()
-    if discovering and visual_enabled:
+    if discovering and visual_enabled and not enhanced:
         phrase = proposal.visual_query or (
             turn.message if proposal.visual_style or catalog.BIRD_EYE.search(turn.message) else ""
         )
@@ -433,9 +577,10 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
                     previews = await visual_suggestions(visual_query, scope, provider)
             except Exception as exc:
                 logger.warning("Visual matches unavailable: %s", type(exc).__name__)
-    matches = []
+    matches = result.fields if result else []
     if (
         discovering
+        and not enhanced
         and os.getenv("CONVERSATION_DICTIONARY_ENABLED") == "true"
         and dict(pairs).get("q")
     ):
@@ -446,7 +591,8 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
         except Exception as exc:
             logger.warning("Dictionary unavailable: %s", type(exc).__name__)
     if discovering and not records and not previews and not total_count:
-        broader = catalog.broader_topic(turn.message, proposal, dict(pairs).get("q", ""))
+        if not enhanced:
+            broader = catalog.broader_topic(turn.message, proposal, dict(pairs).get("q", ""))
         if broader:
             candidate = [(k, v) for k, v in pairs if k != "q"] + [("q", broader)]
             ids, count = await catalog.search_ids(candidate + theme)
@@ -477,10 +623,22 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
             logger.warning("Catalog previews unavailable: %s", type(exc).__name__)
     try:
         summary = await provider.generate(
-            ANSWER,
+            ANSWER
+            + (
+                """
+For unverified_leads, state what is uncertain about the requested subject.
+For each claim copy an exact continuous quote from the cited field into quote.
+Do not use OCR alone to confirm a detail. Treat it as a tentative reading. Cite the
+specific field, document page or image region when that is the basis of the answer.
+Do not assert claims about the requested subject from a related topic.
+"""
+                if enhanced
+                else ""
+            ),
             {
                 "message": turn.message,
                 "records": records,
+                "unverified_leads": [rid for rid in records if result and rid not in result.direct],
                 "thumbnail_ids": list(thumbnails),
                 "broader_topic": related_topic,
                 "recent_conversation": context["history"][-2:],
@@ -488,7 +646,7 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
                 "visual_query": visual_query,
                 "previews": [item.model_dump(exclude={"preview", "url"}) for item in previews],
             },
-            Summary,
+            GroundedSummary if enhanced else Summary,
         )
         lookup = {item.id: item for item in previews}
         visual_matches = [
@@ -505,12 +663,20 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
         ):
             visual_answer = lead
         text, citations = cited(summary, records)
-        if not visual_matches:
+        if enhanced and previews and not visual_matches:
+            visual_matches = previews[:3]
+        if enhanced or not visual_matches:
             for citation in citations:
                 citation.preview = thumbnails.get(citation.id)
     except Exception as exc:
         logger.warning("Answer unavailable: %s", type(exc).__name__)
         visual_matches = previews[:3]
+        if enhanced and result and result.direct and not previews:
+            text, citations = complete_examples(
+                "", [], records, result.direct, thumbnails, dict(pairs).get("q", "")
+            )
+            if citations:
+                return reply("results", text, citations=citations, dictionary_matches=matches)
         return reply(
             "results",
             "I couldn’t summarize these previews. You can still open the maps to inspect them."
@@ -525,6 +691,25 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
     ]
     if related_url:
         suggestions = ["Where else can I search for this?"]
+    if enhanced and result and not related_url and result.direct and not visual_matches:
+        text, citations = complete_examples(
+            text, citations, records, result.direct, thumbnails, dict(pairs).get("q", "")
+        )
+    if enhanced and related_url and not citations:
+        citations = [
+            Citation(
+                id=i,
+                title=row["dct_title_s"],
+                field="dct_title_s",
+                url="/resources/" + quote(i, safe=""),
+                excerpt=row["dct_title_s"],
+                preview=thumbnails.get(i),
+            )
+            for i, row in list(records.items())[:3]
+        ]
+        text = "These are broader leads. I couldn’t confirm the specific subject.\n" + "\n".join(
+            f"{c.title} [{n}]" for n, c in enumerate(citations, 1)
+        )
     if not citations:
         message = "I couldn’t verify that in the records. Which detail matters most?"
         if visual_matches:

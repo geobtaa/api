@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import json
 import logging
 import os
 import secrets
@@ -9,9 +10,11 @@ import time
 
 import redis.asyncio as redis
 from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import StreamingResponse
 
 from app.api.errors import COMMON_ERROR_RESPONSES
 from app.services.conversation.catalog import parse_context
+from app.services.conversation.external import supplement
 from app.services.conversation.provider import BudgetExceeded, Provider
 from app.services.conversation.service import Reply, Turn, respond
 
@@ -38,6 +41,44 @@ async def limit(visitor: str):
             )
 
 
+async def run(turn, theme, provider, visitor, emit=None):
+    reply = await respond(turn, theme, provider, visitor=visitor, emit=emit)
+    if os.getenv("CONVERSATION_RESEARCH_ENABLED") == "true":
+        await supplement(reply, turn, emit)
+    return reply
+
+
+async def events(turn, theme, provider, visitor):
+    queue = asyncio.Queue()
+
+    async def emit(name, payload):
+        await queue.put(f"event: {name}\ndata: {json.dumps(payload)}\n\n")
+
+    async def produce():
+        try:
+            async with asyncio.timeout(38):
+                reply = await run(turn, theme, provider, visitor, emit)
+                await emit("final", reply.model_dump())
+        except BudgetExceeded:
+            await emit("error", {"detail": "Pilot budget reached. Use keyword search."})
+        except Exception as exc:
+            logger.warning("Conversation stream unavailable: %s", type(exc).__name__)
+            await emit(
+                "error", {"detail": "Research interrupted. Try again or use keyword search."}
+            )
+        finally:
+            await queue.put(None)
+
+    task = asyncio.create_task(produce())
+    try:
+        yield "event: progress\ndata: {}\n\n"
+        while (item := await queue.get()) is not None:
+            yield item
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
 @router.post("/search/conversation", response_model=Reply, responses=COMMON_ERROR_RESPONSES)
 async def converse(turn: Turn, request: Request, response: Response):
     """Interpret a question and cite public records. Requires the private pilot token."""
@@ -60,9 +101,15 @@ async def converse(turn: Turn, request: Request, response: Response):
     except (ValueError, TypeError, AttributeError) as exc:
         raise HTTPException(422, "Invalid search parameters.", headers=PRIVATE) from exc
     try:
-        async with asyncio.timeout(25):
+        async with asyncio.timeout(38):
             await limit(visitor)
-            reply = await respond(turn, theme, provider)
+            if "text/event-stream" in request.headers.get("accept", ""):
+                return StreamingResponse(
+                    events(turn, theme, provider, visitor),
+                    media_type="text/event-stream",
+                    headers={**PRIVATE, "X-Accel-Buffering": "no"},
+                )
+            reply = await run(turn, theme, provider, visitor)
         logger.info(
             "conversation outcome=%s duration_ms=%d input=%d output=%d cost_nanodollars=%d",
             reply.status,

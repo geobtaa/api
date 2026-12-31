@@ -22,7 +22,7 @@ async def main(apply: bool):
         if apply:
             if os.getenv("CONVERSATION_DICTIONARY_ENABLED") != "true":
                 raise SystemExit("Enable the dictionary pilot first.")
-            provider = Provider()
+            provider = Provider(backfill=True)
             await sync_fields(new, stale, provider)
             print(provider.usage)
     finally:

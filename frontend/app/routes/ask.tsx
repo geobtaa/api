@@ -36,6 +36,11 @@ export default function Ask() {
       results={results?.data || []}
       total={results?.meta?.totalCount}
       scoped={scoped}
+      unavailable={
+        params.has('research_set') &&
+        search.errorKey === params.toString() &&
+        !!search.error
+      }
     />
   );
 }

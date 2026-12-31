@@ -1,0 +1,257 @@
+{
+  "questions": [
+    "Show me Minneapolis, Minnesota streetcar maps",
+    "Find me coal maps of Pennsylvania",
+    "Show me aerial imagery of Wisconsin from 1950 to 1960",
+    "Which maps of Minnesota date from before 1940?",
+    "Show me datasets from 2010 through 2020",
+    "Find me publicly available maps",
+    "Show me maps from the 1930s",
+    "I need public imagery",
+    "Which datasets are in GeoJSON format?",
+    "Show me only shapefile datasets",
+    "What maps are available after 2000?",
+    "Show me datasets about flooding in Iowa",
+    "Show me maps of Michigan",
+    "Can you find historical maps of Illinois?",
+    "Which maps have restricted access?",
+    "I need GeoTIFF imagery",
+    "Where are the maps from 1870 to 1890?",
+    "Find me maps of Springfield",
+    "Who was Theodore Roosevelt?",
+    "How do I bake bread?",
+    "I’m looking for art deco inspired birds-eye maps of major cities. Help!",
+    "Are there panoramic views of Chicago with illustrated buildings?",
+    "Find maps using blue and yellow for waterways and streets",
+    "Find views of London drawn from above",
+    "Show me pictorial tourist maps with landmarks",
+    "Find urban plans with red streetcar routes",
+    "What maps have a decorative compass rose?",
+    "Are there engraved city plans with cartouches?",
+    "Which maps use relief shading in mountainous areas?",
+    "Find hand-colored county atlases",
+    "I’m looking for Lake Superior maps before 1960",
+    "Show historic charts of Isle Royale",
+    "Which maps show the source of the Mississippi?",
+    "I need geological surveys of the Lake Michigan shore",
+    "Find maps of the Ohio River after 1900",
+    "Which maps show the Port of Duluth?",
+    "Show Lake Huron nautical charts",
+    "Find maps of the Great Lakes with soundings",
+    "Which maps show the Chicago River reversal?",
+    "Are there old maps of the Oregon Trail?",
+    "So, so let’s take a look at agricultural maps in the state of Iowa, particularly the pork industry",
+    "Where were hogs raised in Iowa after 1980?",
+    "Find Wisconsin dairy farms",
+    "Are there records about soybean production in Illinois?",
+    "Which datasets include livestock inventory?",
+    "What maps show farm drainage ditches in Minnesota?",
+    "I need corn acreage by county for Nebraska",
+    "Find maps showing historic orchards",
+    "Which data covers agricultural land values?",
+    "Find county boundaries for joining farm census data",
+    "Which data includes household earnings?",
+    "Where can I find travel time to work?",
+    "Show me renter occupied housing variables",
+    "Which fields measure the share of people in poverty?",
+    "Which files document the number of residents?",
+    "Find datasets with a variable for median age",
+    "Which surveys report educational attainment?",
+    "Which datasets record land area in acres?",
+    "Are disability counts broken down by age?",
+    "Find data for language spoken at home",
+    "What is the coordinate system for Minnesota elevation data?",
+    "Which flood datasets explain vertical accuracy?",
+    "Where is the land cover codebook?",
+    "Find metadata about census suppression codes",
+    "What units do these traffic counts use?",
+    "Which zoning layers have a documented legend?",
+    "Find sampling methods for soil data",
+    "Are parcel identifiers defined in a manual?",
+    "Is there a guide for interpreting road surface codes?",
+    "Find the vintage of aerial photographs in Wisconsin",
+    "Find rail maps from 1860 to 1890",
+    "Show me Iowa maps after 1980",
+    "Are there maps of Detroit before 1920?",
+    "I need census datasets between 2000 and 2010",
+    "Find 1940s road maps of Indiana",
+    "Find the earliest Sanborn maps for Chicago",
+    "Show the newest Minnesota land cover layers",
+    "Find maps before 1750 in North America",
+    "Show Wisconsin lake maps through 1950",
+    "Which maps of Europe date from 1914 to 1918?",
+    "Find public LiDAR datasets",
+    "Show me downloadable shapefiles for Indiana",
+    "Find county maps in PDF format",
+    "Which maps cover both Minnesota and Wisconsin?",
+    "Find imagery within Iowa",
+    "Show me maps intersecting the Mississippi River",
+    "Find regional transportation datasets",
+    "Where can I find road centerlines in GeoJSON?",
+    "Find maps of Springfield in Illinois",
+    "Find aerial photos of rural Ohio",
+    "Find 1800 satellite imagery of Iowa",
+    "Can you prove there are no maps of hog farms?",
+    "Where else can I search for Iowa swine statistics?",
+    "What other libraries have panoramic maps?",
+    "Is this definitely an Art Deco map?",
+    "Which maps might show a small unnamed bridge?",
+    "Find maps of Paris before 1900",
+    "Show me public maps with no specified date",
+    "Can I get data for a street address?",
+    "Find flood risk data for an unnamed county"
+  ],
+  "conversations": [
+    [
+      "So, so let’s take a look at agricultural maps in the state of Iowa, particularly the pork industry",
+      "Let’s find a data or maps from after 1980",
+      "So are there no Iowa pork industry maps after 1980?",
+      "Where else can I search outside the Geo portal for that information?"
+    ],
+    [
+      "I’m looking for Lake Superior maps before 1960",
+      "Which of those show Isle Royale?",
+      "Search the catalog for that island"
+    ],
+    [
+      "I’m looking for art deco inspired birds-eye maps of major cities. Help!",
+      "Which one would you open first?",
+      "Compare the first two"
+    ],
+    [
+      "Show historic charts of Isle Royale",
+      "Only before 1950",
+      "Which of these are charts?"
+    ],
+    [
+      "Which maps show the source of the Mississippi?",
+      "Only before 1950",
+      "Which of these are charts?"
+    ],
+    [
+      "I need geological surveys of the Lake Michigan shore",
+      "Only before 1950",
+      "Which of these are charts?"
+    ],
+    [
+      "Find maps of the Ohio River after 1900",
+      "Only before 1950",
+      "Which of these are charts?"
+    ],
+    [
+      "Which maps show the Port of Duluth?",
+      "Only before 1950",
+      "Which of these are charts?"
+    ],
+    [
+      "Show Lake Huron nautical charts",
+      "Only before 1950",
+      "Which of these are charts?"
+    ],
+    [
+      "Find maps of the Great Lakes with soundings",
+      "Only before 1950",
+      "Which of these are charts?"
+    ],
+    [
+      "Which maps show the Chicago River reversal?",
+      "Only before 1950",
+      "Which of these are charts?"
+    ],
+    [
+      "Are there old maps of the Oregon Trail?",
+      "Only before 1950",
+      "Which of these are charts?"
+    ],
+    [
+      "Where were hogs raised in Iowa after 1980?",
+      "What about Wisconsin instead?",
+      "Include data as well as maps"
+    ],
+    [
+      "Find Wisconsin dairy farms",
+      "What about Wisconsin instead?",
+      "Include data as well as maps"
+    ],
+    [
+      "Are there records about soybean production in Illinois?",
+      "What about Wisconsin instead?",
+      "Include data as well as maps"
+    ],
+    [
+      "Which datasets include livestock inventory?",
+      "What about Wisconsin instead?",
+      "Include data as well as maps"
+    ],
+    [
+      "What maps show farm drainage ditches in Minnesota?",
+      "What about Wisconsin instead?",
+      "Include data as well as maps"
+    ],
+    [
+      "I need corn acreage by county for Nebraska",
+      "What about Wisconsin instead?",
+      "Include data as well as maps"
+    ],
+    [
+      "Find maps showing historic orchards",
+      "What about Wisconsin instead?",
+      "Include data as well as maps"
+    ],
+    [
+      "Which data covers agricultural land values?",
+      "What about Wisconsin instead?",
+      "Include data as well as maps"
+    ],
+    [
+      "Find county boundaries for joining farm census data",
+      "What about Wisconsin instead?",
+      "Include data as well as maps"
+    ],
+    [
+      "Where can I find travel time to work?",
+      "Which field would I use?",
+      "Compare the first two records"
+    ],
+    [
+      "Show me renter occupied housing variables",
+      "Which field would I use?",
+      "Compare the first two records"
+    ],
+    [
+      "Which fields measure the share of people in poverty?",
+      "Which field would I use?",
+      "Compare the first two records"
+    ],
+    [
+      "Which files document the number of residents?",
+      "Which field would I use?",
+      "Compare the first two records"
+    ],
+    [
+      "Find datasets with a variable for median age",
+      "Which field would I use?",
+      "Compare the first two records"
+    ],
+    [
+      "Which surveys report educational attainment?",
+      "Which field would I use?",
+      "Compare the first two records"
+    ],
+    [
+      "Which datasets record land area in acres?",
+      "Which field would I use?",
+      "Compare the first two records"
+    ],
+    [
+      "Are disability counts broken down by age?",
+      "Which field would I use?",
+      "Compare the first two records"
+    ],
+    [
+      "Find data for language spoken at home",
+      "Which field would I use?",
+      "Compare the first two records"
+    ]
+  ]
+}

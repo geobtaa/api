@@ -1,5 +1,5 @@
 import type { LoaderFunctionArgs } from 'react-router';
-import { serverFetch } from '../lib/server-api';
+import { serverFetch, serverFetchWithTheme } from '../lib/server-api';
 
 const FORWARDED_RESPONSE_HEADERS = [
   'cache-control',
@@ -61,7 +61,9 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
     // serverFetch uses the BTAA_GEOSPATIAL_API_KEY from env
     // and preserves upstream caching semantics when we pass headers through.
     const pathAndQuery = `${upstreamPath}${upstreamUrl.search}`;
-    const upstreamResponse = await serverFetch(pathAndQuery);
+    const upstreamResponse = url.searchParams.has('research_set')
+      ? await serverFetchWithTheme(request, pathAndQuery)
+      : await serverFetch(pathAndQuery);
 
     return new Response(upstreamResponse.body, {
       status: upstreamResponse.status,

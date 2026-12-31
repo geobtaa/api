@@ -105,6 +105,9 @@ function Sources({
               {i + 1}. {item.title}
               <ArrowUpRight size={14} aria-hidden />
             </Link>
+            {item.field.includes(' · ') && (
+              <p className="text-sm text-gray-600">{item.field}</p>
+            )}
             <blockquote>{item.excerpt}</blockquote>
           </li>
         ))}
@@ -212,7 +215,19 @@ function MatchCount({ turn }: { turn: Answer }) {
       >
         {count}
       </Link>{' '}
-      {total === 1 ? 'matches' : 'match'} your catalog search.
+      {query.has('research_set')
+        ? 'in your research shortlist.'
+        : (total === 1 ? 'matches' : 'match') + ' your catalog search.'}
+      {query.has('research_set') && turn.catalog_total != null && (
+        <> The keyword search found {turn.catalog_total.toLocaleString()}.</>
+      )}
+      {turn.inspected_count != null && turn.inspected_count > 0 && (
+        <span className="block text-sm text-gray-600">
+          Reviewed {turn.inspected_count} records. {turn.supported_count} with
+          matching subject terms.
+          {visual > 0 ? ' Image similarity is a lead.' : ''}
+        </span>
+      )}
       {visual > 0
         ? ` Image search also suggested ${visual} ${visual === 1 ? 'preview' : 'previews'}.`
         : cited > 0 && cited < total
@@ -249,6 +264,12 @@ function Reply({ turn }: { turn: Answer }) {
     <div className="gc-assistant">
       <div className="mb-2 font-semibold text-brand">Geoportal</div>
       <MatchCount turn={turn} />
+      {!!turn.unavailable?.length && (
+        <p role="status">
+          Partial search. Unavailable sources include{' '}
+          {turn.unavailable.join(', ')}.
+        </p>
+      )}
       {turn.visual_answer && <p>{turn.visual_answer}</p>}
       {turn.search_note && (
         <p className={turn.visual_answer ? 'gc-note' : ''}>
@@ -283,7 +304,12 @@ function Reply({ turn }: { turn: Answer }) {
       {turn.external_sources?.length ? (
         <ul className="mt-4 space-y-4" aria-label="Outside the Geoportal">
           {turn.external_sources.map((source) => (
-            <li key={source.url}>
+            <li key={source.url + source.detail}>
+              <div className="text-sm text-gray-600">
+                {source.retrieved
+                  ? 'Retrieved from outside the Geoportal'
+                  : 'Suggested research source'}
+              </div>
               <a
                 className="inline-flex items-start gap-1 font-semibold text-blue-700 underline"
                 href={source.url}
@@ -299,7 +325,10 @@ function Reply({ turn }: { turn: Answer }) {
           ))}
         </ul>
       ) : null}
-      <Sources items={turn.citations} />
+      <Sources
+        items={turn.citations}
+        title={turn.related_url ? 'Broader leads' : 'Sources'}
+      />
       <Sources
         items={turn.dictionary_matches}
         title="Experimental dictionary matches"
@@ -339,10 +368,12 @@ export function GeoportalChat({
   results,
   total,
   scoped = false,
+  unavailable = false,
 }: {
   results: GeoDocument[];
   total?: number;
   scoped?: boolean;
+  unavailable?: boolean;
 }) {
   const chat = useConversation();
   const [params] = useSearchParams();
@@ -396,6 +427,22 @@ export function GeoportalChat({
   const latest = turns.at(-1);
   const attempt = pending || failure;
   const empty = !latest && !attempt;
+  const activeFilters = Array.from(params.entries()).filter(
+    ([key]) =>
+      key === 'q' ||
+      key === 'geo_label' ||
+      (key.startsWith('include_filters[') &&
+        !key.startsWith('include_filters[geo]'))
+  );
+  function removeFilter(key: string, value: string) {
+    const next = new URLSearchParams(params);
+    next.delete(key, value);
+    next.delete('research_set');
+    if (key === 'geo_label')
+      for (const k of Array.from(next.keys()))
+        if (k.startsWith('include_filters[geo]')) next.delete(k);
+    void navigate('/ask?' + next, { replace: true, preventScrollReset: true });
+  }
   const reset = () => {
     chat.reset();
     setSelecting(false);
@@ -411,7 +458,10 @@ export function GeoportalChat({
     setSelected([]);
   };
   const fallback = new URLSearchParams(failure?.params);
-  if (failure) fallback.set('q', failure.message);
+  if (failure) {
+    fallback.delete('research_set');
+    fallback.set('q', failure.message);
+  }
   const catalogParams = new URLSearchParams(params);
   if (!catalogParams.has('view')) catalogParams.set('view', 'list');
 
@@ -445,6 +495,12 @@ export function GeoportalChat({
       />
       <main className="gc-thread" aria-labelledby="ask-heading" ref={thread}>
         <div className="gc-flow">
+          {unavailable && (
+            <p role="status">
+              The shortlist is unavailable or has expired. Repeat the question
+              or return to keyword results.
+            </p>
+          )}
           {empty && <Welcome send={send} total={total} scoped={scoped} />}
           {turns.map((turn, index) => (
             <article
@@ -472,8 +528,29 @@ export function GeoportalChat({
                     size={18}
                     aria-hidden
                   />
-                  Searching the catalog<span aria-hidden="true">…</span>
+                  {chat.progress?.checking
+                    ? 'Checking outside sources'
+                    : chat.progress?.count != null
+                      ? 'Reviewing evidence'
+                      : 'Searching the catalog'}
+                  <span aria-hidden="true">…</span>
                 </div>
+              )}
+              {pending && chat.progress?.count != null && (
+                <div aria-live="polite">
+                  <p>
+                    {chat.progress.count.toLocaleString()} preliminary catalog
+                    results
+                  </p>
+                  <ul>
+                    {chat.progress.titles?.map((t, i) => (
+                      <li key={i}>{t}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {pending && chat.progress?.checking && (
+                <p>{chat.progress.answer}</p>
               )}
               {failure && (
                 <div role="alert" className="gc-failure">
@@ -485,6 +562,47 @@ export function GeoportalChat({
                 </div>
               )}
             </article>
+          )}
+          {!attempt && scoped && (
+            <div
+              aria-label="Current search"
+              className="my-3 flex flex-wrap items-center gap-2 text-sm"
+            >
+              {activeFilters.map(
+                ([k, v]) =>
+                  v && (
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 rounded border px-2 py-1 text-brand"
+                      key={k + v}
+                      onClick={() => removeFilter(k, v)}
+                      aria-label={'Remove ' + v}
+                    >
+                      {k.endsWith('[start]')
+                        ? 'From '
+                        : k.endsWith('[end]')
+                          ? 'Through '
+                          : ''}
+                      {v}
+                      <X size={14} aria-hidden />
+                    </button>
+                  )
+              )}
+              <Link className="underline" to={'/search?' + catalogParams}>
+                Edit filters
+              </Link>
+              {params.has('research_set') && (
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={() =>
+                    removeFilter('research_set', params.get('research_set')!)
+                  }
+                >
+                  Return to keyword results
+                </button>
+              )}
+            </div>
           )}
           {latest && !attempt && latest.suggestions.length > 0 && (
             <div className="gc-suggestions">
@@ -606,6 +724,15 @@ export function GeoportalChat({
         </div>
         <div className="gc-disclosure">
           Uses OpenAI. Omit personal details and check sources.
+          <label className="flex justify-center items-center gap-1">
+            <input
+              type="checkbox"
+              disabled={!!pending}
+              checked={chat.allowExternal}
+              onChange={(e) => chat.setAllowExternal(e.target.checked)}
+            />
+            Check official sites with topic, state and years when needed
+          </label>
         </div>
         <span className="sr-only" aria-live="polite">
           {!attempt && latest ? latest.visual_answer || latest.answer : ''}

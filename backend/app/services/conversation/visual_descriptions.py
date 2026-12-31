@@ -88,7 +88,20 @@ async def describe(
     print(
         f"{len(eligible)} candidates; sample limited to {limit} public map thumbnails", flush=True
     )
+    from .provider import BILLION, EMBED, INPUT, OUTPUT, input_bound
+
     if not apply:
+        # Planning scenario only. The ledger reserves against each actual payload.
+        count = min(limit, len(eligible))
+        sample = {
+            "instructions": INSTRUCTIONS,
+            "preview": "x" * 100000,
+            "schema": Description.model_json_schema(),
+        }
+        estimate = count * (input_bound(sample) * INPUT + 900 * OUTPUT + 5000 * EMBED)
+        print(
+            f"{count} previews at 100 KB encoded each, estimated reserve ${estimate / BILLION:.4f}"
+        )
         return
     if os.getenv("CONVERSATION_VISUAL_ENABLED") != "true" or not visual.index_path().exists():
         raise ValueError("Enable visual pilot and build a local index first")

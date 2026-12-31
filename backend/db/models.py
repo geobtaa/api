@@ -931,3 +931,10 @@ conversation_spend = Table(
     Column("day", Date, primary_key=True),
     Column("nanodollars", BigInteger, nullable=False),
 )
+
+conversation_backfill_spend = Table(
+    "conversation_backfill_spend",
+    metadata,
+    Column("day", Date, primary_key=True),
+    Column("nanodollars", BigInteger, nullable=False),
+)

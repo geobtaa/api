@@ -524,6 +524,8 @@ export async function fetchSearchResults(
 
   if (sourceSearchParams) {
     appendForwardedSearchFilters(url.searchParams, sourceSearchParams);
+    const token = sourceSearchParams.get('research_set');
+    if (token) url.searchParams.set('research_set', token);
 
     const rawAdvancedQuery = sourceSearchParams.get('adv_q');
     if (rawAdvancedQuery) {
@@ -730,7 +732,7 @@ export async function fetchFacetValues({
 
     // Forward relevant global search params
     // We only forward what's necessary to filter the facets correctly
-    const copyParamKeys = ['q', 'adv_q'] as const;
+    const copyParamKeys = ['q', 'adv_q', 'research_set'] as const;
     copyParamKeys.forEach((key) => {
       const value = searchParams.get(key);
       if (value !== null && value !== '') {
@@ -755,6 +757,9 @@ export async function fetchFacetValues({
 
     const response = await fetch(proxyUrl.toString(), {
       headers: {
+        ...(searchParams.has('research_set')
+          ? { 'X-Visit-Token': getVisitToken() || 'local' }
+          : {}),
         Accept: 'application/json',
       },
     });
@@ -785,7 +790,7 @@ export async function fetchFacetValues({
     url.searchParams.set('include_filter_operator', includeFilterOperator);
   }
 
-  const copyParamKeys = ['q', 'adv_q'] as const;
+  const copyParamKeys = ['q', 'adv_q', 'research_set'] as const;
   copyParamKeys.forEach((key) => {
     const value = searchParams.get(key);
     if (value !== null && value !== '') {
@@ -1187,9 +1192,14 @@ export async function fetchMapH3(
   );
   const res = await fetch(url.toString(), {
     signal,
-    headers: { Accept: 'application/json' },
+    headers: {
+      Accept: 'application/json',
+      ...(url.searchParams.has('research_set')
+        ? { 'X-Visit-Token': getVisitToken() || 'local' }
+        : {}),
+    },
     mode: 'cors',
-    credentials: 'omit',
+    credentials: url.searchParams.has('research_set') ? 'same-origin' : 'omit',
   });
   if (!res.ok) {
     const text = await res.text();

@@ -88,6 +88,19 @@ export async function serverFetchWithTheme(
 
   // Ensure we call the normal serverFetch logic so headers/API key are correct.
   // Pass the final URL as a full string endpoint.
+  if (url.searchParams.has('research_set')) {
+    const { pilotVisitor } = await import('./conversation.server');
+    const visitor = await pilotVisitor(request);
+    if (!visitor) return new Response('{}', { status: 403 });
+    const headers = new Headers(options.headers);
+    headers.set('x-conversation-visitor', visitor);
+    headers.set('x-conversation-token', process.env.CONVERSATION_PILOT_TOKEN!);
+    return serverFetch(url.toString(), {
+      ...options,
+      headers,
+      cache: 'no-store',
+    });
+  }
   return serverFetch(url.toString(), options);
 }
 

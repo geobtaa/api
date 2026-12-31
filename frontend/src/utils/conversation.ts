@@ -44,6 +44,7 @@ export function conversationParams(source: URLSearchParams) {
       [
         'q',
         'sort',
+        'research_set',
         'view',
         'geo_label',
         'ogm_repo[]',
@@ -75,7 +76,25 @@ export interface VisualMatch {
 }
 
 export interface Answer {
-  external_sources?: Array<{ title: string; url: string; detail: string }>;
+  research?: {
+    topic: string;
+    broader: string;
+    visual: string;
+    place: string;
+    years: string[];
+    classes: string[];
+    references: string[];
+  } | null;
+  unavailable?: string[];
+  catalog_total?: number | null;
+  inspected_count?: number | null;
+  supported_count?: number | null;
+  external_sources?: Array<{
+    title: string;
+    url: string;
+    detail: string;
+    retrieved?: boolean;
+  }>;
   related_url?: string | null;
   related_topic?: string;
   related_count?: number | null;
@@ -91,3 +110,48 @@ export interface Answer {
   citations: Evidence[];
   dictionary_matches: Evidence[];
 }
+
+export interface Progress {
+  count?: number;
+  titles?: string[];
+  checking?: boolean;
+  answer?: string;
+  citations?: Evidence[];
+}
+
+export async function readAnswer(
+  response: Response,
+  onProgress: (value: Progress) => void
+): Promise<Answer> {
+  if (
+    !response.headers?.get('content-type')?.includes('text/event-stream') ||
+    !response.body
+  )
+    return response.json();
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      buffer = buffer.replaceAll('\r\n', '\n');
+      const frames = buffer.split('\n\n');
+      buffer = frames.pop() || '';
+      for (const frame of frames) {
+        const [event, data] = frame.split('\n');
+        if (!data?.startsWith('data: ')) continue;
+        const item = JSON.parse(data.slice(6));
+        if (event === 'event: final') return item;
+        if (event === 'event: error') throw new StreamError(item.detail);
+        if (event === 'event: local') onProgress(item);
+        if (event === 'event: checking')
+          onProgress({ ...item, checking: true });
+      }
+      if (done) throw new Error('Incomplete research stream');
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+}
+export class StreamError extends Error {}

@@ -8,6 +8,7 @@ from . import catalog
 
 
 class Destination(BaseModel):
+    retrieved: bool = False
     title: str
     url: str
     detail: str

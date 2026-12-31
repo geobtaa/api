@@ -320,3 +320,79 @@ test('An outside research question preserves the focused query and separates bro
   await expect(reply).not.toContainText('0 records');
   await expect(page).toHaveURL(/q=hog/);
 });
+
+test('Streaming research survives reload, respects opt out and clears the tab', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const requests: Record<string, unknown>[] = [];
+  const results: string[] = [];
+  await page.route('**/search/results**', (r) => {
+    results.push(r.request().url());
+    return r.fulfill({
+      json: { meta: { totalCount: 2 }, data: [], included: [] },
+    });
+  });
+  await page.route('**/search/conversation', (r) => {
+    requests.push(r.request().postDataJSON());
+    const final = {
+      status: 'answered',
+      search_url: '/search?q=elevation&research_set=shortlist',
+      catalog_total: 1,
+      inspected_count: 2,
+      supported_count: 1,
+      total_count: 2,
+      answer: 'The guide lists elevation.',
+      citations: [],
+      visual_matches: [],
+      dictionary_matches: [],
+      suggestions: [],
+      research: {
+        topic: 'elevation',
+        classes: [],
+        years: [],
+        references: [],
+        visual: '',
+        broader: '',
+        place: '',
+      },
+    };
+    return r.fulfill({
+      contentType: 'text/event-stream',
+      body:
+        'event: local\ndata: {"count":1}\n\nevent: final\ndata: ' +
+        JSON.stringify(final) +
+        '\n\n',
+    });
+  });
+  await page.goto('/ask', { waitUntil: 'domcontentloaded' });
+  const input = page.getByLabel('Message Geoportal');
+  await expect(input).toBeEditable({ timeout: 30000 });
+  const toggle = page.getByRole('checkbox', { name: /Check official sites/ });
+  await toggle.uncheck();
+  await input.fill('Show me elevation data');
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await expect(
+    page.getByRole('article').getByText(/The guide lists elevation/)
+  ).toBeVisible();
+  await expect
+    .poll(() => results.some((u) => u.includes('research_set=shortlist')))
+    .toBe(true);
+  expect(requests[0].allow_external).toBe(false);
+  await input.fill('What about Iowa?');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(input).toHaveValue('What about Iowa?');
+  await expect(toggle).not.toBeChecked();
+  await expect(
+    page.getByRole('article').getByText(/The guide lists elevation/)
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await expect.poll(() => requests.length).toBe(2);
+  expect(requests[1].research).toMatchObject({ topic: 'elevation' });
+  await page.getByRole('button', { name: 'New conversation' }).click();
+  await expect(page.getByRole('article')).toHaveCount(0);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(input).toBeEditable();
+  await expect(input).toHaveValue('');
+  await expect(page.getByRole('article')).toHaveCount(0);
+});

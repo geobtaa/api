@@ -69,6 +69,7 @@ def parse_context(raw: str) -> Pairs:
             raise HTTPException(422, "Only public catalog searches support conversation.")
         if key not in {
             "q",
+            "research_set",
             "search_field",
             "adv_q",
             "sort",
@@ -334,7 +335,9 @@ async def translate(current: Pairs, p: Proposal) -> tuple[Pairs, list[str] | Non
     return pairs, []
 
 
-def refine_scope(message: str, proposal: Proposal, pairs: Pairs, previous: Pairs) -> Pairs:
+def refine_scope(
+    message: str, proposal: Proposal, pairs: Pairs, previous: Pairs, *, controlled=True
+) -> Pairs:
     """Apply explicit alternatives and retain a specific topic across class/date edits."""
     if BOTH.search(message):
         replace(pairs, CLASS, None)
@@ -345,6 +348,8 @@ def refine_scope(message: str, proposal: Proposal, pairs: Pairs, previous: Pairs
     elif proposal.resource_class or "class" in proposal.remove:
         pairs = [(k, v) for k, v in pairs if k != "include_filter_operator"]
     query = dict(pairs).get("q", "")
+    if not controlled:
+        return pairs
     # Use only controlled equivalents for a simple industry subject. Never
     # interpolate a user's input into Boolean catalog syntax.
     if (
@@ -427,12 +432,12 @@ async def eligible_ids(pairs: Pairs, ids: list[str], *, match_keywords: bool = F
     return [rid for rid in ids if rid in found]
 
 
-async def search_ids(pairs: Pairs) -> tuple[list[str], int]:
+async def search_ids(pairs: Pairs, limit: int = 8) -> tuple[list[str], int]:
     criteria = arguments(pairs)
     params = dict(pairs)
     result = await SearchService().search(
         q=params.get("q"),
-        limit=8,
+        limit=limit,
         sort=params.get("sort"),
         facets="none",
         hydrate_hits=False,
