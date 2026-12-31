@@ -1,5 +1,11 @@
 import { useConversation } from '../../context/ConversationContext';
-import { useState, useEffect, useRef, type MouseEvent } from 'react';
+import {
+  useState,
+  useEffect,
+  useRef,
+  type MouseEvent,
+  type ReactNode,
+} from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { Menu, X } from 'lucide-react';
 import { SearchField } from '../SearchField';
@@ -21,7 +27,9 @@ const NAV_LINKS = [
   { href: '/bookmarks', label: 'Bookmarks', external: false },
 ];
 
-export function Header() {
+export function Header({
+  searchControls,
+}: { searchControls?: ReactNode } = {}) {
   const pilot = !!useConversation();
   const location = useLocation();
   const navigate = useNavigate();
@@ -30,7 +38,8 @@ export function Header() {
   const headerCfg = theme.institution?.header;
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const navPanelRef = useRef<HTMLDivElement>(null);
-  const showResourceClassTabs = location.pathname !== '/search';
+  const showResourceClassTabs =
+    !searchControls && location.pathname !== '/search';
 
   // Close mobile nav on route or query change (e.g. clicking Bookmarks, selecting resource type)
   useEffect(() => {
@@ -222,12 +231,14 @@ export function Header() {
                 pilot ? 'w-full xl:pt-2' : 'w-full relative top-0 xl:top-4'
               }
             >
-              <SearchField
-                placeholder="Search for locations, maps, data, imagery..."
-                onSearch={handleSearch}
-                showAdvancedButton={true}
-                onAdvancedSearchClick={handleAdvancedSearchClick}
-              />
+              {searchControls ?? (
+                <SearchField
+                  placeholder="Search for locations, maps, data, imagery..."
+                  onSearch={handleSearch}
+                  showAdvancedButton={true}
+                  onAdvancedSearchClick={handleAdvancedSearchClick}
+                />
+              )}
             </div>
           </div>
 

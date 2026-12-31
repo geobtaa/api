@@ -72,8 +72,30 @@ for (const width of [390, 1366]) {
       page.getByRole('button', { name: 'Ask the Geoportal' })
     ).toBeVisible({ timeout: 15000 });
     await input.press('Enter');
-    const panel = page.getByRole('region', { name: /Geoportal Chat/ });
+    const panel = page.getByRole('main', { name: /Geoportal Chat/ });
     await expect(panel).toBeVisible();
+    const brand = page.getByRole('link', { name: /BTAA Geoportal Logo/ });
+    await expect(brand).toBeVisible();
+    await expect(brand).toHaveAttribute('href', '/');
+    await expect(brand.getByRole('img')).toHaveJSProperty('complete', true);
+    expect(
+      await brand
+        .getByRole('img')
+        .evaluate((img) => (img as HTMLImageElement).naturalWidth)
+    ).toBeGreaterThan(0);
+    if (width === 390) {
+      await page.getByRole('button', { name: 'Open menu' }).click();
+      const menu = page.getByRole('dialog', { name: 'Navigation menu' });
+      await expect(menu.getByRole('link', { name: 'Help' })).toBeVisible();
+      await menu.getByRole('button', { name: 'Close menu' }).click();
+    } else {
+      await expect(
+        page
+          .locator('header nav:visible')
+          .first()
+          .getByRole('link', { name: 'Help' })
+      ).toBeVisible();
+    }
     await expect(page).toHaveURL(/\/ask\?/);
     await expect(page.getByRole('searchbox')).toHaveCount(0);
     await panel.getByText('Sources (1)').click();
@@ -100,7 +122,7 @@ for (const width of [390, 1366]) {
             ) => Promise<{ violations: { id: string }[] }>;
           };
         }
-      ).axe.run('main.geo-chat');
+      ).axe.run('.geo-chat');
       return report.violations.map((item: { id: string }) => item.id);
     });
     expect(errors).toEqual([]);

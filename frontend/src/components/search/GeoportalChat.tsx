@@ -9,6 +9,7 @@ import {
   Clipboard,
   Columns2,
   ListFilter,
+  LoaderCircle,
   Map as MapIcon,
   Plus,
   ScanLine,
@@ -19,6 +20,7 @@ import {
   TrainFront,
   X,
 } from 'lucide-react';
+import { Header } from '../layout/Header';
 import { useConversation } from '../../context/ConversationContext';
 import { pushDataLayerEvent } from '../../services/analytics';
 import type { Answer, Evidence, VisualMatch } from '../../utils/conversation';
@@ -31,34 +33,6 @@ const starters = [
   [ScanLine, 'Find aerial photos of Wisconsin from the 1950s'],
 ] as const;
 
-function Compass({ large = false }: { large?: boolean }) {
-  return (
-    <svg
-      aria-hidden="true"
-      className={large ? 'gc-compass gc-large' : 'gc-compass'}
-      viewBox="0 0 48 48"
-    >
-      <circle cx="24" cy="24" r="23" fill="#073f56" />
-      <circle
-        cx="24"
-        cy="24"
-        r="16"
-        fill="none"
-        stroke="#afd5d2"
-        strokeWidth="1"
-      />
-      <path
-        d="M24 4v6m0 28v6M4 24h6m28 0h6"
-        stroke="#f4f6ef"
-        strokeWidth="1.6"
-      />
-      <path d="M36 10 28 28 12 38l8-18Z" fill="#6ee2c4" />
-      <path d="m36 10-8 18-8-8Z" fill="white" />
-      <circle cx="24" cy="24" r="2.7" fill="#073f56" />
-    </svg>
-  );
-}
-
 function Welcome({
   send,
   scoped,
@@ -70,20 +44,7 @@ function Welcome({
 }) {
   return (
     <div className="gc-welcome">
-      <div className="gc-art">
-        <svg viewBox="0 0 440 130" aria-hidden="true" fill="none">
-          {Array.from({ length: 16 }, (_, i) => (
-            <path
-              key={i}
-              d={`M0 ${39 + i * 4}C70 ${-58 + i * 10} 110 ${180 - i * 6} 218 ${58 + i * 1.6}S360 ${154 - i * 9} 440 ${49 + i * 3}`}
-              stroke="currentColor"
-              strokeWidth=".85"
-            />
-          ))}
-        </svg>
-        <Compass large />
-      </div>
-      <h2>
+      <h2 className="text-2xl font-semibold text-gray-950 sm:text-3xl">
         {scoped ? 'Let’s explore these results' : 'What are you looking for?'}
       </h2>
       <p>
@@ -237,10 +198,7 @@ function Reply({ turn }: { turn: Answer }) {
   };
   return (
     <div className="gc-assistant">
-      <div className="gc-byline">
-        <Compass />
-        Geoportal
-      </div>
+      <div className="mb-2 font-semibold text-brand">Geoportal</div>
       {turn.visual_answer && <p>{turn.visual_answer}</p>}
       {turn.search_note && (
         <p className={turn.visual_answer ? 'gc-note' : ''}>
@@ -309,7 +267,7 @@ export function GeoportalChat({
   const navigate = useNavigate();
   const input = useRef<HTMLTextAreaElement>(null);
   const thread = useRef<HTMLDivElement>(null);
-  const root = useRef<HTMLElement>(null);
+  const root = useRef<HTMLDivElement>(null);
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const pending = chat?.pending;
@@ -373,30 +331,34 @@ export function GeoportalChat({
   if (!catalogParams.has('view')) catalogParams.set('view', 'list');
 
   return (
-    <main className="geo-chat" ref={root}>
-      <header className="gc-bar">
-        <div className="gc-brand">
-          <Compass />
-          <h1 id="ask-heading">
-            Geoportal <span>Chat</span>
-          </h1>
-        </div>
-        <Link to={'/search?' + catalogParams} className="gc-results">
-          <ListFilter size={17} aria-hidden />
-          {scoped ? 'Results' : 'Catalog'}
-          {scoped && total !== undefined && (
-            <span>{total.toLocaleString()}</span>
-          )}
-        </Link>
-        <button
-          aria-label="New conversation"
-          title="New conversation"
-          onClick={reset}
-        >
-          <SquarePen size={20} />
-        </button>
-      </header>
-      <section className="gc-thread" aria-labelledby="ask-heading" ref={thread}>
+    <div className="geo-chat bg-white text-gray-900" ref={root}>
+      <Header
+        searchControls={
+          <div className="flex items-center justify-between gap-2 text-sm font-medium">
+            <h1 id="ask-heading" className="sr-only">
+              Geoportal Chat
+            </h1>
+            <Link
+              to={'/search?' + catalogParams}
+              className="inline-flex min-h-10 items-center gap-2 hover:underline"
+            >
+              <ListFilter size={17} aria-hidden />
+              {scoped ? 'Results' : 'Catalog'}
+              {scoped && total !== undefined && (
+                <span>({total.toLocaleString()})</span>
+              )}
+            </Link>
+            <button
+              type="button"
+              className="inline-flex min-h-10 items-center gap-2 hover:underline"
+              onClick={reset}
+            >
+              <SquarePen size={17} aria-hidden /> New conversation
+            </button>
+          </div>
+        }
+      />
+      <main className="gc-thread" aria-labelledby="ask-heading" ref={thread}>
         <div className="gc-flow">
           {empty && <Welcome send={send} total={total} scoped={scoped} />}
           {turns.map((turn, index) => (
@@ -406,7 +368,7 @@ export function GeoportalChat({
                 !attempt && index === turns.length - 1 ? 'true' : undefined
               }
             >
-              <p className="gc-user">
+              <p className="gc-user bg-blue-50 text-gray-900">
                 <span className="sr-only">You </span>
                 {turn.question}
               </p>
@@ -415,10 +377,16 @@ export function GeoportalChat({
           ))}
           {attempt && (
             <article data-latest="true">
-              <p className="gc-user">{attempt.message}</p>
+              <p className="gc-user bg-blue-50 text-gray-900">
+                {attempt.message}
+              </p>
               {pending && (
                 <div className="gc-thinking" role="status">
-                  <Compass />
+                  <LoaderCircle
+                    className="motion-safe:animate-spin"
+                    size={18}
+                    aria-hidden
+                  />
                   Searching the catalog<span aria-hidden="true">…</span>
                 </div>
               )}
@@ -444,7 +412,7 @@ export function GeoportalChat({
             </div>
           )}
         </div>
-      </section>
+      </main>
       <footer className="gc-bottom">
         <div className="gc-composer">
           {selecting && (
@@ -531,7 +499,7 @@ export function GeoportalChat({
               <button
                 type="button"
                 aria-label="Stop response"
-                className="gc-send"
+                className="gc-send bg-brand text-white"
                 onClick={() => {
                   chat.cancel();
                   if (!draft) chat.setDraft(pending.message);
@@ -541,7 +509,7 @@ export function GeoportalChat({
               </button>
             ) : (
               <button
-                className="gc-send"
+                className="gc-send bg-brand text-white"
                 aria-label="Send message"
                 disabled={!draft.trim()}
               >
@@ -557,6 +525,6 @@ export function GeoportalChat({
           {!attempt && latest ? latest.visual_answer || latest.answer : ''}
         </span>
       </footer>
-    </main>
+    </div>
   );
 }
