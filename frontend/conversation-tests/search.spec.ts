@@ -47,6 +47,7 @@ for (const width of [390, 1366]) {
           ],
           suggestions: ['Before 1940'],
           dictionary_matches: [],
+          visual_query: 'City illustration',
           visual_matches: [
             {
               id: 'map',
@@ -108,6 +109,9 @@ for (const width of [390, 1366]) {
     await panel.getByRole('button', { name: 'Before 1940' }).click();
     await expect(panel.getByText(/Earlier questions/)).toBeVisible();
     expect(turns[1].history).toHaveLength(1);
+    expect(turns[1].history[0]).toMatchObject({
+      visual_query: 'City illustration',
+    });
     expect(turns[1].search_params).toContain('streetcar');
     await panel.getByRole('button', { name: 'New conversation' }).click();
     await expect(panel).not.toBeVisible();

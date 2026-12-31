@@ -98,10 +98,13 @@ export function ConversationProvider({
           selected_ids: attempt.selected,
           mode: 'ask',
           search_params: attempt.params,
-          history: turns.slice(-6).map(({ question, answer }) => ({
-            question,
-            answer: answer.slice(0, 1200),
-          })),
+          history: turns
+            .slice(-6)
+            .map(({ question, answer, visual_query }) => ({
+              visual_query,
+              question,
+              answer: answer.slice(0, 1200),
+            })),
         }),
       });
       if (isTurnstileRequiredResponse(result)) signalTurnstileRequired();

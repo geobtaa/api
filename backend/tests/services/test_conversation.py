@@ -448,3 +448,34 @@ async def test_visual_disabled_stays_off(monkeypatch, client):
     response = await respond(Turn(message="Show me hand colored maps"), [], client)
     assert response.status == "empty"
     lookup.assert_not_called()
+
+
+async def test_date_refinement_preserves_visual_intent(monkeypatch, client):
+    from app.services.conversation import visual
+
+    monkeypatch.setenv("CONVERSATION_VISUAL_ENABLED", "true")
+    monkeypatch.setattr(catalog, "search_ids", AsyncMock(return_value=[]))
+    lookup = AsyncMock(return_value=[])
+    monkeypatch.setattr(visual, "suggestions", lookup)
+    client.generate.return_value = plan(keywords="major cities")
+    result = await respond(
+        Turn(
+            message="Only maps from 1920 to 1939, please.",
+            search_params="q=bird%27s+eye+view&include_filters[gbl_resourceClass_sm][]=Maps",
+            history=[
+                {
+                    "question": "Show me illustrated city maps",
+                    "answer": "Try these.",
+                    "visual_query": "illustrated city skyline",
+                }
+            ],
+        ),
+        [],
+        client,
+    )
+    assert result.visual_query == "illustrated city skyline"
+    assert lookup.await_args.args[0] == result.visual_query
+    filters = dict(lookup.await_args.args[1])
+    assert filters["q"] == "bird's eye view"
+    assert filters[catalog.YEAR + "[start]"] == "1920"
+    assert filters[catalog.YEAR + "[end]"] == "1939"

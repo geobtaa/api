@@ -93,7 +93,7 @@ def replace(pairs: Pairs, field: str, value: str | None):
         pairs.append((f"include_filters[{field}][]", value))
 
 
-def explicit_bounds(message: str, proposal: Proposal) -> Proposal:
+def explicit_bounds(message: str, proposal: Proposal, current: Pairs | None = None) -> Proposal:
     """Convert unambiguous English date boundaries to inclusive index years."""
     text = message.casefold()
     if re.search(r"\b(?:not|except|exclude|excluding|or)\b", text):
@@ -113,10 +113,14 @@ def explicit_bounds(message: str, proposal: Proposal) -> Proposal:
     # Short date-only follow-ups must not silently replace the current topic.
     residual = text.replace(period[0], " ") if period else text
     residual = boundary.sub(" ", residual)
+    # Repeating the current resource class does not change the topic.
+    if (f"include_filters[{CLASS}][]", "Maps") in (current or []):
+        residual = re.sub(r"\bmaps?\b", "", residual)
     if updates and not re.sub(
         r"\b(?:only|just|the|ones|those|from|and|dated|please)\b|[\s,.?!]", "", residual
     ):
         updates.update(
+            action="refine",
             keywords=None,
             alternatives=[],
             place=None,

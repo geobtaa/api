@@ -17,6 +17,7 @@ ResourceId = Annotated[str, StringConstraints(min_length=1, max_length=300)]
 
 
 class Exchange(BaseModel):
+    visual_query: str = Field(default="", max_length=280)
     question: Message
     answer: Message
 
@@ -71,6 +72,7 @@ class Reply(BaseModel):
     dictionary_matches: list[Citation] = Field(default_factory=list)
     usage: Usage
     search_note: str = ""
+    visual_query: str = ""
     visual_matches: list[VisualMatch] = Field(default_factory=list)
 
 
@@ -177,6 +179,7 @@ def cited(summary: Summary, records: dict) -> tuple[str, list[Citation]]:
 async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply:
     pairs = catalog.parse_context(turn.search_params)
     note = ""
+    visual_query = ""
     visual_matches = []
     previews = []
 
@@ -188,6 +191,7 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
             search_params=pairs,
             usage=provider.usage,
             search_note=note,
+            visual_query=visual_query,
             visual_matches=visual_matches,
             **kwargs,
         )
@@ -216,7 +220,7 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
         proposal = await provider.generate(PLAN, context, catalog.Proposal)
         if proposal.action == "clarify":
             return reply("clarify", QUESTIONS.get(proposal.clarification, QUESTIONS["subject"]))
-        proposal = catalog.explicit_bounds(turn.message, proposal)
+        proposal = catalog.explicit_bounds(turn.message, proposal, pairs)
         try:
             pairs, choices = await catalog.translate(pairs, proposal)
         except ValueError:
@@ -251,12 +255,15 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
         phrase = proposal.visual_query or (
             turn.message if proposal.visual_style or catalog.BIRD_EYE.search(turn.message) else ""
         )
-        if phrase.strip():
+        if turn.history and proposal.action == "refine" and proposal.keywords is None:
+            phrase = turn.history[-1].visual_query or phrase
+        visual_query = phrase.strip()[:280]
+        if visual_query:
             try:
                 from .visual import suggestions as visual_suggestions
 
                 async with asyncio.timeout(7):
-                    previews = await visual_suggestions(phrase.strip()[:280], scope, provider)
+                    previews = await visual_suggestions(visual_query, scope, provider)
             except Exception as exc:
                 logger.warning("Visual matches unavailable: %s", type(exc).__name__)
     matches = []
@@ -286,6 +293,7 @@ async def respond(turn: Turn, theme: catalog.Pairs, provider: Provider) -> Reply
                 "message": turn.message,
                 "records": records,
                 "search_note": note,
+                "visual_query": visual_query,
                 "previews": [item.model_dump(exclude={"preview", "url"}) for item in previews],
             },
             Summary,

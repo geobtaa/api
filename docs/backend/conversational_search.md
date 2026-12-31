@@ -64,7 +64,8 @@ A request body can be as small as the following.
 ```
 
 Use `auto`, `ask` or `keyword` mode. Each history entry contains `question` and
-`answer`. Messages allow 1,200 characters. Pass active search parameters as a
+`answer`. Pass back the optional `visual_query` from the reply to retain visual
+intent across filter refinements. Messages allow 1,200 characters. Pass active search parameters as a
 query string without a leading question mark, preserving repeated filters.
 Import-scoped and nonpublic searches are ineligible.
 
