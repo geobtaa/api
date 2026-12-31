@@ -10,6 +10,8 @@ export default [
   route('analytics-reports/*', 'routes/analytics.download.ts'),
   route('analytics/:report?', 'routes/analytics.tsx'),
   route('search', 'routes/search.tsx'),
+  route('search/conversation', 'routes/search.conversation.ts'),
+  route('search/pilot', 'routes/search.pilot.tsx'),
   route('search/results', 'routes/search.results.ts'),
   route('catalog/:id', 'routes/catalog.$id.ts'),
   route('catalog/:id/*', 'routes/catalog.$id.splat.ts'),

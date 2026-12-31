@@ -1,0 +1,73 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { ConversationProvider } from '../../context/ConversationContext';
+import { ConversationPanel } from '../../components/search/ConversationPanel';
+import { routeQuestion } from '../../utils/conversation';
+import type { GeoDocument } from '../../types/api';
+vi.mock('../../services/api', () => ({ getVisitToken: () => 'test-visit' }));
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+it('routes questions without affecting advanced, quoted or identifier searches', () => {
+  const empty = new URLSearchParams();
+  expect(routeQuestion('Show me maps', 'auto', empty)).toBe(true);
+  expect(routeQuestion('Where are maps?', 'keyword', empty)).toBe(false);
+  expect(
+    routeQuestion('Show me maps', 'auto', new URLSearchParams('adv_q=[]'))
+  ).toBe(false);
+  for (const q of [
+    '"show me maps"',
+    'msn-id-1896',
+    '10.1/23',
+    'title:maps',
+    'maps AND books',
+  ]) {
+    expect(routeQuestion(q, 'ask', empty)).toBe(false);
+  }
+});
+
+it('limits selection to five and retries a failed turn with the same constraints', async () => {
+  const api = vi
+    .fn()
+    .mockResolvedValueOnce(new Response('{}', { status: 503 }))
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          answer: 'Cited match [1]',
+          status: 'answered',
+          citations: [],
+          suggestions: [],
+          dictionary_matches: [],
+          search_url: '/search?q=roads',
+        })
+      )
+    );
+  vi.stubGlobal('fetch', api);
+  const results = Array.from({ length: 6 }, (_, i) => ({
+    id: String(i),
+    attributes: { ogm: { dct_title_s: 'Record ' + i } },
+  })) as GeoDocument[];
+  render(
+    <MemoryRouter initialEntries={['/search?q=roads']}>
+      <ConversationProvider enabled>
+        <ConversationPanel results={results} />
+      </ConversationProvider>
+    </MemoryRouter>
+  );
+  fireEvent.click(screen.getByText('Ask about these results'));
+  fireEvent.click(screen.getByText(/Ask about specific/));
+  for (const box of screen.getAllByRole('checkbox').slice(0, 5))
+    fireEvent.click(box);
+  expect(screen.getAllByRole('checkbox')[5]).toBeDisabled();
+  fireEvent.click(screen.getByText('Compare selected'));
+  await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
+  fireEvent.click(screen.getByText('Retry'));
+  expect(await screen.findByText('Cited match [1]')).toBeInTheDocument();
+  expect(api.mock.calls[0][1].body).toBe(api.mock.calls[1][1].body);
+  expect(JSON.parse(api.mock.calls[0][1].body)).toMatchObject({
+    selected_ids: ['0', '1', '2', '3', '4'],
+    search_params: 'q=roads',
+  });
+});

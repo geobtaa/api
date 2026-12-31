@@ -1,3 +1,4 @@
+import { useConversation } from '../../context/ConversationContext';
 import { useState, useEffect, useRef, type MouseEvent } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { Menu, X } from 'lucide-react';
@@ -21,6 +22,7 @@ const NAV_LINKS = [
 ];
 
 export function Header() {
+  const pilot = !!useConversation();
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -134,7 +136,9 @@ export function Header() {
     <header className="sticky top-0 z-50 bg-brand text-white shadow-[0_2px_10px_rgba(0,0,0,0.15)]">
       <div className="w-full px-4 sm:px-6 lg:px-8 pb-4 xl:pb-0">
         {/* Responsive grid: desktop 3-6-3, tablet/mobile restacks with hamburger */}
-        <div className="pt-2 pb-0 grid grid-cols-12 grid-rows-2 gap-x-4 md:gap-x-8 gap-y-1 xl:gap-y-4 items-center min-w-0">
+        <div
+          className={`pt-2 grid grid-cols-12 gap-x-4 md:gap-x-8 gap-y-1 items-center min-w-0 ${pilot ? 'grid-rows-[auto_auto] xl:pb-1 xl:gap-y-2' : 'pb-0 grid-rows-2 xl:gap-y-4'}`}
+        >
           {/* Branding - responsive col span; lg+ spans both rows */}
           <div className="col-span-6 xl:col-span-3 row-span-2 flex items-center justify-start min-w-0">
             <Link
@@ -213,7 +217,11 @@ export function Header() {
 
           {/* Search - full width on tablet/mobile, 6 cols on lg+ */}
           <div className="col-span-12 xl:col-span-6 flex items-center justify-center order-3 xl:order-none min-w-0">
-            <div className="w-full relative top-0 xl:top-4">
+            <div
+              className={
+                pilot ? 'w-full xl:pt-2' : 'w-full relative top-0 xl:top-4'
+              }
+            >
               <SearchField
                 placeholder="Search for locations, maps, data, imagery..."
                 onSearch={handleSearch}

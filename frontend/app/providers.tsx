@@ -1,3 +1,4 @@
+import { ConversationProvider } from '../src/context/ConversationContext';
 import React from 'react';
 import { ApiProvider } from '../src/context/ApiContext';
 import { BookmarkProvider } from '../src/context/BookmarkContext';
@@ -11,10 +12,12 @@ export function Providers({
   children,
   initialThemeId,
   turnstilePreview = false,
+  conversation = false,
 }: {
   children: React.ReactNode;
   initialThemeId?: ThemeId;
   turnstilePreview?: boolean;
+  conversation?: boolean;
 }) {
   return (
     <ThemeProvider initialThemeId={initialThemeId}>
@@ -22,7 +25,11 @@ export function Providers({
         <ApiProvider>
           <BookmarkProvider>
             <DebugProvider>
-              <MapProvider>{children}</MapProvider>
+              <MapProvider>
+                <ConversationProvider enabled={conversation}>
+                  {children}
+                </ConversationProvider>
+              </MapProvider>
             </DebugProvider>
           </BookmarkProvider>
         </ApiProvider>

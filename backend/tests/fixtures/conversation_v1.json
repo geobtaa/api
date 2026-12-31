@@ -1,0 +1,39 @@
+{
+  "keyword": [
+    "Minneapolis streetcar", "Bituminous coal mine maps of Pennsylvania", "msn-id-1896",
+    "08d-03", "p16022coll245:1075", "\"streetcar routes\"", "title:Wisconsin",
+    "10.1234/abc", "census AND housing", "Ohio OR Indiana", "rivers NOT lakes",
+    "1900-01-01", "Chicago", "Minneapolis", "aerial photographs"
+  ],
+  "questions": [
+    ["Show me Minneapolis, Minnesota streetcar maps", {"class":"Maps","place":"Minneapolis"}],
+    ["Find me coal maps of Pennsylvania", {"class":"Maps","place":"Pennsylvania"}],
+    ["Show me aerial imagery of Wisconsin from 1950 to 1960", {"class":"Imagery","start":1950,"end":1960,"place":"Wisconsin"}],
+    ["Which maps of Minnesota date from before 1940?", {"class":"Maps","end":1939,"place":"Minnesota"}],
+    ["Show me datasets from 2010 through 2020", {"class":"Datasets","start":2010,"end":2020}],
+    ["Find me publicly available maps", {"class":"Maps","access":"Public"}],
+    ["Show me maps from the 1930s", {"class":"Maps","start":1930,"end":1939}],
+    ["I need public imagery", {"class":"Imagery","access":"Public"}],
+    ["Which datasets are in GeoJSON format?", {"class":"Datasets","format":"GeoJSON"}],
+    ["Show me only shapefile datasets", {"class":"Datasets","format":"Shapefile"}],
+    ["What maps are available after 2000?", {"class":"Maps","start":2001}],
+    ["Show me datasets about flooding in Iowa", {"class":"Datasets","place":"Iowa"}],
+    ["Show me maps of Michigan", {"class":"Maps","place":"Michigan"}],
+    ["Can you find historical maps of Illinois?", {"class":"Maps","place":"Illinois"}],
+    ["Which maps have restricted access?", {"class":"Maps","access":"Restricted"}],
+    ["I need GeoTIFF imagery", {"class":"Imagery","format":"GeoTIFF"}],
+    ["Where are the maps from 1870 to 1890?", {"class":"Maps","start":1870,"end":1890}],
+    ["Find me maps of Springfield", {"clarify":true}],
+    ["Who was Theodore Roosevelt?", {"clarify":true}],
+    ["How do I bake bread?", {"clarify":true}]
+  ],
+  "dictionary": [
+    ["household income","household income"], ["family earnings","family income"],
+    ["housing","housing"], ["employment","employment"], ["education","education"],
+    ["number of residents","population"], ["public transit","public transportation"],
+    ["people with disabilities","disability"], ["language","language"],
+    ["poverty","poverty"], ["citizenship","citizenship"], ["commute","commuting"],
+    ["jobs by profession","occupation"], ["monthly rent","gross rent"],
+    ["unemployed people","unemployed"]
+  ]
+}

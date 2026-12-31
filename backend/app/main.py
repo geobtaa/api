@@ -324,9 +324,11 @@ app.add_middleware(RequestIDMiddleware)
 
 # Include routers
 @app.middleware("http")
-async def private_analytics_responses(request: Request, call_next):
+async def private_responses(request: Request, call_next):
     response = await call_next(request)
-    if request.url.path.startswith(("/api/v1/analytics/auth/", "/api/v1/analytics/reports/")):
+    if request.url.path.startswith(
+        ("/api/v1/analytics/auth/", "/api/v1/analytics/reports/", "/api/v1/search/conversation")
+    ):
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Robots-Tag"] = "noindex, nofollow"

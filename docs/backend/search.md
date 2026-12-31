@@ -10,6 +10,8 @@
 
 ## Searching
 
+See [Ask the Geoportal](conversational_search.md) for the optional conversational search pilot and dictionary experiment.
+
 The Elasticsearch index contains all resource rows. Public search, facet, map,
 suggestion, and similar-item queries filter to `publication_state=published` and
 `gbl_suppressed_b=false` by default. Internal diagnostics can pass

@@ -72,7 +72,8 @@ export function SearchConstraints({
     setSearchParams(newParams);
   };
 
-  const bboxDisplay = getBBoxDisplay();
+  const place = searchParams.get('geo_label');
+  const bboxDisplay = place ? 'Location: ' + place : getBBoxDisplay();
 
   if (
     facets.length === 0 &&
@@ -130,7 +131,12 @@ export function SearchConstraints({
         {(() => {
           if (!hasYearRange) return null;
 
-          const label = `Year Range: ${yearRangeStart || '?'} - ${yearRangeEnd || '?'}`;
+          const label =
+            yearRangeStart && yearRangeEnd
+              ? 'Year Range: ' + yearRangeStart + ' - ' + yearRangeEnd
+              : yearRangeEnd
+                ? 'Through ' + yearRangeEnd
+                : 'From ' + yearRangeStart;
 
           return (
             <button

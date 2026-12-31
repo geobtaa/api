@@ -1,0 +1,336 @@
+import asyncio
+from unittest.mock import AsyncMock
+from urllib.parse import parse_qs
+
+import httpx
+import pytest
+from fastapi import FastAPI, HTTPException
+from pydantic import ValidationError
+
+from app.api.v1.endpoint_modules import conversation as endpoint
+from app.services.conversation import catalog, dictionary, provider
+from app.services.conversation.service import Claim, Summary, Turn, cited, respond
+
+pytestmark = pytest.mark.asyncio
+
+
+def plan(**values):
+    return catalog.Proposal.model_validate(
+        {
+            "action": "discover",
+            "keywords": None,
+            "place": None,
+            "relation": None,
+            "start": None,
+            "end": None,
+            "resource_class": None,
+            "access": None,
+            "file_format": None,
+            "remove": [],
+            "clarification": None,
+            **values,
+        }
+    )
+
+
+@pytest.fixture
+def client(monkeypatch):
+    monkeypatch.delenv("CONVERSATION_DICTIONARY_ENABLED", raising=False)
+    p = provider.Provider()
+    p.generate = AsyncMock()
+    return p
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "streetcar",
+        "msn-id-1896",
+        '"Streetcar maps"',
+        "10.1/23",
+        "a AND b",
+        "1900-01-01",
+        "title:roads",
+    ],
+)
+async def test_literal_no_charge(client, query):
+    result = await respond(Turn(message=query), [], client)
+    assert result.status == "keyword"
+    client.generate.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "include_non_public=true",
+        "include_filters[import_id][]=x",
+        "fq[import_id][]=x",
+        "callback=test",
+    ],
+)
+async def test_rejects_diagnostic_context(client, raw):
+    with pytest.raises(HTTPException):
+        await respond(Turn(message="Show me maps", search_params=raw), [], client)
+    client.generate.assert_not_awaited()
+
+
+async def test_turn_preserves_scope_and_quotes_real_source(monkeypatch, client):
+    search = AsyncMock(return_value=["a/b"])
+    monkeypatch.setattr(catalog, "search_ids", search)
+    monkeypatch.setattr(
+        catalog, "evidence", AsyncMock(return_value={"a/b": {"dct_title_s": "Streetcar routes"}})
+    )
+    claim = Claim(record_id="a/b", field="dct_title_s", statement="Streetcar map")
+    client.generate.side_effect = [
+        plan(keywords="streetcar", resource_class="Maps", end=1939),
+        Summary(
+            claims=[
+                claim,
+                claim.model_copy(update={"record_id": "unknown"}),
+                claim.model_copy(update={"field": "staff_notes"}),
+            ],
+            suggestions=["Only public maps"],
+        ),
+    ]
+    result = await respond(
+        Turn(
+            message="Show me streetcar maps before 1940",
+            search_params="exclude_filters[dct_language_sm][]=French&include_filters[geo][relation]=within",
+        ),
+        [("include_filters[schema_provider_s][]", "Library")],
+        client,
+    )
+    assert result.answer == "Streetcar map [1]"
+    assert result.citations[0].url == "/resources/a%2Fb"
+    assert result.citations[0].excerpt == "Streetcar routes"
+    assert "Library" in dict(search.await_args.args[0]).values()
+    assert dict(result.search_params)["include_filters[geo][relation]"] == "within"
+    params = parse_qs(result.search_url.split("?")[1])
+    assert params["include_filters[year_range][end]"] == ["1939"]
+    assert params["exclude_filters[dct_language_sm][]"] == ["French"]
+    assert "Show" not in result.search_url
+
+
+async def test_places_and_clarification(monkeypatch):
+    place = {
+        "display_name": "Springfield, Illinois",
+        "min_latitude": 39,
+        "max_latitude": 40,
+        "min_longitude": -90,
+        "max_longitude": -89,
+    }
+    lookup = AsyncMock(return_value={"data": [{"attributes": place}]})
+    monkeypatch.setattr(catalog, "build_nominatim_search_response", lookup)
+    query = plan(place="Springfield", relation="within")
+    pairs, _ = await catalog.translate([], query)
+    assert dict(pairs)["include_filters[geo][top_left][lat]"] == "40"
+    assert catalog.arguments(pairs)["include_filters"]["geo"]["relation"] == "within"
+    lookup.return_value["data"].append({"attributes": {"display_name": "Springfield, Missouri"}})
+    retained, choices = await catalog.translate([("q", "old")], query)
+    assert retained == [("q", "old")] and len(choices) == 2
+
+
+async def test_citation_includes_supporting_description_once():
+    claim = Claim(record_id="a", field="dct_format_s", statement="Black and white orthophotos")
+    records = {
+        "a": {
+            "dct_title_s": "Photos",
+            "dct_description_sm": claim.statement,
+            "dct_format_s": "TIFF",
+        }
+    }
+    _, sources = cited(Summary(claims=[claim], suggestions=[]), records)
+    assert sources[0].excerpt == "TIFF · Black and white orthophotos"
+
+
+async def test_untrusted_model_output():
+    with pytest.raises(ValidationError):
+        plan(include_non_public=True)
+    for invalid in [
+        plan(keywords="*:*"),
+        plan(end=1800, start=1900),
+        plan(place="https://example.com"),
+    ]:
+        with pytest.raises(ValueError):
+            await catalog.translate([], invalid)
+    answer, sources = cited(
+        Summary(claims=[Claim(record_id="no", field="id", statement="invented")], suggestions=[]),
+        {},
+    )
+    assert not answer and not sources
+
+
+async def test_selection_is_scoped(monkeypatch, client):
+    ids = AsyncMock(return_value=[])
+    monkeypatch.setattr(catalog, "eligible_ids", ids)
+    result = await respond(Turn(message="Compare these", selected_ids=["hidden"]), [], client)
+    assert result.status == "empty"
+    client.generate.assert_not_awaited()
+    with pytest.raises(ValidationError):
+        Turn(message="Compare", selected_ids=["a"] * 6)
+
+
+async def test_answer_failure_keeps_search(monkeypatch, client):
+    client.generate.side_effect = [plan(keywords="roads"), TimeoutError()]
+    monkeypatch.setattr(catalog, "search_ids", AsyncMock(return_value=["1"]))
+    monkeypatch.setattr(
+        catalog, "evidence", AsyncMock(return_value={"1": {"dct_title_s": "Roads"}})
+    )
+    result = await respond(Turn(message="Where are the roads?"), [], client)
+    assert result.status == "results" and result.search_url == "/search?q=roads"
+
+
+async def test_api_controls(monkeypatch):
+    app = FastAPI()
+    app.include_router(endpoint.router, prefix="/api/v1")
+    path = "/api/v1/search/conversation"
+    monkeypatch.setenv("CONVERSATION_ENABLED", "false")
+    monkeypatch.setenv("CONVERSATION_PILOT_TOKEN", "test")
+    monkeypatch.setattr(endpoint, "limit", AsyncMock())
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as api:
+        body = {"message": "roads"}
+        assert (await api.post(path, json=body)).status_code == 404
+        monkeypatch.setenv("CONVERSATION_ENABLED", "true")
+        assert (await api.post(path, json=body)).status_code == 403
+        api.headers["X-Conversation-Token"] = "test"
+        r = await api.post(path, json=body)
+        assert r.status_code == 200 and "no-store" in r.headers["cache-control"]
+        assert (await api.post(path, json={**body, "include_non_public": True})).status_code == 422
+        for error, code in [(provider.BudgetExceeded(), 429), (TimeoutError(), 503)]:
+            monkeypatch.setattr(endpoint, "respond", AsyncMock(side_effect=error))
+            assert (await api.post(path, json=body)).status_code == code
+
+
+async def test_provider_reserves_before_transport(monkeypatch):
+    monkeypatch.setenv("CONVERSATION_ENABLED", "true")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake")
+    monkeypatch.setattr(provider, "reserve", AsyncMock(side_effect=provider.BudgetExceeded()))
+    post = AsyncMock()
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    with pytest.raises(provider.BudgetExceeded):
+        await provider.Provider().embed(["income"])
+    post.assert_not_awaited()
+
+
+async def test_dictionary_groups_by_parent():
+    rows = {"a": {"parent": "1"}, "b": {"parent": "1"}, "c": {"parent": "2"}}
+    keys = dictionary.fusion(["a", "c"], ["b", "c"])
+    assert keys[0] == "c"
+    assert dictionary.group(keys, rows) == [{"parent": "2"}, {"parent": "1"}]
+    assert "wages" in dictionary.expanded("income")
+    row = {"name": "A", "definition": "Income", "entry": 1, "title": "Census", "parent": "1"}
+    assert dictionary.fingerprint(row) != dictionary.fingerprint({**row, "definition": "Wages"})
+
+
+async def test_concurrent_budget(monkeypatch):
+    """Opt in with an isolated test schema. No existing spend ledger is modified."""
+    import os
+
+    if not os.getenv("CONVERSATION_TEST_DATABASE_URL"):
+        pytest.skip("Requires an isolated PostgreSQL test database")
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    engine = create_async_engine(os.environ["CONVERSATION_TEST_DATABASE_URL"])
+    monkeypatch.setattr(provider, "async_session", async_sessionmaker(engine))
+    monkeypatch.setenv("CONVERSATION_DAILY_USD", "0.000000100")
+    async with engine.begin() as conn:
+        await conn.run_sync(provider.spend.create)
+    try:
+        results = await asyncio.gather(
+            *(provider.reserve(30) for _ in range(10)), return_exceptions=True
+        )
+        assert sum(isinstance(r, provider.BudgetExceeded) for r in results) == 7
+        day = next(r for r in results if not isinstance(r, Exception))
+        await provider.reconcile(day, 30, 10)
+        assert await provider.reserve(30) == day
+        with pytest.raises(provider.BudgetExceeded):
+            await provider.reserve(1)
+    finally:
+        async with engine.begin() as conn:
+            await conn.run_sync(provider.spend.drop)
+        await engine.dispose()
+
+
+async def test_year_refinement_and_exact_location(monkeypatch):
+    same = {"min_latitude": 40, "max_latitude": 44, "min_longitude": -96, "max_longitude": -90}
+    lookup = AsyncMock(
+        return_value={
+            "data": [
+                {"attributes": dict(same, display_name=name)}
+                for name in ("Iowa, United States", "Iowa County, United States")
+            ]
+        }
+    )
+    monkeypatch.setattr(catalog, "build_nominatim_search_response", lookup)
+    pairs, choices = await catalog.translate(
+        [(catalog.YEAR + "[start]", "1900")],
+        plan(place="Iowa", keywords="streetcar maps", resource_class="Maps", end=1939),
+    )
+    assert not choices
+    assert dict(pairs)["q"] == "streetcar"
+    assert dict(pairs)[catalog.YEAR + "[start]"] == "1900"
+    assert dict(pairs)["geo_label"] == "Iowa, United States"
+    pairs, _ = await catalog.translate(
+        [], plan(place="Iowa", keywords="Iowa maps", resource_class="Maps")
+    )
+    assert dict(pairs)["q"] == ""
+    assert dict(pairs)["geo_label"] == "Iowa, United States"
+
+
+async def test_dictionary_only_uses_visible_hashes(monkeypatch):
+    row = {"parent": "published", "name": "A", "title": "Census", "definition": "Household income"}
+    monkeypatch.setattr(
+        dictionary,
+        "snapshot",
+        AsyncMock(return_value={"public-hash": row, "hidden-hash": dict(row, parent="draft")}),
+    )
+    monkeypatch.setattr(dictionary, "eligible_ids", AsyncMock(return_value=["published"]))
+    scope = [("include_filters[dct_accessRights_s][]", "Public")]
+    rows = await dictionary.scoped_rows(scope)
+    assert rows == {"public-hash": row}
+    assert not any("notes" in k for k in catalog.EVIDENCE_FIELDS)
+
+
+async def test_unavailable_ledger_prevents_model_request(monkeypatch):
+    monkeypatch.setenv("CONVERSATION_ENABLED", "true")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake")
+    monkeypatch.setattr(provider, "reserve", AsyncMock(side_effect=ConnectionError()))
+    post = AsyncMock()
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    with pytest.raises(ConnectionError):
+        await provider.Provider().generate("Search", {}, catalog.Proposal)
+    post.assert_not_awaited()
+
+
+async def test_timeout_keeps_reservation(monkeypatch):
+    monkeypatch.setenv("CONVERSATION_ENABLED", "true")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake")
+    reserve = AsyncMock()
+    release = AsyncMock()
+    monkeypatch.setattr(provider, "reserve", reserve)
+    monkeypatch.setattr(provider, "reconcile", release)
+    post = AsyncMock(side_effect=TimeoutError())
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    with pytest.raises(TimeoutError):
+        await provider.Provider().generate("Search", {}, catalog.Proposal)
+    assert post.await_args.kwargs["json"]["store"] is False
+    reserve.assert_awaited_once()
+    release.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "message,start,end",
+    [
+        ("Only before 1940", None, 1939),
+        ("After 1900 and before 1940", 1901, 1939),
+        ("Find maps from 1890 through 1920", 1890, 1920),
+        ("Pre-1940 maps", None, 1939),
+        ("Between 1870 and 1890", 1870, 1890),
+        ("Not before 1940", None, 1940),
+    ],
+)
+async def test_inclusive_bounds(message, start, end):
+    result = catalog.explicit_bounds(message, plan(end=1940))
+    assert (result.start, result.end) == (start, end)

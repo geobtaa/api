@@ -641,3 +641,10 @@ requests fail the suite. Failed CI runs retain Playwright traces and screenshots
 The browser CI job pins Ubuntu 24.04 to match Playwright 1.60 browser support;
 update the runner and Playwright together when upgrading this suite.
 See [the viewer integration](ogm-viewer.md) for dependency and upgrade policy.
+
+## Conversational search
+
+Run `npx playwright test -c playwright.conversation.config.ts` in `frontend/`
+to check question routing, citations, follow-ups, keyboard-only search and
+accessibility with mocked responses. See [Ask the Geoportal](../backend/conversational_search.md)
+for the API contract and optional live evaluation.

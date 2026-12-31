@@ -1,3 +1,4 @@
+import { ConversationPanel } from '../components/search/ConversationPanel';
 import { PartialMatchNotice } from '../components/search/PartialMatchNotice';
 import React, { useEffect, useRef, useState } from 'react';
 import { Seo } from '../components/Seo';
@@ -644,6 +645,7 @@ function SearchContent({
           {query ? `Search results for ${query}` : 'Search'}
         </h1>
         <div className="w-full px-4 sm:px-6 lg:px-8 pt-2">
+          <ConversationPanel results={activeSearchResults?.data || []} />
           <PartialMatchNotice
             matching={activeSearchResults?.meta?.matching}
             totalCount={activeSearchResults?.meta?.totalCount ?? 0}
