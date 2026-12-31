@@ -72,7 +72,7 @@ function Welcome({
           );
         })}
       </div>
-      {scoped && total !== undefined && (
+      {scoped && total !== undefined && total > 0 && (
         <p>{total.toLocaleString()} catalog results</p>
       )}
     </div>
@@ -192,7 +192,8 @@ function CitedText({ turn }: { turn: Answer }) {
 
 function MatchCount({ turn }: { turn: Answer }) {
   const total = turn.total_count;
-  if (total == null) return null;
+  if (total == null || (total === 0 && !turn.visual_matches?.length))
+    return null;
   const query = new URLSearchParams(turn.search_url.split('?')[1]);
   const classes = [
     ...query.getAll('include_filters[gbl_resourceClass_sm][]'),
@@ -254,6 +255,19 @@ function Reply({ turn }: { turn: Answer }) {
           {turn.search_note}
         </p>
       )}
+      {turn.related_url && turn.related_count ? (
+        <p className="my-3">
+          A broader search for “{turn.related_topic}” found{' '}
+          <Link
+            className="font-semibold text-blue-700 underline"
+            to={turn.related_url}
+          >
+            {turn.related_count.toLocaleString()}{' '}
+            {turn.related_count === 1 ? 'record' : 'records'}
+          </Link>
+          .
+        </p>
+      ) : null}
       <Previews items={previews} />
       {previews.length && turn.citations.length ? (
         <details className="gc-sources">
@@ -266,6 +280,25 @@ function Reply({ turn }: { turn: Answer }) {
       ) : (
         !turn.visual_answer && <CitedText turn={turn} />
       )}
+      {turn.external_sources?.length ? (
+        <ul className="mt-4 space-y-4" aria-label="Outside the Geoportal">
+          {turn.external_sources.map((source) => (
+            <li key={source.url}>
+              <a
+                className="inline-flex items-start gap-1 font-semibold text-blue-700 underline"
+                href={source.url}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {source.title}
+                <ArrowUpRight className="mt-1 shrink-0" size={15} aria-hidden />
+                <span className="sr-only"> (opens in a new tab)</span>
+              </a>
+              <p className="mt-1">{source.detail}</p>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <Sources items={turn.citations} />
       <Sources
         items={turn.dictionary_matches}
@@ -396,7 +429,7 @@ export function GeoportalChat({
             >
               <ListFilter size={17} aria-hidden />
               {scoped ? 'Results' : 'Catalog'}
-              {scoped && total !== undefined && (
+              {scoped && total !== undefined && total > 0 && (
                 <span>({total.toLocaleString()})</span>
               )}
             </Link>

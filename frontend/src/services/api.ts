@@ -142,7 +142,7 @@ function appendForwardedSearchFilters(
   target: URLSearchParams,
   source: URLSearchParams
 ) {
-  Array.from(source.keys())
+  Array.from(new Set(source.keys()))
     .filter(
       (key) =>
         key.startsWith('include_filters[') ||
@@ -514,7 +514,9 @@ export async function fetchSearchResults(
   url.searchParams.set('search_field', effectiveSearchField);
   url.searchParams.set(
     'include_filter_operator',
-    DRILL_DOWN_INCLUDE_FILTER_OPERATOR
+    sourceSearchParams?.get('include_filter_operator') === 'or'
+      ? 'or'
+      : DRILL_DOWN_INCLUDE_FILTER_OPERATOR
   );
   url.searchParams.set('q', effectiveQuery);
   url.searchParams.set('page', page.toString());
@@ -699,6 +701,8 @@ export async function fetchFacetValues({
 }: FetchFacetValuesParams): Promise<FacetValuesResponse> {
   // Check if we are in the browser
   const isBrowser = typeof window !== 'undefined';
+  if (searchParams.get('include_filter_operator') === 'or')
+    includeFilterOperator = 'or';
 
   if (isBrowser) {
     // Client-side: Proxy request through React Router resource route to avoid rate limits
@@ -1177,7 +1181,9 @@ export async function fetchMapH3(
   }
   url.searchParams.set(
     'include_filter_operator',
-    DRILL_DOWN_INCLUDE_FILTER_OPERATOR
+    new URLSearchParams(queryString).get('include_filter_operator') === 'or'
+      ? 'or'
+      : DRILL_DOWN_INCLUDE_FILTER_OPERATOR
   );
   const res = await fetch(url.toString(), {
     signal,

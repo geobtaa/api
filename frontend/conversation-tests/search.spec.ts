@@ -233,3 +233,90 @@ test('Public catalog thumbnails stay with their citation on a phone', async ({
   ).toBeVisible();
   await expect(article.getByText('More from the catalog')).toHaveCount(0);
 });
+
+test('An outside research question preserves the focused query and separates broader leads', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const scope = new URLSearchParams({
+    q: 'hog',
+    include_filter_operator: 'or',
+    'include_filters[dct_spatial_sm][]': 'Iowa',
+    'include_filters[year_range][start]': '1981',
+  });
+  for (const v of ['Maps', 'Datasets'])
+    scope.append('include_filters[gbl_resourceClass_sm][]', v);
+  const related = new URLSearchParams(scope);
+  related.set('q', 'livestock');
+  let turns = 0;
+  await page.route('**/search/results**', (route) =>
+    route.fulfill({ json: { meta: { totalCount: 0 }, data: [], included: [] } })
+  );
+  await page.route('**/search/conversation', (route) => {
+    const outside = ++turns === 2;
+    const body = route.request().postDataJSON();
+    if (outside) {
+      expect(new URLSearchParams(body.search_params).get('q')).toBe('hog');
+      expect(body.history[0].related_topic).toBe('livestock');
+    }
+    return route.fulfill({
+      json: {
+        status: outside ? 'guidance' : 'results',
+        search_url: '/search?' + scope,
+        total_count: outside ? null : 0,
+        answer: outside
+          ? 'Check the USDA tables.'
+          : 'I couldn’t confirm pork coverage.',
+        suggestions: outside ? [] : ['Where else can I search for this?'],
+        citations: [],
+        dictionary_matches: [],
+        ...(outside
+          ? {
+              external_sources: [
+                {
+                  title: 'USDA',
+                  url: 'https://www.nass.usda.gov/',
+                  detail: 'Look for county data.',
+                },
+              ],
+            }
+          : {
+              related_topic: 'livestock',
+              related_count: 2,
+              related_url: '/search?' + related,
+            }),
+      },
+    });
+  });
+  await page.goto('/ask', { waitUntil: 'domcontentloaded' });
+  await expect(page.getByLabel('Message Geoportal')).toBeEditable({
+    timeout: 30000,
+  });
+  await page
+    .getByLabel('Message Geoportal')
+    .fill('Iowa pork maps or data after 1980');
+  const catalog = page.waitForRequest((r) =>
+    r.url().includes('/search/results?')
+  );
+  await page.getByRole('button', { name: 'Send message' }).click();
+  const forwarded = new URL((await catalog).url()).searchParams;
+  expect(forwarded.get('include_filter_operator')).toBe('or');
+  expect(forwarded.getAll('include_filters[gbl_resourceClass_sm][]')).toEqual([
+    'Maps',
+    'Datasets',
+  ]);
+  await expect(page.getByRole('link', { name: '2 records' })).toHaveAttribute(
+    'href',
+    '/search?' + related
+  );
+  await page
+    .getByRole('button', { name: 'Where else can I search for this?' })
+    .click();
+  const reply = page.getByRole('article').last();
+  await expect(reply.getByRole('link', { name: /USDA/ })).toHaveAttribute(
+    'href',
+    'https://www.nass.usda.gov/'
+  );
+  await expect(reply).not.toContainText('0 records');
+  await expect(page).toHaveURL(/q=hog/);
+});

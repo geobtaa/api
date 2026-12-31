@@ -41,9 +41,15 @@ export function conversationParams(source: URLSearchParams) {
   source.forEach((value, key) => {
     if (
       /^(include_filters|exclude_filters|fq)\[/.test(key) ||
-      ['q', 'sort', 'view', 'geo_label', 'ogm_repo[]', 'search_field'].includes(
-        key
-      )
+      [
+        'q',
+        'sort',
+        'view',
+        'geo_label',
+        'ogm_repo[]',
+        'search_field',
+        'include_filter_operator',
+      ].includes(key)
     )
       params.append(key, value);
   });
@@ -69,11 +75,15 @@ export interface VisualMatch {
 }
 
 export interface Answer {
+  external_sources?: Array<{ title: string; url: string; detail: string }>;
+  related_url?: string | null;
+  related_topic?: string;
+  related_count?: number | null;
   total_count?: number | null;
   visual_answer?: string;
   visual_matches?: VisualMatch[];
   visual_query?: string;
-  status: 'answered' | 'empty' | 'keyword' | 'clarify' | 'results';
+  status: 'answered' | 'empty' | 'keyword' | 'clarify' | 'results' | 'guidance';
   answer: string;
   search_note?: string;
   search_url: string;

@@ -109,11 +109,13 @@ export function ConversationProvider({
                 question,
                 answer,
                 citations,
+                related_topic,
                 visual_query,
                 visual_answer,
                 visual_matches,
               }) => ({
                 visual_query,
+                related_topic,
                 citation_ids: citations.map((item) => item.id),
                 visual_ids: visual_matches?.map((item) => item.id),
                 question,
@@ -159,7 +161,11 @@ export function ConversationProvider({
         follow_up: turns.length > 0,
         comparison: attempt.selected.length > 0,
       });
-      if (answer.status !== 'clarify' && !attempt.selected.length)
+      if (
+        answer.status !== 'clarify' &&
+        answer.status !== 'guidance' &&
+        !attempt.selected.length
+      )
         void navigate(answer.search_url.replace('/search?', '/ask?'), {
           replace: true,
           preventScrollReset: true,

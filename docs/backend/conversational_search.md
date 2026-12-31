@@ -106,14 +106,36 @@ Check cited metadata before drawing conclusions about the data.
 | Status | Client behavior |
 | --- | --- |
 | answered | Show citations and follow-ups alongside the interpreted search. |
+| guidance | Keep current results and show the reviewed links in `external_sources`. |
 | clarify | Keep current results and request the missing detail. |
 | empty | Offer a different topic or fewer filters. |
 | results | Show results when evidence or summary generation is insufficient. |
 | keyword | Navigate directly to the literal search. |
 
+When someone asks where else to search, chat offers a short list of reviewed
+destinations. The initial list includes USDA agricultural sources, an Iowa
+county table on hogs and pigs, and Data.gov. The service does not browse the web
+or send the patron's question to these sites. Explicit outside-source requests
+can skip model calls entirely.
+
 HTTP 403 and 404 indicate missing pilot access or a disabled pilot. HTTP 422
 indicates invalid input. On 429 or 503 offer standard search and a manual retry.
 Cancellation stops browser updates. Provider work already dispatched can incur cost.
+
+For a named U.S. state, the default search uses the catalog Place facet.
+This can miss records without a state tag. Explicit intersection or containment
+requests still use geometry. A request for maps or datasets uses the catalog's
+`include_filter_operator=or` for alternatives within a field. Other fields,
+including date and place, still restrict the search.
+
+A focused request can return zero direct matches and useful leads. For example,
+“Iowa pork industry maps” searches for pork, hogs, swine or pigs. If no records
+match, a separate livestock search keeps the same place, dates and resource
+types. The original query and `total_count` stay intact. When broader leads are
+shown, `related_topic`, `related_url` and `related_count` describe the separate
+search that supplied the citations. Include `related_topic` in the corresponding
+history entry so subsequent comparisons can recheck the cited records.
+A missing catalog term does not rule out information inside an asset.
 
 When an exploratory request returns no records, the API can try up to three
 related keyword searches. It keeps existing filters and theme constraints. A

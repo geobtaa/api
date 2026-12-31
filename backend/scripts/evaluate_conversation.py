@@ -71,7 +71,8 @@ async def evaluate(live, fields):
                     result.status == "clarify"
                     if "clarify" in expected
                     else all(
-                        str(v).lower() in actual.get(KEYS[k], "").lower()
+                        str(v).lower()
+                        in (actual.get(KEYS[k]) or actual.get(catalog.SPATIAL, "")).lower()
                         if k == "place"
                         else str(v) == actual.get(KEYS[k])
                         for k, v in expected.items()

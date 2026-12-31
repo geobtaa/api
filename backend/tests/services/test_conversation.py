@@ -20,6 +20,7 @@ def plan(**values):
             "action": "discover",
             "keywords": None,
             "alternatives": [],
+            "broader_topic": None,
             "feature_name": None,
             "visual_style": None,
             "visual_query": None,
@@ -765,3 +766,112 @@ async def test_regional_coverage_does_not_confirm_named_feature(monkeypatch, cli
     assert "can’t confirm" in result.answer
     assert result.suggestions == ["Find maps of Isle Royale"]
     client.generate.assert_awaited_once()
+
+
+async def test_iowa_followups_keep_topic_and_separate_related_results(monkeypatch, client):
+    state = {"display_name": "Iowa, United States", "placetype": "state"}
+    monkeypatch.setattr(
+        catalog,
+        "build_nominatim_search_response",
+        AsyncMock(return_value={"data": [{"attributes": state}]}),
+    )
+    search = AsyncMock(
+        side_effect=[
+            ([], 0),
+            (["county"], 1),
+            ([], 0),
+            (["county", "county2"], 2),
+            ([], 0),
+            ([], 0),
+        ]
+    )
+    monkeypatch.setattr(catalog, "search_ids", search)
+    monkeypatch.setattr(
+        catalog,
+        "evidence",
+        AsyncMock(return_value={"county": {"dct_title_s": "Livestock by county"}}),
+    )
+    answer = Summary(
+        visual_answer=None,
+        visual_ids=[],
+        claims=[
+            Claim(statement="County livestock totals", record_id="county", field="dct_title_s")
+        ],
+        suggestions=[],
+    )
+    client.generate.side_effect = [
+        plan(
+            keywords="pork industry",
+            place="Iowa",
+            resource_class="Maps",
+            alternatives=["agriculture"],
+        ),
+        answer,
+        plan(keywords="agriculture", resource_class="Maps", start=1980, remove=["place"]),
+        answer,
+    ]
+    history = []
+    params = ""
+    turns = []
+    for message in [
+        "Agricultural maps in the state of Iowa, particularly the pork industry",
+        "Let’s find a data or maps from after 1980",
+        "So are there no Iowa pork industry maps after 1980?",
+        "Where else can I search outside the Geo portal for that information?",
+    ]:
+        reply = await respond(
+            Turn(message=message, mode="ask", history=history, search_params=params), [], client
+        )
+        turns.append(reply)
+        params = reply.search_url.split("?")[1]
+        history.append(
+            dict(
+                question=message,
+                answer=reply.answer,
+                related_topic=reply.related_topic,
+                citation_ids=[x.id for x in reply.citations],
+            )
+        )
+        assert dict(reply.search_params)[catalog.SPATIAL] == "Iowa"
+        assert dict(reply.search_params)["q"] == catalog.SWINE_QUERY
+    first, second, third, last = turns
+    assert first.total_count == 0 and first.related_count == 1
+    assert second.total_count == 0 and second.related_count == 2
+    assert "livestock" in second.related_url
+    assert dict(second.search_params)[catalog.YEAR + "[start]"] == "1981"
+    assert dict(second.search_params)["include_filter_operator"] == "or"
+    assert [v for k, v in second.search_params if k == catalog.CLASS_KEY] == ["Maps", "Datasets"]
+    assert third.status == "empty" and "maps covering Iowa from 1981" in third.answer
+    assert last.status == "guidance" and last.total_count is None
+    assert last.search_url == third.search_url
+    assert len(last.external_sources) == 3
+    assert "Iowa" in last.external_sources[0].title
+    assert client.generate.await_count == 4
+    assert search.await_count == 6
+
+
+async def test_outside_question_does_not_disclose_query_or_spend_credits(client):
+    result = await respond(
+        Turn(mode="ask", message="Where else can I search for this?", search_params="q=sensitive"),
+        [],
+        client,
+    )
+    assert result.status == "guidance"
+    assert result.external_sources
+    assert all("sensitive" not in item.url for item in result.external_sources)
+    client.generate.assert_not_awaited()
+
+
+async def test_broader_topics_cannot_drop_intent_or_inject_operators():
+    proposal = plan(keywords="wheat", broader_topic="crops", alternatives=["farming"])
+    assert not catalog.related_queries("Particularly wheat", proposal, "wheat")
+    assert catalog.broader_topic("Find wheat", proposal, "wheat") == "crops"
+    assert not catalog.broader_topic("Only wheat", proposal, "wheat")
+    assert not catalog.broader_topic("Find wheat", plan(broader_topic="*:*"), "wheat")
+
+
+async def test_confirmation_does_not_override_a_changed_subject_or_location():
+    pairs = [("q", "roads"), (catalog.SPATIAL, "Iowa")]
+    assert catalog.confirmation("Are there no rail maps after 1990?", pairs) is None
+    assert catalog.confirmation("Are there no roads in Ohio?", pairs) is None
+    assert catalog.confirmation("Are there no Iowa roads maps?", pairs).resource_class == "Maps"
