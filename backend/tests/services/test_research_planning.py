@@ -1554,3 +1554,120 @@ def test_frozen_replay_isolates_rules_and_excludes_unknowns():
     case["records"]["x"]["dct_title_s"] = "Changed"
     with pytest.raises(ValueError, match="Evidence changed"):
         evaluate([case], [frozen], [dict(project="Test")], labels)
+
+
+@pytest.mark.parametrize(
+    "role,issued,coverage,field",
+    [
+        ("publication", "1990", "2005", "dct_issued_s"),
+        ("observation", "1990", "2005", None),
+        ("publication", "2001", "1970-1980", None),
+        ("observation", "2001", "1970-1980", "dct_temporal_sm"),
+        ("observation", "1970", "1998–2001", None),
+        ("observation", "1970", "Updated 1993", None),
+        ("observation", "1970", "2016-05-28", "dct_temporal_sm"),
+        ("publication", "2019-02-29", "2005", None),
+        ("publication", "2010-1990", "2005", None),
+        ("event", "1970", "1970", None),
+        ("attribute", "1970", "1970", None),
+    ],
+)
+def test_local_dates_require_explicit_coverage_for_the_right_role(role, issued, coverage, field):
+    step = scope_step("Port records", "port")
+    step.time_role = role
+    row = dict(dct_issued_s=issued, dct_temporal_sm=coverage, gbl_indexYear_im="1970")
+    local = assessment.local_verdict("r", row, step)
+    if field:
+        assert local.fit == "rejected" and local.field == field and local.excerpt == row[field]
+        assert local.fact == "date_conflict"
+    else:
+        assert local is None
+
+
+@pytest.mark.asyncio
+async def test_local_facts_skip_paid_review_and_never_claim_direct_support():
+    step = scope_step("Cedar reservoir depths", "reservoir depths")
+    step.probes[0].years = ["", ""]
+    step.probes[0].filters = []
+    row = dict(dct_title_s="Reservoir depths in Cedar", dct_accessRights_s="Public")
+    model = provider.Provider()
+    model.generate = AsyncMock()
+    result = review_fixture(1)
+    result.records["0"] = row
+    await assessment.assess(model, "Study", research.State(), [step], result)
+    model.generate.assert_not_awaited()
+    assert step.fit == "partial" and not result.direct
+    assert step.assessments[0].fact == "title_input"
+    assert step.assessments[0].material == "Reservoir depths"
+    for changes in [
+        dict(dct_description_sm="Does not include the requested material"),
+        dict(dct_title_s="Reservoir depths in a different place"),
+        dict(dct_accessRights_s="Restricted"),
+        dict(coverage_note="Partial overlap"),
+    ]:
+        assert assessment.local_verdict("r", row | changes, step) is None
+    step.topic += " by season"
+    assert assessment.local_verdict("r", row, step) is None
+
+
+@pytest.mark.asyncio
+async def test_only_unresolved_need_uses_model_and_timeout_preserves_date():
+    steps = [scope_step("Port records", "port") for _ in range(2)]
+    steps[0].time_role = "publication"
+    steps[1].time_role = "observation"
+    result = review_fixture(1)
+    result.records["0"].update(dct_issued_s="1990", dct_temporal_sm="2009")
+    model = provider.Provider()
+    model.generate = AsyncMock(side_effect=TimeoutError)
+    await assessment.assess(model, "Study", research.State(), steps, result)
+    assert [s["target"] for s in model.generate.await_args.args[1]["targets"]] == [2]
+    assert [s.assessments[0].reason for s in steps] == ["date_conflict", "timeout"]
+
+
+def test_paired_review_distinguishes_citation_and_interpretation_changes():
+    from scripts.benchmark_consistency import compare_decisions, raw_decisions
+
+    case = dict(
+        project="Test", records={"r": {"dct_title_s": "Harbors", "dct_description_sm": "Harbors"}}
+    )
+
+    def sample(passages, fit):
+        items = [
+            dict(target=n, fit=fit, passage=value, reason="scope")
+            for n, value in enumerate(passages, 1)
+        ]
+        return raw_decisions(case, [dict(id="r", retry=False, decisions=items)])
+
+    left = sample([1, 2, 0], "partial")
+    right = sample([1, 1, 1], "rejected")
+    stats = compare_decisions(left, right)
+    assert stats["eligibility_changes"] == {"same": 1, "different": 1, "unavailable": 1}
+    assert stats["same_passage_rate"] == 0.5 and stats["eligibility_agreement"] == 0
+    with pytest.raises(ValueError, match="manifest"):
+        compare_decisions(left, sample([1], "partial"))
+    with pytest.raises(ValueError, match="Incomplete"):
+        raw_decisions(case, [])
+
+
+def test_selection_agreement_distinguishes_shared_misses_and_useful_results():
+    from scripts.benchmark_consistency import compare_runs
+
+    def run(ids):
+        return [
+            dict(
+                project="P",
+                reviewed=list("abc"),
+                selected=ids,
+                assessments=[
+                    dict(id=i, target=1, fit="partial" if i in ids else "rejected") for i in "abc"
+                ],
+            )
+        ]
+
+    labels = [dict(project="P", records=[dict(id="a", grade=2)])]
+    result = compare_runs(run(["a"]), run(["b"]), [dict(project="P")], labels)
+    assert result["record_agreement"] == pytest.approx(1 / 3)
+    assert result["selected_jaccard"] == 0
+    assert result["before"]["project_coverage"] == 1
+    assert result["after"]["project_coverage"] == 0
+    assert result["after"]["precision"] is None

@@ -55,6 +55,7 @@ class RecordAssessment(BaseModel):
     material: str | None = None
     use: str | None = None
     rechecked_from: str | None = None
+    fact: Literal["date_conflict", "title_input"] | None = None
     validation_issue: str | None = None
     limitation: str | None = None
     repair: Literal["component", "wording"] | None = None

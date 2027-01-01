@@ -291,7 +291,14 @@ function RecordChecks({ checks }: { checks: Checks }) {
           {check.rechecked_from && (
             <span className="ml-1 text-xs text-gray-600">Rechecked</span>
           )}
-          {check.repair && (
+          {check.fact && (
+            <span className="ml-1 text-xs text-gray-600">
+              {check.fact === 'date_conflict'
+                ? 'Date checked against catalog'
+                : 'Input verified in catalog heading'}
+            </span>
+          )}
+          {!check.fact && check.repair && (
             <span className="ml-1 text-xs text-gray-600">
               {check.repair === 'component'
                 ? 'Input verified in excerpt'

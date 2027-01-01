@@ -17,7 +17,42 @@ POLICIES = {
 }
 
 
-def replay(case, row, policy):
+def heading_experiment(check, step, row):
+    """Retain verified decisions. Check a fixed heading order on failed explanations."""
+    final = assessment.recover_component(check, step)
+    if (
+        final.reason != "component_unverified"
+        or final.origin != "validation"
+        or not check.excerpt
+        or assessment.UNCERTAIN.search(check.excerpt)
+        or not step.tried
+    ):
+        return final
+    # Only an affirmative review with a failed explanation is eligible.
+    # Do not infer equivalence, use a broad retry, or reverse a model rejection.
+    original = step.tried[0]
+    area = step.probes[0].area if step.probes else ""
+    wanted = assessment.phrase_terms(original, area)
+    if not wanted or assessment.UNCERTAIN.search(original):
+        return final
+    for field in ("dct_title_s", "dct_alternative_sm", "dct_subject_sm"):
+        for passage in assessment.fragments(row.get(field, "")):
+            if assessment.UNCERTAIN.search(passage) or not wanted <= assessment.topic_terms(
+                passage
+            ):
+                continue
+            candidate = check.model_copy(
+                update=dict(
+                    excerpt=passage, field=field, semantic=False, requirement=None, material=None
+                )
+            )
+            repaired = assessment.recover_component(candidate, step)
+            if repaired.fit == "partial" and wanted <= assessment.topic_terms(repaired.material):
+                return repaired
+    return final
+
+
+def replay(case, row, policy, *, facts=False, headings=False):
     components, wording, malformed_only = POLICIES[policy]
     steps = [research.Step.model_validate(s) for s in case.get("steps", [])]
     records = case.get("records", {})
@@ -48,9 +83,19 @@ def replay(case, row, policy):
             check = check.model_copy(
                 update=dict(reason="component_unverified", validation_issue="legacy_unknown")
             )
-        groups[rid][i] = assessment.recover_component(
-            check, steps[i], components=components, wording=wording
-        )
+        if facts:
+            if policy != "combined":
+                raise ValueError("Facts require the combined baseline")
+            local = assessment.local_verdict(rid, records[rid], steps[i])
+            groups[rid][i] = local or (
+                heading_experiment(check, steps[i], records[rid])
+                if headings
+                else assessment.recover_component(check, steps[i])
+            )
+        else:
+            groups[rid][i] = assessment.recover_component(
+                check, steps[i], components=components, wording=wording
+            )
     result = SimpleNamespace(records=records, warnings=[], images=[], fields=[])
     assessment.apply_reviews(steps, result, list(groups.values()))
     replayed = dict(

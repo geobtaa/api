@@ -170,6 +170,21 @@ the possible cost per turn. At most three reviews run concurrently within a
 turn, with a 15-second deadline including queue time. Spending limit errors
 stop the review and cancel outstanding checks.
 
+Before sending a record for review the server checks each need for a
+deterministic outcome. Explicit publication bounds use `dct_issued_s`.
+Observation bounds use `dct_temporal_sm`. Only clear years, ranges and ISO
+dates outside the requested interval establish a conflict. The service
+never substitutes an index year or a publication date for an observation.
+It defers ambiguous dates, attribute years and event dates to the reviewer.
+
+An unqualified original term copied from a public record title can establish
+a partial input when the title and spatial metadata also confirm the named
+area. Additional constraints, regional warnings, negative language and
+uncertain scope defer to review. Title evidence cannot establish a direct
+answer. Locally resolved assessments include the `fact` code
+`date_conflict` or `title_input`. Only unresolved needs are sent for review.
+A model failure on another need leaves the local assessment intact.
+
 At most two spare general calls can recheck individual records. The service
 reserves room for the final answer and, for multiple needs, comparison. It
 retries only missing, duplicate or malformed decisions. A subject mismatch,
@@ -587,6 +602,41 @@ validation failures only the verified excerpt survives. The replay marks the
 cause unknown and uses a documentation gap if the limitation was lost.
 Save the pre-recovery decisions for new runs so the issue and limitation
 are preserved. Score a fresh review separately to expose model variation.
+
+### Comparing repeated reviews
+
+Use two independent captures from the same packets in the component benchmark
+format above. Keep the question, model, record field order, review prompt,
+source needs and candidate order fixed. The script checks the supplied packets
+and target assignments. Confirm model and prompt provenance separately.
+
+```sh
+python -m scripts.benchmark_consistency /tmp/first /tmp/second /tmp/judgments.json /tmp/paired.json
+```
+
+The report applies the prior component rules, current local facts and a
+separate offline heading experiment to both captures. The experiment tests
+whether a failed contribution can be grounded in another heading of the
+same record. The interactive service does not use that fallback.
+
+- Project coverage counts projects with a useful selection among projects
+  with any known positive. Stable coverage requires a hit in both runs.
+- Record agreement includes shared rejections. Selection overlap (Jaccard)
+  divides the shared selected set by the union. Useful overlap restricts
+  both sets to known positives.
+- A decision is one project, record and target. Eligibility changes when
+  only one run returns supported or partial. Fit agreement also distinguishes
+  partial from supported and rejected from unchecked.
+- The same passage requires identical field and excerpt. Missing or invalid
+  passages are counted separately. Report eligibility changes within each
+  group. A changed passage does not prove it caused the verdict change.
+
+Validated decisions reflect both the model and server. For a raw comparison
+use `raw_decisions(case, calls)` on each capture and `compare_decisions` on
+the two returned indexes. Each call has the server-bound `id`, a `retry`
+boolean and the original numbered `decisions`. The helper compares initial
+calls only, resolving passage numbers within the saved record.
+The offline commands make no provider calls.
 
 ### Paid project evaluation
 

@@ -97,6 +97,7 @@ export interface Answer {
       material?: string | null;
       use?: string | null;
       rechecked_from?: string | null;
+      fact?: 'date_conflict' | 'title_input' | null;
       validation_issue?: string | null;
       limitation?: string | null;
       repair?: 'component' | 'wording' | null;

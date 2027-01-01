@@ -4,12 +4,13 @@ import asyncio
 import logging
 import os
 import re
+from datetime import date
 from typing import Literal
 
 import httpx
 from pydantic import BaseModel
 
-from . import enrichment, inspection, research
+from . import enrichment, geography, inspection, research
 from .provider import MAX_GENERAL_CALLS, MAX_RECORD_REVIEWS, BudgetExceeded
 
 logger = logging.getLogger(__name__)
@@ -352,6 +353,7 @@ REASONS = {
     "wrong_material": "The resource is a different kind of material than requested.",
     "place": "The required geographic coverage could not be established.",
     "vintage": "The dates do not establish coverage of the requested period.",
+    "date_conflict": "The documented date falls outside the requested period.",
     "measure": "The record does not establish the requested measurement.",
     "units": "The measurement units could not be matched.",
     "geometry": "The required feature geometry could not be verified.",
@@ -533,6 +535,116 @@ def recover_component(check, step, *, components=True, wording=True):
             use=item.use,
         )
     )
+
+
+def dated_period(step, row):
+    """Compare explicit years only in the field matching the original date role."""
+    if not step.probes or step.probes[0].operation != "initial":
+        return None
+    bounds = step.probes[0].years
+    if len(bounds) != 2 or not any(bounds):
+        return None
+    if any(b and not re.fullmatch(r"[1-9]\d{3}", b) for b in bounds):
+        return None
+    start, end = int(bounds[0] or 1), int(bounds[1] or 9999)
+    if start > end:
+        return None
+    if step.time_role == "publication":
+        field = "dct_issued_s"
+    elif step.time_role == "observation":
+        field = "dct_temporal_sm"
+    else:
+        return None
+    # Never use index years, publication dates for observations or dates in prose.
+    text = row.get(field, "").strip()
+    match = re.fullmatch(r"([1-9]\d{3})(?:\s*[-–/]\s*([1-9]\d{3}))?", text)
+    if not match:
+        if not re.fullmatch(r"[1-9]\d{3}-\d{2}-\d{2}", text):
+            return None
+        try:
+            first = last = date.fromisoformat(text).year
+        except ValueError:
+            return None
+    else:
+        first = int(match[1])
+        last = int(match[2] or match[1])
+    if first > last:
+        return None
+    return field, text, first > end or last < start
+
+
+UNCERTAIN = re.compile(
+    r"\b(?:no|not|without|exclud\w*|lack\w*|except|never|missing|unavailable|"
+    r"proposed|planned|obsolete|discontinued|sample|example|proxy|estimated|"
+    r"only|instead|versus|before|after|prior|since|between)\b|[<>≤≥%]",
+    re.I,
+)
+
+
+def local_verdict(rid, row, step):
+    """Resolve explicit conflicts and unqualified named inputs before model review."""
+    if not step.probes or step.probes[0].operation != "initial":
+        return None
+    period = dated_period(step, row)
+    if period and period[2]:
+        return outcome(
+            rid,
+            row,
+            "rejected",
+            "date_conflict",
+            origin="validation",
+            field=period[0],
+            quote=period[1],
+        ).model_copy(update={"fact": "date_conflict"})
+
+    probe = step.probes[0]
+    if (
+        not step.tried
+        or step.tried[0] != probe.term
+        or "coverage_note" in row
+        or probe.filters
+        or any(probe.years)
+        or step.time_role != "unspecified"
+        or row.get("dct_accessRights_s", "").casefold() != "public"
+    ):
+        return None
+    title = row.get("dct_title_s", "")
+    term = step.tried[0].strip()
+    match_term = re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", title, re.I)
+    if not title or len(title) > 300 or not match_term:
+        return None
+    if any(UNCERTAIN.search(t) for t in (title, step.topic, row.get("dct_description_sm", ""))):
+        return None
+
+    # Require all topic words outside the named area in the original term.
+    # Leave even a single additional qualifier to the reviewer.
+    def words(text):
+        return set(re.findall(r"\w+", text.casefold()))
+
+    if not phrase_terms(term, probe.area) or (words(step.topic) - words(probe.area) - words(term)):
+        return None
+    if re.search(r"\d", step.topic) or re.search(r"\b(?:or|and|vs|per)\b", step.topic, re.I):
+        return None
+    if probe.area:
+        labels = title + " " + row.get("dct_spatial_sm", "")
+        for part in probe.area.split(","):
+            name = part.strip()
+            match = geography.state_match if name in geography.STATES else geography.contains
+            if not match(labels, name):
+                return None
+    # Title evidence establishes an input only. No inference about methods,
+    # data columns, compatibility or downloadable content follows from it.
+    material = match_term[0]
+    part = Contribution(
+        requirement=term,
+        material=material,
+        use=f"Inspect “{material}” in the catalog record. {CHECKS['documentation']}",
+    )
+    if contribution_issue(part, step, title, False):
+        return None
+    return outcome(
+        rid, row, "partial", "documentation", origin="validation", field="dct_title_s", quote=title
+    ).model_copy(update={**part.model_dump(), "fact": "title_input", "limitation": "documentation"})
 
 
 async def validate(rid, row, step, decisions, passages):
@@ -840,11 +952,19 @@ async def review_all(provider, goal, scope, steps, result):
         }
         if not eligible:
             return {}
+        resolved = {
+            i: fact for i, step in eligible.items() if (fact := local_verdict(rid, row, step))
+        }
+        pending = {i: step for i, step in eligible.items() if i not in resolved}
+        if not pending:
+            return resolved
         reason = "review_limit"
         if number < MAX_RECORD_REVIEWS:
             try:
                 async with asyncio.timeout(15), limit:
-                    return await review_record(provider, goal, scope, rid, row, eligible, peers)
+                    return resolved | await review_record(
+                        provider, goal, scope, rid, row, pending, peers
+                    )
             except BudgetExceeded:
                 raise
             except (TimeoutError, httpx.TimeoutException):
@@ -852,7 +972,9 @@ async def review_all(provider, goal, scope, steps, result):
             except Exception as exc:
                 logger.warning("Record review unavailable: %s", type(exc).__name__)
                 reason = "unavailable"
-        return {i: outcome(rid, row, "unchecked", reason, origin="system") for i in eligible}
+        return resolved | {
+            i: outcome(rid, row, "unchecked", reason, origin="system") for i in pending
+        }
 
     tasks = [
         asyncio.create_task(run(n, rid, row)) for n, (rid, row) in enumerate(result.records.items())

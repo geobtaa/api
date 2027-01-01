@@ -68,6 +68,7 @@ it('limits selection to five and retries a failed turn with the same constraints
                 {
                   id: 'early/roads',
                   title: 'Early roads',
+                  fact: 'date_conflict',
                   fit: 'rejected',
                   origin: 'reviewer',
                   reason: 'vintage',
@@ -155,6 +156,7 @@ it('limits selection to five and retries a failed turn with the same constraints
   expect(checks).toHaveTextContent('Useful for · traffic');
   expect(checks).toHaveTextContent('Compare traffic by route.');
   expect(checks).toHaveTextContent('Rechecked');
+  expect(checks).toHaveTextContent('Date checked against catalog');
   expect(checks).toHaveTextContent('Input verified in excerpt');
   expect(screen.getByText('A history of highways')).not.toBeVisible();
   fireEvent.click(screen.getByText('Background only (1)'));
