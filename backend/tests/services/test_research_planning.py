@@ -808,7 +808,7 @@ async def test_locality_and_record_type_do_not_establish_partial_relevance():
             "validation",
         )
     record["a"]["dct_title_s"] = "Passenger ferry terminals"
-    assert (await validate("partial")).reason == "background"
+    assert (await validate("partial")).reason == "component_unverified"
 
 
 def test_live_rows_preserve_clarification_and_separate_image_leads():
@@ -1028,7 +1028,7 @@ async def test_component_cannot_supply_full_support_and_incidental_match_is_excl
 
     assert (await check("incidental")).fit == "rejected"
     assert (await check("component")).fit != "supported"
-    assert (await check("component")).reason == "background"
+    assert (await check("component")).reason == "component_unverified"
 
 
 def test_passage_suggestions_are_record_local_and_bounded(monkeypatch):
@@ -1341,7 +1341,7 @@ async def test_partial_requires_verified_material_and_use():
             [decision(fit="partial", reason="vintage", part=part)],
             assessment.packet(row),
         )
-        assert check.reason == "background" and check.fit == "rejected"
+        assert check.reason == "component_unverified" and check.fit == "rejected"
     valid = contribution("ridership", "Ridership by route")
     check = await assessment.validate(
         "x",
@@ -1398,7 +1398,7 @@ async def test_second_check_budget_exhaustion_stops_turn():
         )
 
 
-def test_retry_queue_ranks_malformed_before_disagreement_and_subject_failure():
+def test_retry_queue_keeps_only_malformed_decisions():
     def item(fit, reason):
         return assessment.outcome("a", {}, fit, reason)
 
@@ -1410,7 +1410,7 @@ def test_retry_queue_ranks_malformed_before_disagreement_and_subject_failure():
         {0: miss},
         {0: item("unchecked", "duplicate_decision")},
     ]
-    assert assessment.retry_queue(rows, {0: {1}, 1: {0}}) == [(0, 4, [0]), (1, 2, [0]), (2, 0, [0])]
+    assert list(assessment.retry_queue(rows)) == [(4, [0])]
 
 
 def test_local_window_promotes_material_but_respects_jobs_and_cutoff():
@@ -1427,3 +1427,130 @@ def test_local_window_promotes_material_but_respects_jobs_and_cutoff():
     )
     assert order[:3] == ["8", "1", "11"]
     assert order[12:] == ids[12:] and sorted(order) == sorted(ids)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "title,kind",
+    [
+        ("Reservoir depth measurements", "component"),
+        ("Reservoir-depth measurements", "wording"),
+        ("Reservoir filling", None),
+        ("Reservoir depth excluded", None),
+        ("Cedar in 2015", None),
+    ],
+)
+async def test_component_recovery_requires_extractive_material(title, kind):
+    step = scope_step("Monthly reservoir depth and temperature", "reservoir depth")
+    result = review_fixture(1)
+    result.records["0"] = {"dct_title_s": title}
+    model = provider.Provider()
+    model.generate = AsyncMock(return_value=verdict(decision(fit="partial", reason="resolution")))
+    await assessment.assess(model, "Study", research.State(), [step], result)
+    check = step.assessments[0]
+    assert check.repair == kind
+    assert model.generate.await_count == 1
+    assert not result.direct and not step.count
+    if kind:
+        assert check.validation_issue == "missing_contribution"
+        assert check.fit == "partial" and check.reason == "resolution"
+        assert check.material in title and check.requirement in step.topic
+        assert step.gaps == ["resolution"] and step.sources == ["0"]
+        assert check.material in check.use
+    else:
+        assert not step.sources and not result.records
+
+
+@pytest.mark.asyncio
+async def test_local_repairs_preserve_rejections_and_discard_unsafe_use():
+    step = scope_step("Reservoir depth by season", "reservoir depth")
+    row = {"dct_title_s": "Reservoir depth", "coverage_note": "Partial overlap"}
+    part = contribution("reservoir depth").model_copy(
+        update={"use": "Visit https://example.org for depth"}
+    )
+    for fit, reason in [
+        ("rejected", "background"),
+        ("rejected", "place"),
+        ("partial", "incidental"),
+        ("partial", "scope"),
+    ]:
+        item = decision(fit=fit, reason=reason, part=part)
+        check = await assessment.validate("x", row, step, [item], assessment.packet(row))
+        repaired = assessment.recover_component(check, step, components=False)
+        if reason == "scope":
+            assert check.validation_issue == "invalid_use" and not check.use
+            assert repaired.fit == "partial" and repaired.reason == "place"
+            assert repaired.repair == "wording" and "https" not in repaired.use
+        else:
+            assert repaired is check and repaired.fit == "rejected"
+            assert assessment.recover_component(check, step) is check
+
+
+@pytest.mark.asyncio
+async def test_missing_explanation_distinct_from_no_evidence():
+    step = scope_step("Cedar precipitation intensity", "precipitation intensity")
+    row = {"dct_title_s": "Precipitation averages"}
+    for part, issue in [
+        (None, "missing_contribution"),
+        (contribution("invented measure"), "requirement_unverified"),
+        (contribution("precipitation", "fictional"), "material_unverified"),
+        (contribution("intensity", "averages"), "alignment_unverified"),
+    ]:
+        item = decision(fit="partial", reason="scope", part=part)
+        check = await assessment.validate("x", row, step, [item], assessment.packet(row))
+        assert check.validation_issue == issue
+        assert check.reason == "component_unverified" and check.limitation == "scope"
+        assert assessment.recover_component(check, step) is check
+
+
+def test_frozen_replay_isolates_rules_and_excludes_unknowns():
+    from scripts.benchmark_components import evaluate
+
+    step = scope_step("Monthly reservoir depth", "reservoir depth")
+    case = dict(
+        project="Test",
+        ids=["x", "y", "z"],
+        steps=[step.model_dump()],
+        records={
+            i: {"dct_title_s": t}
+            for i, t in zip("xyz", ["Reservoir depth", "Reservoir-depth", "Water"], strict=True)
+        },
+    )
+    checks = []
+    for rid, row in case["records"].items():
+        a = assessment.outcome(
+            rid,
+            row,
+            "rejected",
+            "background",
+            origin="validation",
+            field="dct_title_s",
+            quote=row["dct_title_s"],
+        )
+        if rid == "z":
+            a.fit = "partial"
+            a.reason = "scope"
+            a.rechecked_from = "subject_unverified"
+        checks.append(dict(target=1, **a.model_dump()))
+    frozen = dict(
+        project="Test",
+        retrieved=case["ids"],
+        reviewed=case["ids"],
+        selected=["z"],
+        direct=[],
+        assessments=checks,
+    )
+    labels = [dict(project="Test", records=[dict(id="x", grade=2), dict(id="z", grade=1)])]
+    report = evaluate([case], [frozen], [dict(project="Test")], labels)
+    assert {key: r["rankings"][0]["selected"] for key, r in report.items()} == {
+        "baseline": ["z"],
+        "components": ["x", "z"],
+        "wording": ["y", "z"],
+        "malformed_only": [],
+        "combined": ["x", "y"],
+    }
+    assert report["combined"]["precision"] == report["combined"]["pooled_f1"] == 1
+    assert frozen["selected"] == ["z"]
+    case["records"]["x"]["dct_title_s"] = "Changed"
+    with pytest.raises(ValueError, match="Evidence changed"):
+        evaluate([case], [frozen], [dict(project="Test")], labels)

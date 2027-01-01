@@ -345,6 +345,7 @@ def suggest(targets, passages, steps):
 
 REASONS = {
     "none": "The metadata supports this source need.",
+    "component_unverified": "We could not verify the proposed research input.",
     "background": "Related context only. A usable part of the requested evidence was not verified.",
     "off_topic": "The subject differs from the requested topic.",
     "incidental": "The subject is mentioned only in passing.",
@@ -399,29 +400,139 @@ async def corroborate(pair):
         return False
 
 
-def contribution_matches(item, step, quote, semantic):
+def contribution_issue(item, step, quote, semantic):
     """Bind a proposed use to this need and to material in this exact excerpt."""
     if not item:
-        return False
+        return "missing_contribution"
     requested, material, use = item.requirement.strip(), item.material.strip(), item.use.strip()
     area = step.probes[0].area if step.probes else ""
     wanted = phrase_terms(requested, area)
     supplied = phrase_terms(material, area)
-    if (
-        not wanted
-        or not supplied
-        or not any(anchored(requested, t) for t in [step.topic, *step.tried[:1]])
-    ):
-        return False
-    if not anchored(material, quote) or not (semantic or wanted & supplied):
-        return False
+    if not wanted or not any(anchored(requested, t) for t in [step.topic, *step.tried[:1]]):
+        return "requirement_unverified"
+    if not supplied or not anchored(material, quote):
+        return "material_unverified"
+    if not (semantic or wanted & supplied):
+        return "alignment_unverified"
     if (
         len(use.split()) < 3
         or len(use) > 240
         or re.search(r"https?://|www\.|[<>\[\]\n]", use, re.I)
+        or not topic_terms(use) & (supplied | wanted)
     ):
-        return False
-    return bool(topic_terms(use) & (supplied | wanted))
+        return "invalid_use"
+    return None
+
+
+ISSUES = {
+    "missing_contribution": "The review omitted the source's specific contribution.",
+    "missing_limitation": "The review omitted the limitation on this source.",
+    "requirement_unverified": "The review did not quote a specific requested input.",
+    "material_unverified": "The proposed material could not be located in the cited passage.",
+    "alignment_unverified": "The cited material could not be linked to the requested input.",
+    "invalid_use": "The proposed research step could not be verified.",
+}
+
+
+def spans(text, normalized):
+    # Preserve source offsets, including hyphens. Never join across clauses.
+    for clause in re.split(r"[^\w\s\-‐‑–]+|\n", text):
+        tokens = list(re.finditer(r"\w+", clause))
+        for i, start in enumerate(tokens):
+            for last in tokens[i : i + 51]:
+                phrase = clause[start.start() : last.end()]
+                if len(phrase) > 100:
+                    break
+                key = phrase.casefold()
+                if normalized:
+                    key = tuple(
+                        next(iter(topic_terms(word)), word) for word in re.findall(r"\w+", key)
+                    )
+                yield key, phrase
+
+
+def component_pair(step, quote, field, normalized):
+    """Only restore material independently identifiable in the chosen passage."""
+    if field not in {
+        "dct_title_s",
+        "dct_subject_sm",
+        "dct_alternative_sm",
+        "dct_description_sm",
+        "description · passage",
+    } and not field.startswith(("field ·", "document ·")):
+        return None
+    if re.search(r"\b(?:no|not|without|exclud\w*|lack\w*|except|never)\b", quote, re.I):
+        return None
+    area = step.probes[0].area if step.probes else ""
+    original = step.tried[0] if step.tried else step.topic
+    # A partial phrase needs two specific words. A single word is sufficient
+    # only for the whole original material in a title, heading or field name.
+    primary = phrase_terms(original, area)
+    heading = field in {"dct_title_s", "dct_subject_sm", "dct_alternative_sm"} or field.startswith(
+        "field ·"
+    )
+    material = dict(spans(quote, normalized))
+    matches = []
+    for text in dict.fromkeys((original, step.topic)):
+        for key, phrase in spans(text, normalized):
+            if key not in material:
+                continue
+            words = phrase_terms(phrase, area)
+            if not words or (len(words) < 2 and not (heading and words == primary)):
+                continue
+            if primary and not words & primary:
+                continue
+            if not anchored(phrase, text) or not anchored(material[key], quote):
+                continue
+            matches.append((len(words), len(phrase), phrase, material[key]))
+    return max(matches)[2:] if matches else None
+
+
+def recover_component(check, step, *, components=True, wording=True):
+    """Repair only affirmative reviews that passed passage and subject checks."""
+    if (check.origin, check.fit, check.reason) != (
+        "validation",
+        "rejected",
+        "component_unverified",
+    ):
+        return check
+    if not check.excerpt or not check.field or check.field.startswith(("ocr ·", "coverage_note")):
+        return check
+    pair = None
+    method = "component"
+    if components:
+        pair = component_pair(step, check.excerpt, check.field, False)
+    if not pair and wording:
+        method = "wording"
+        if check.validation_issue == "invalid_use" and check.requirement and check.material:
+            pair = check.requirement, check.material
+        else:
+            # Evaluate wording separately. An exact match belongs to the component rule.
+            match = component_pair(step, check.excerpt, check.field, True)
+            if match and match[0].casefold() != match[1].casefold():
+                pair = match
+    if not pair:
+        return check
+    requested, material = pair
+    gap = check.limitation or "documentation"
+    item = Contribution(
+        requirement=requested,
+        material=material,
+        use=f"Locate “{material}” in the source. {CHECKS[gap]}",
+    )
+    if contribution_issue(item, step, check.excerpt, check.semantic):
+        return check
+    return check.model_copy(
+        update=dict(
+            fit="partial",
+            reason=gap,
+            detail=REASONS[gap],
+            repair=method,
+            requirement=requested,
+            material=material,
+            use=item.use,
+        )
+    )
 
 
 async def validate(rid, row, step, decisions, passages):
@@ -498,13 +609,24 @@ async def validate(rid, row, step, decisions, passages):
 
     if fit == "partial":
         item = decision.contribution
-        if (
-            not item
-            or (decision.fit == "partial" and decision.reason == "none")
-            or not contribution_matches(item, step, quote, semantic)
-        ):
-            return outcome(
-                rid, row, "rejected", "background", origin="validation", field=field, quote=quote
+        issue = contribution_issue(item, step, quote, semantic)
+        if decision.fit == "partial" and decision.reason == "none":
+            issue = "missing_limitation"
+        if issue:
+            # Preserve the gap and only previously verified phrases. Never
+            # expose a failed action or pass it to the answer model.
+            keep = issue == "invalid_use"
+            return checked.model_copy(
+                update=dict(
+                    fit="rejected",
+                    reason="component_unverified",
+                    detail=ISSUES[issue],
+                    origin="validation",
+                    validation_issue=issue,
+                    limitation=reason,
+                    requirement=item.requirement.strip() if keep else None,
+                    material=item.material.strip() if keep else None,
+                )
             )
         checked.requirement = item.requirement.strip()
         checked.material = item.material.strip()
@@ -645,27 +767,18 @@ async def review_record(provider, goal, scope, rid, row, eligible, peers, *, ret
 
 
 REPAIRABLE = {"missing_decision", "duplicate_decision", "invalid_passage", "missing_reason"}
-QUESTIONABLE = {"subject_unverified", "terms_unverified", "incidental", "no_evidence"}
 
 
-def retry_queue(by_record, peers):
-    """Prioritize broken checks, then disagreements and high-ranked subject failures."""
-    queue = []
+def retry_queue(by_record):
+    """Use paid retries only to repair malformed output."""
     for rank, group in enumerate(by_record):
-        needs = {}
-        for i, check in group.items():
-            if check.fit == "unchecked" and check.reason in REPAIRABLE:
-                needs[i] = 0
-            elif check.fit == "rejected" and check.reason in QUESTIONABLE:
-                if any(
-                    group[j].fit in {"supported", "partial"} for j in peers[i].intersection(group)
-                ):
-                    needs[i] = 1
-                elif rank < 3 and check.reason != "no_evidence":
-                    needs[i] = 2
+        needs = [
+            i
+            for i, check in group.items()
+            if check.fit == "unchecked" and check.reason in REPAIRABLE
+        ]
         if needs:
-            queue.append((min(needs.values()), rank, list(needs)))
-    return sorted(queue)
+            yield rank, needs
 
 
 async def recheck(provider, goal, scope, steps, result, by_record, peers):
@@ -704,8 +817,8 @@ async def recheck(provider, goal, scope, steps, result, by_record, peers):
             else:
                 group[i] = original.model_copy(update={"rechecked_from": original.reason})
 
-    requests = retry_queue(by_record, peers)[: min(2, room)]
-    tasks = [asyncio.create_task(check(rank, indices)) for _, rank, indices in requests]
+    requests = list(retry_queue(by_record))[: min(2, room)]
+    tasks = [asyncio.create_task(check(rank, indices)) for rank, indices in requests]
     try:
         await asyncio.gather(*tasks)
     finally:
@@ -827,6 +940,9 @@ def verified_evidence(step):
 
 async def assess(provider, goal, scope, steps, result):
     by_record = await review_all(provider, goal, scope, steps, result)
+    for group in by_record:
+        for i, check in group.items():
+            group[i] = recover_component(check, steps[i])
     apply_reviews(steps, result, by_record)
     if len(steps) < 2:
         return None

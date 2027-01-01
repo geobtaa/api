@@ -55,6 +55,7 @@ it('limits selection to five and retries a failed turn with the same constraints
                   requirement: 'traffic',
                   use: 'Compare traffic by route.',
                   rechecked_from: 'invalid_passage',
+                  repair: 'component',
                 },
                 {
                   id: 'news',
@@ -154,6 +155,7 @@ it('limits selection to five and retries a failed turn with the same constraints
   expect(checks).toHaveTextContent('Useful for · traffic');
   expect(checks).toHaveTextContent('Compare traffic by route.');
   expect(checks).toHaveTextContent('Rechecked');
+  expect(checks).toHaveTextContent('Input verified in excerpt');
   expect(screen.getByText('A history of highways')).not.toBeVisible();
   fireEvent.click(screen.getByText('Background only (1)'));
   expect(screen.getByText('A history of highways')).toBeVisible();

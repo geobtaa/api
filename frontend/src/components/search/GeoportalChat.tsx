@@ -291,6 +291,13 @@ function RecordChecks({ checks }: { checks: Checks }) {
           {check.rechecked_from && (
             <span className="ml-1 text-xs text-gray-600">Rechecked</span>
           )}
+          {check.repair && (
+            <span className="ml-1 text-xs text-gray-600">
+              {check.repair === 'component'
+                ? 'Input verified in excerpt'
+                : 'Wording corrected from excerpt'}
+            </span>
+          )}
           {check.fit === 'partial' && check.use && (
             <div className="mt-1">
               <p>

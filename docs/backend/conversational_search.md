@@ -172,10 +172,10 @@ stop the review and cancel outstanding checks.
 
 At most two spare general calls can recheck individual records. The service
 reserves room for the final answer and, for multiple needs, comparison. It
-prioritizes missing, duplicate or malformed decisions, then contradictory
-outcomes on related needs, then subject or incidental-mention failures in
-the first three ranks. Only the affected needs on that record go back for
-a second assessment. The same passage and contribution checks apply. A
+retries only missing, duplicate or malformed decisions. A subject mismatch,
+a disagreement between related needs or a valid rejection does not trigger
+another paid call. Only the affected needs go back for a second assessment.
+The same passage and contribution checks apply. A
 failed or invalid second check preserves the original verdict. Each attempt
 has a five-second timeout and records its initial reason in `rechecked_from`.
 The usual per-turn and shared spending limits still apply.
@@ -320,8 +320,22 @@ indicates that local phrase corroboration was necessary.
   The server checks meaningful subject overlap or corroborated terminology
   and requires the action to name the material or requirement. These tests
   cannot establish that a suggested method will work with the downloaded data.
-  Contextual leads and failed contribution checks appear as **Background only**
-  within **How I searched**. They are excluded from recommendations for that need.
+  The reviewer’s contextual rejections appear as **Background only** within
+  **How I searched**. A failed contribution has a separate
+  `component_unverified` reason and `validation_issue` for a missing
+  contribution or limitation, unverified requirement, material or alignment,
+  or an invalid proposed action. The service discards failed actions.
+- After passage and subject validation, an affirmative assessment with a
+  failed explanation may still supply a research input. The local check looks
+  for a phrase shared by the original need and the selected passage. It
+  requires two specific terms, or the complete single-subject request in a
+  title, heading or field name. Wording repair also checks plural and separator
+  differences or replaces an invalid action on already anchored phrases.
+  Each repair copies both spans, generates a bounded instruction and repeats
+  the contribution check. It records `repair` as `component` or `wording`.
+  These sources stay partial with the original limitation. They do not
+  increase direct counts. Explicit rejections and invalid passages cannot
+  be repaired this way.
 - `rejected` explains a mismatch such as a passing mention, wrong material,
   insufficient evidence or an unverified subject.
 - `unchecked` identifies missing or duplicate decisions, invalid references,
@@ -549,6 +563,32 @@ mean reciprocal rank (zero for misses), and the fraction of all known positive
 records found. Counts of returned and unjudged records include all projects.
 Retrieval has up to 30 slots, review up to eight. Per-project first ranks and
 paired gains and losses identify where useful evidence disappeared.
+
+### Comparing component checks offline
+
+Run from the backend with frozen project packets and validated decisions.
+The directory contains one `caseNN.json` per project with `project`, `ids`,
+`records` and `steps`, and one `singleNN.json` with the original stage lists,
+`direct` and pre-recovery `assessments` including one-based `target` numbers.
+Keep record order and exact excerpts. Pass the same judgment pool for each
+comparison. The output file must be new.
+
+```sh
+python -m scripts.benchmark_components /tmp/frozen /tmp/judgments.json /tmp/ablation.json
+```
+
+This replays the baseline, component recovery alone, wording repair alone,
+malformed-only retries and all three together. It checks baseline selections
+and scores project–record pairs once. Precision excludes unjudged selections.
+Recall uses all known positives. Pooled F1 uses those same denominators.
+The retry comparison restores the recorded original rejection code when a
+non-malformed retry ran. It cannot simulate additional calls. On legacy
+validation failures only the verified excerpt survives. The replay marks the
+cause unknown and uses a documentation gap if the limitation was lost.
+Save the pre-recovery decisions for new runs so the issue and limitation
+are preserved. Score a fresh review separately to expose model variation.
+
+### Paid project evaluation
 
 For the separate paid project evaluation below, set
 `CONVERSATION_EVALUATION_ENABLED=true` only in the local evaluation process

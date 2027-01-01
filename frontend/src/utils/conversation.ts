@@ -97,6 +97,9 @@ export interface Answer {
       material?: string | null;
       use?: string | null;
       rechecked_from?: string | null;
+      validation_issue?: string | null;
+      limitation?: string | null;
+      repair?: 'component' | 'wording' | null;
     }>;
     probes?: Array<{
       operation: string;
