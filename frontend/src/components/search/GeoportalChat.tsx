@@ -319,6 +319,40 @@ function RecordChecks({ checks }: { checks: Checks }) {
               {check.excerpt}
             </blockquote>
           )}
+          {!!check.evidence?.length && (
+            <details className="mt-2 text-sm">
+              <summary className="cursor-pointer text-blue-700">
+                Catalog evidence ({check.evidence.length})
+              </summary>
+              <p className="mt-1 text-gray-600">
+                AI groups quoted metadata by topic. Check the source for
+                context.
+              </p>
+              <dl>
+                {check.evidence.map((item, index) => (
+                  <div className="mt-2" key={index}>
+                    <dt className="font-semibold capitalize">
+                      {item.kind.replaceAll('_', ' ')}
+                    </dt>
+                    <dd>
+                      {item.value}
+                      {item.excerpt !== item.value && (
+                        <blockquote className="border-l-2 pl-2 text-gray-600">
+                          {item.excerpt}
+                        </blockquote>
+                      )}
+                      <span className="block text-xs text-gray-600">
+                        {item.origin === 'extraction'
+                          ? 'AI extraction'
+                          : 'Catalog'}{' '}
+                        · {item.field}
+                      </span>
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </details>
+          )}
         </li>
       ))}
     </ul>

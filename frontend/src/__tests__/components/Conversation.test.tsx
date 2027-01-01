@@ -48,6 +48,14 @@ it('limits selection to five and retries a failed turn with the same constraints
                 {
                   id: 'local',
                   title: 'Local counts',
+                  evidence: [
+                    {
+                      kind: 'variable',
+                      value: 'daily traffic',
+                      field: 'dct_description_sm',
+                      excerpt: 'Measured daily traffic.',
+                    },
+                  ],
                   fit: 'partial',
                   origin: 'reviewer',
                   reason: 'vintage',
@@ -156,6 +164,9 @@ it('limits selection to five and retries a failed turn with the same constraints
   expect(checks).toHaveTextContent('Useful for · traffic');
   expect(checks).toHaveTextContent('Compare traffic by route.');
   expect(checks).toHaveTextContent('Rechecked');
+  fireEvent.click(screen.getByText('Catalog evidence (1)'));
+  expect(checks).toHaveTextContent('Measured daily traffic.');
+  expect(checks).toHaveTextContent('dct_description_sm');
   expect(checks).toHaveTextContent('Date checked against catalog');
   expect(checks).toHaveTextContent('Input verified in excerpt');
   expect(screen.getByText('A history of highways')).not.toBeVisible();

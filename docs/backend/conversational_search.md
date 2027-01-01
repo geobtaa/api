@@ -298,6 +298,44 @@ For named localities the API checks titles and spatial labels in addition to
 bounding boxes. State-level leads require a local coverage check. This heuristic
 can miss relevant records with sparse descriptions or abbreviated place names.
 Aerial photos and building footprints require evidence of the requested type.
+### Structured evidence experiment
+
+With research mode enabled, set `CONVERSATION_STRUCTURED_EVIDENCE=true` to
+try extraction and deterministic selection instead of the per-need model
+review below. The switch is off by default. The two paths use the same
+rankings, public eligibility checks and eight-record review limit.
+
+The extractor receives a single record's numbered catalog passages. It does
+not receive a question, target, history, prior decision or relevance grade.
+Inspection can still select passages and dictionary entries using the current
+question. Source fields are sorted before numbering. Only public-access
+records contribute field definitions and documents. OCR, generated image
+descriptions and geographic warnings are excluded from the model input.
+Extraction uses the existing provider and its spending reservations.
+
+The service validates proposed types and exact spans in their own passages.
+It combines the surviving values with the catalog's structured fields.
+`assessments[].evidence` lists kind, value, field, excerpt and origin
+(catalog or extraction). **Catalog evidence** displays the quotations in
+the chat. A quoted value may still be mislabeled or incidental. The server
+retains the original temporal label separately from model-extracted dates.
+
+Redis can reuse verified extractions for 24 hours. Keys incorporate the
+model, prompt, schema, record ID and selected passage content. Cache hits
+are checked against the current passages. A changed packet causes a miss.
+Cache failures allow a fresh extraction under the same spending limit.
+The cache stores neither questions nor fit decisions.
+
+Local comparison uses original subject terms and single-passage overlap.
+When the pinned local encoder is configured, similarity can corroborate
+a paraphrase for partial support. Scores alone cannot establish direct
+support. Explicit role-specific dates, geographic coverage, access, material
+and measurement constraints affect the decision. Regional leads remain
+partial. Multi-source compatibility remains unverified until checked.
+Planning and answer generation still use the provider.
+
+### Default per-need review
+
 After retrieval, the service sends each eligible record in its own structured
 request with the research goal and only the source needs for which it was
 retrieved. Each record starts its own passage numbering. The reviewer sees
@@ -637,6 +675,26 @@ the two returned indexes. Each call has the server-bound `id`, a `retry`
 boolean and the original numbered `decisions`. The helper compares initial
 calls only, resolving passage numbers within the saved record.
 The offline commands make no provider calls.
+
+### Replaying independent structured extractions
+
+Run from the backend with the same local encoder revision in both runs.
+Supply the frozen case directory and two independently captured extraction
+directories. Each contains files named by the digest portion of the
+evidence key with a JSON object containing `key` and `result`. The
+`result` follows the `Extraction` schema. Keep these captures separate
+from any relevance judgments and skip cache reads when collecting a pair.
+
+```sh
+python -m scripts.benchmark_structured /tmp/cases /tmp/a /tmp/b /tmp/judgments.json /tmp/structured.json
+```
+
+The offline scorer uses the same consistency and coverage metrics as the
+paired reviewer benchmark. It replays each capture in reverse project order
+after clearing the local vector cache and requires identical results.
+This tests deterministic evaluation separately from agreement across
+independent extractions. Missing captures or incomplete reviews fail the
+benchmark. The destination must be new.
 
 ### Paid project evaluation
 

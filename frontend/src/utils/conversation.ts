@@ -98,6 +98,13 @@ export interface Answer {
       use?: string | null;
       rechecked_from?: string | null;
       fact?: 'date_conflict' | 'title_input' | null;
+      evidence?: Array<{
+        origin?: 'extraction' | 'catalog';
+        kind: string;
+        field: string;
+        value: string;
+        excerpt: string;
+      }>;
       validation_issue?: string | null;
       limitation?: string | null;
       repair?: 'component' | 'wording' | null;

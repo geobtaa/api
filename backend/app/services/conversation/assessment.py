@@ -1054,6 +1054,17 @@ def verified_evidence(step):
             requirement=a.requirement,
             material=a.material,
             use=a.use,
+            **(
+                {
+                    "properties": [
+                        dict(kind=f.kind, value=f.value, field=f.field)
+                        for f in a.evidence
+                        if f.kind not in {"title", "subject"}
+                    ][:16]
+                }
+                if a.evidence
+                else {}
+            ),
         )
         for a in step.assessments
         if a.fit in {"supported", "partial"}
@@ -1061,6 +1072,18 @@ def verified_evidence(step):
 
 
 async def assess(provider, goal, scope, steps, result):
+    if os.getenv("CONVERSATION_STRUCTURED_EVIDENCE") == "true":
+        from . import structured
+
+        by_record = await structured.review(provider, steps, result)
+        apply_reviews(steps, result, by_record)
+        if len(steps) < 2:
+            return None
+        # Evidence selection and compatibility warnings must be repeatable.
+        return Audit(
+            combination="unverified" if all(s.sources for s in steps) else "incomplete",
+            verify=["place", "vintage"],
+        )
     by_record = await review_all(provider, goal, scope, steps, result)
     for group in by_record:
         for i, check in group.items():

@@ -39,6 +39,34 @@ class Probe(BaseModel):
     filters: list[str]
 
 
+class EvidenceFact(BaseModel, frozen=True, extra="forbid"):
+    """An exact catalog value and the passage from which it was extracted."""
+
+    kind: Literal[
+        "title",
+        "subject",
+        "description",
+        "attribute",
+        "variable",
+        "place",
+        "publication",
+        "observation",
+        "temporal",
+        "resolution",
+        "scale",
+        "geometry",
+        "units",
+        "format",
+        "resource_class",
+        "access",
+        "limitation",
+    ]
+    value: str
+    field: str
+    excerpt: str
+    origin: Literal["catalog", "extraction"] = "catalog"
+
+
 class RecordAssessment(BaseModel):
     """Public outcome for one eligible record on one source need."""
 
@@ -56,6 +84,7 @@ class RecordAssessment(BaseModel):
     use: str | None = None
     rechecked_from: str | None = None
     fact: Literal["date_conflict", "title_input"] | None = None
+    evidence: list[EvidenceFact] = Field(default_factory=list)
     validation_issue: str | None = None
     limitation: str | None = None
     repair: Literal["component", "wording"] | None = None

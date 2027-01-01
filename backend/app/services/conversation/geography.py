@@ -106,6 +106,9 @@ def state_match(text, state):
     return contains(text, state)
 
 
+US_NAMES = {"us", "usa", "united states", "united states of america"}
+
+
 def validate_area(pool, area):
     """Apply the original geographic request even when a search tool used broader terms."""
     if area.kind == "state" and area.name in STATES:
@@ -127,12 +130,7 @@ def validate_area(pool, area):
             continue
         if area.parent and area.parent not in STATES and area.kind in {"settlement", "district"}:
             # Qualified lookups outside US state boundaries need positive parent evidence.
-            if area.parent.lower() not in {
-                "us",
-                "usa",
-                "united states",
-                "united states of america",
-            } and not contains(labels, area.parent):
+            if area.parent.lower() not in US_NAMES and not contains(labels, area.parent):
                 continue
         text = (
             labels + " " + row.get("dct_description_sm", "") + " " + row.get("dct_subject_sm", "")
