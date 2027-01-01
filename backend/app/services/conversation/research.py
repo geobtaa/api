@@ -51,6 +51,10 @@ class RecordAssessment(BaseModel):
     field: str | None = None
     excerpt: str | None = None
     semantic: bool = False
+    requirement: str | None = None
+    material: str | None = None
+    use: str | None = None
+    rechecked_from: str | None = None
 
 
 class Step(BaseModel):

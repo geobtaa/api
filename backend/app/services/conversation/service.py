@@ -871,8 +871,9 @@ Address the current question within the project.
 Consider the compatibility checks. State why the available records can or cannot be
 used together. Avoid claiming a pair is complete unless the relationship is documented.
 Use the individual quotes and record IDs, never cite a recommendation or limitation as fact.
-A partial source needs an explicit
-limitation. Only attribute evidence to the source IDs listed for that target. Do not
+For each partial source, explain the verified contribution, how the researcher can use
+it and its specific limitation. Treat proposed uses as suggestions, never as catalog facts.
+Only attribute evidence to the source IDs listed for that target. Do not
 imply that missing materials were found. When a question asks for an attribute, do
 not substitute a different measure or field. Answer the research question directly.
 For multiple searches cover each available

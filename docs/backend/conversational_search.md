@@ -170,6 +170,16 @@ the possible cost per turn. At most three reviews run concurrently within a
 turn, with a 15-second deadline including queue time. Spending limit errors
 stop the review and cancel outstanding checks.
 
+At most two spare general calls can recheck individual records. The service
+reserves room for the final answer and, for multiple needs, comparison. It
+prioritizes missing, duplicate or malformed decisions, then contradictory
+outcomes on related needs, then subject or incidental-mention failures in
+the first three ranks. Only the affected needs on that record go back for
+a second assessment. The same passage and contribution checks apply. A
+failed or invalid second check preserves the original verdict. Each attempt
+has a five-second timeout and records its initial reason in `rechecked_from`.
+The usual per-turn and shared spending limits still apply.
+
 Elasticsearch supplies catalog candidates with date and geographic constraints.
 The evidence index contributes lexical and MiniLM nearest-neighbor results.
 Optional CLIP and dictionary rankings join by parent ID through reciprocal rank
@@ -233,7 +243,13 @@ encoder score determine order. Within each coverage level, records with
 repeated normalized titles, dates, formats and resource classes rank after
 distinct editions. The service interleaves the target lists so a
 large result set for one component cannot consume the entire review budget.
-With nine distinct components and eight slots one may still go unreviewed.
+When the shortlist exceeds eight candidates, a final local pass considers the
+first twelve. It favors material terms appearing together in one title, subject
+heading, description passage, field or document. Candidate rank breaks close
+ties, and repeated editions receive a penalty. Each need and area picks in
+turn within its eligible candidates. This changes review order without adding
+records to the shortlist. With nine distinct components and eight slots one
+may still go unreviewed.
 
 Only the first search can invoke the optional paid dictionary experiment.
 An explicit correction can drop words from a follow-up. A comparison can refer
@@ -299,6 +315,13 @@ indicates that local phrase corroboration was necessary.
 
 - `supported` and `partial` qualify for the answer. Partial sources carry a
   limitation such as geographic coverage, measurement or date range.
+  They also require a `requirement` copied from the need or original term,
+  `material` copied from a verified passage and a proposed research `use`.
+  The server checks meaningful subject overlap or corroborated terminology
+  and requires the action to name the material or requirement. These tests
+  cannot establish that a suggested method will work with the downloaded data.
+  Contextual leads and failed contribution checks appear as **Background only**
+  within **How I searched**. They are excluded from recommendations for that need.
 - `rejected` explains a mismatch such as a passing mention, wrong material,
   insufficient evidence or an unverified subject.
 - `unchecked` identifies missing or duplicate decisions, invalid references,

@@ -93,6 +93,10 @@ export interface Answer {
       field?: string | null;
       excerpt?: string | null;
       semantic?: boolean;
+      requirement?: string | null;
+      material?: string | null;
+      use?: string | null;
+      rechecked_from?: string | null;
     }>;
     probes?: Array<{
       operation: string;

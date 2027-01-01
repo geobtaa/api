@@ -20,6 +20,7 @@ EMBEDDING_MODEL = "text-embedding-3-small"
 INPUT, OUTPUT, EMBED = 750, 4500, 20
 BILLION = 10**9
 MAX_RECORD_REVIEWS = 8
+MAX_GENERAL_CALLS = 6
 
 
 class Unavailable(Exception):
@@ -96,7 +97,7 @@ class Provider:
             if self.record_calls >= MAX_RECORD_REVIEWS:
                 raise BudgetExceeded
             self.record_calls += 1
-        elif not self.backfill and self.calls - self.record_calls >= 6:
+        elif not self.backfill and self.calls - self.record_calls >= MAX_GENERAL_CALLS:
             raise BudgetExceeded
         self.calls += 1
         day = await reserve(bound, True) if self.backfill else await reserve(bound)

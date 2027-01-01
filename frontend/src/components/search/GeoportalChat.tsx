@@ -264,6 +264,67 @@ const sourceLabels = {
   unchecked: 'Source check unavailable',
 };
 
+type Checks = NonNullable<NonNullable<Answer['steps']>[number]['assessments']>;
+
+function RecordChecks({ checks }: { checks: Checks }) {
+  const background = checks.filter((item) => item.reason === 'background');
+  const list = (items: Checks) => (
+    <ul className="divide-y divide-gray-200">
+      {items.map((check) => (
+        <li key={check.id} className="break-words py-2">
+          <strong>
+            {check.reason === 'background'
+              ? 'Background'
+              : recordLabels[check.fit]}
+          </strong>{' '}
+          ·{' '}
+          {check.id === '.' || check.id === '..' ? (
+            check.title
+          ) : (
+            <Link
+              className="text-blue-700 underline"
+              to={'/resources/' + encodeURIComponent(check.id)}
+            >
+              {check.title}
+            </Link>
+          )}
+          {check.rechecked_from && (
+            <span className="ml-1 text-xs text-gray-600">Rechecked</span>
+          )}
+          {check.fit === 'partial' && check.use && (
+            <div className="mt-1">
+              <p>
+                <strong>Useful for</strong> · {check.requirement}
+              </p>
+              <p>{check.use}</p>
+            </div>
+          )}
+          <p>{check.detail}</p>
+          {check.excerpt && (
+            <blockquote className="mt-1 border-l-2 border-gray-300 pl-2 text-gray-600">
+              {check.excerpt}
+            </blockquote>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+  return (
+    <section className="mt-3" aria-label="Record checks">
+      <strong>Record checks ({checks.length})</strong>
+      {list(checks.filter((item) => item.reason !== 'background'))}
+      {background.length > 0 && (
+        <details className="mt-2">
+          <summary className="cursor-pointer text-blue-700">
+            Background only ({background.length})
+          </summary>
+          {list(background)}
+        </details>
+      )}
+    </section>
+  );
+}
+
 function Reply({ turn }: { turn: Answer }) {
   const [rating, setRating] = useState<boolean | null>(null);
   const [copied, setCopied] = useState(false);
@@ -402,34 +463,7 @@ function Reply({ turn }: { turn: Answer }) {
                     ))}
                   </ol>
                   {step.assessments?.length ? (
-                    <section className="mt-3" aria-label="Record checks">
-                      <strong>Record checks ({step.assessments.length})</strong>
-                      <ul className="divide-y divide-gray-200">
-                        {step.assessments.map((check) => (
-                          <li key={check.id} className="break-words py-2">
-                            <strong>{recordLabels[check.fit]}</strong> ·{' '}
-                            {check.id === '.' || check.id === '..' ? (
-                              check.title
-                            ) : (
-                              <Link
-                                className="text-blue-700 underline"
-                                to={
-                                  '/resources/' + encodeURIComponent(check.id)
-                                }
-                              >
-                                {check.title}
-                              </Link>
-                            )}
-                            <p>{check.detail}</p>
-                            {check.excerpt && (
-                              <blockquote className="mt-1 border-l-2 border-gray-300 pl-2 text-gray-600">
-                                {check.excerpt}
-                              </blockquote>
-                            )}
-                          </li>
-                        ))}
-                      </ul>
-                    </section>
+                    <RecordChecks checks={step.assessments} />
                   ) : null}
                 </details>
               ) : (

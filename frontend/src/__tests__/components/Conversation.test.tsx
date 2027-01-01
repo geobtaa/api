@@ -46,6 +46,25 @@ it('limits selection to five and retries a failed turn with the same constraints
               time_role: 'observation',
               assessments: [
                 {
+                  id: 'local',
+                  title: 'Local counts',
+                  fit: 'partial',
+                  origin: 'reviewer',
+                  reason: 'vintage',
+                  detail: 'Only one year.',
+                  requirement: 'traffic',
+                  use: 'Compare traffic by route.',
+                  rechecked_from: 'invalid_passage',
+                },
+                {
+                  id: 'news',
+                  title: 'A history of highways',
+                  fit: 'rejected',
+                  origin: 'reviewer',
+                  reason: 'background',
+                  detail: 'Only historical context.',
+                },
+                {
                   id: 'early/roads',
                   title: 'Early roads',
                   fit: 'rejected',
@@ -132,6 +151,12 @@ it('limits selection to five and retries a failed turn with the same constraints
   expect(checks).toHaveTextContent('Dates fall outside the study period.');
   expect(checks).toHaveTextContent('Surveyed in 1935.');
   expect(checks).toHaveTextContent('Unchecked · Route changes');
+  expect(checks).toHaveTextContent('Useful for · traffic');
+  expect(checks).toHaveTextContent('Compare traffic by route.');
+  expect(checks).toHaveTextContent('Rechecked');
+  expect(screen.getByText('A history of highways')).not.toBeVisible();
+  fireEvent.click(screen.getByText('Background only (1)'));
+  expect(screen.getByText('A history of highways')).toBeVisible();
   expect(screen.getByRole('link', { name: 'Early roads' })).toHaveAttribute(
     'href',
     '/resources/early%2Froads'

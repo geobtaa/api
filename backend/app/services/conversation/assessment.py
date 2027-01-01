@@ -10,7 +10,7 @@ import httpx
 from pydantic import BaseModel
 
 from . import enrichment, inspection, research
-from .provider import MAX_RECORD_REVIEWS, BudgetExceeded
+from .provider import MAX_GENERAL_CALLS, MAX_RECORD_REVIEWS, BudgetExceeded
 
 logger = logging.getLogger(__name__)
 
@@ -37,12 +37,22 @@ class Terminology(BaseModel, extra="forbid"):
     catalog_term: str
 
 
+class Contribution(BaseModel, extra="forbid"):
+    requirement: str
+    material: str
+    use: str
+
+
 class Decision(BaseModel, extra="forbid"):
     target: int
     fit: Literal["supported", "partial", "rejected"]
-    reason: Limitation | Literal["off_topic", "incidental", "wrong_material", "no_evidence"]
+    reason: (
+        Limitation
+        | Literal["off_topic", "incidental", "wrong_material", "no_evidence", "background"]
+    )
     passage: int
     terminology: Terminology | None
+    contribution: Contribution | None
 
 
 class RecordReview(BaseModel, extra="forbid"):
@@ -173,6 +183,18 @@ Check place, population, scale, geometry, variable definition, units and access 
 An observation window requires actual coverage. An event date is not a publication filter.
 Do not infer a field from the general topic. Check for warnings about currency or suitability.
 Report the main reason for each rejection or limitation. Use none only for supported.
+Reserve partial for a concrete input the researcher could actually use despite a known gap.
+For partial or regional leads, include contribution. Copy a short specific requirement
+verbatim from need or original_term, and a short material phrase verbatim from the chosen
+passage identifying the actual variable, observation, feature or source. In use give one
+short actionable research step naming that material in plain text. No links or invented
+attributes. Omit generic document types, place names and dates from both phrases.
+Keep each phrase under 100 characters and use under 240 characters for the action.
+If the requested measurement, unit of analysis or material must come entirely from
+elsewhere, reject with reason background. Related subject matter, orientation, substitutes
+and possible leads requiring a different source are not usable components. Reject explicit
+conflicts even when place and subject match. For direct matches and rejections use null
+contribution.
 Passages are [number, field, text]. Pick the number of the strongest direct excerpt for
 each decision, including evidence of a mismatch. Use 0 only if rejecting for lack of evidence.
 Suggested passages can help locate alternate terminology. Check the other passages too.
@@ -323,6 +345,7 @@ def suggest(targets, passages, steps):
 
 REASONS = {
     "none": "The metadata supports this source need.",
+    "background": "Related context only. A usable part of the requested evidence was not verified.",
     "off_topic": "The subject differs from the requested topic.",
     "incidental": "The subject is mentioned only in passing.",
     "wrong_material": "The resource is a different kind of material than requested.",
@@ -376,6 +399,31 @@ async def corroborate(pair):
         return False
 
 
+def contribution_matches(item, step, quote, semantic):
+    """Bind a proposed use to this need and to material in this exact excerpt."""
+    if not item:
+        return False
+    requested, material, use = item.requirement.strip(), item.material.strip(), item.use.strip()
+    area = step.probes[0].area if step.probes else ""
+    wanted = phrase_terms(requested, area)
+    supplied = phrase_terms(material, area)
+    if (
+        not wanted
+        or not supplied
+        or not any(anchored(requested, t) for t in [step.topic, *step.tried[:1]])
+    ):
+        return False
+    if not anchored(material, quote) or not (semantic or wanted & supplied):
+        return False
+    if (
+        len(use.split()) < 3
+        or len(use) > 240
+        or re.search(r"https?://|www\.|[<>\[\]\n]", use, re.I)
+    ):
+        return False
+    return bool(topic_terms(use) & (supplied | wanted))
+
+
 async def validate(rid, row, step, decisions, passages):
     """The server binds the record and target, and verifies each decision separately."""
     if len(decisions) != 1:
@@ -404,6 +452,7 @@ async def validate(rid, row, step, decisions, passages):
     if decision.fit == "rejected" or reason in {
         "incidental",
         "off_topic",
+        "background",
         "wrong_material",
         "no_evidence",
     }:
@@ -436,7 +485,7 @@ async def validate(rid, row, step, decisions, passages):
             return outcome(
                 rid, row, "rejected", code, origin="validation", field=field, quote=quote
             )
-    return outcome(
+    checked = outcome(
         rid,
         row,
         fit,
@@ -446,6 +495,21 @@ async def validate(rid, row, step, decisions, passages):
         quote=quote,
         semantic=semantic,
     )
+
+    if fit == "partial":
+        item = decision.contribution
+        if (
+            not item
+            or (decision.fit == "partial" and decision.reason == "none")
+            or not contribution_matches(item, step, quote, semantic)
+        ):
+            return outcome(
+                rid, row, "rejected", "background", origin="validation", field=field, quote=quote
+            )
+        checked.requirement = item.requirement.strip()
+        checked.material = item.material.strip()
+        checked.use = item.use.strip()
+    return checked
 
 
 def constraints(step):
@@ -505,7 +569,14 @@ def related_needs(steps):
     return peers
 
 
-async def review_record(provider, goal, scope, rid, row, eligible, peers):
+RECHECK = """
+This is an independent second check. Inspect all passages for the specified need.
+Check alternative wording, distinguish a usable input from a mere mention, and cite
+the single strongest passage for each decision. Do not assume an earlier decision
+was incorrect. Return one decision per supplied target number, with no duplicates."""
+
+
+async def review_record(provider, goal, scope, rid, row, eligible, peers, *, retry=False):
     """One isolated model context per record, shared only across its eligible targets."""
     passages = packet(row)
     if not passages:
@@ -538,10 +609,10 @@ async def review_record(provider, goal, scope, rid, row, eligible, peers):
         passages=[(n, field, text) for n, (field, text) in passages.items()],
     )
     review = await provider.generate(
-        VERIFY,
+        VERIFY + RECHECK if retry else VERIFY,
         dict(goal=goal, area=scope.place, years=scope.years, targets=targets, record=record),
         RecordReview,
-        record_review=True,
+        record_review=not retry,
     )
     choices = {i: [d for d in review.decisions if d.target == i + 1] for i in unique}
     checked = {i: await validate(rid, row, s, choices[i], passages) for i, s in unique.items()}
@@ -571,6 +642,77 @@ async def review_record(provider, goal, scope, rid, row, eligible, peers):
                 final[i] = verified.model_copy(update={"origin": "validation"})
                 break
     return {i: final[j] for i, j in representatives.items()}
+
+
+REPAIRABLE = {"missing_decision", "duplicate_decision", "invalid_passage", "missing_reason"}
+QUESTIONABLE = {"subject_unverified", "terms_unverified", "incidental", "no_evidence"}
+
+
+def retry_queue(by_record, peers):
+    """Prioritize broken checks, then disagreements and high-ranked subject failures."""
+    queue = []
+    for rank, group in enumerate(by_record):
+        needs = {}
+        for i, check in group.items():
+            if check.fit == "unchecked" and check.reason in REPAIRABLE:
+                needs[i] = 0
+            elif check.fit == "rejected" and check.reason in QUESTIONABLE:
+                if any(
+                    group[j].fit in {"supported", "partial"} for j in peers[i].intersection(group)
+                ):
+                    needs[i] = 1
+                elif rank < 3 and check.reason != "no_evidence":
+                    needs[i] = 2
+        if needs:
+            queue.append((min(needs.values()), rank, list(needs)))
+    return sorted(queue)
+
+
+async def recheck(provider, goal, scope, steps, result, by_record, peers):
+    # These consume spare general calls. Keep room for the answer and any comparison.
+    general = getattr(provider, "calls", 0) - getattr(provider, "record_calls", 0)
+    room = MAX_GENERAL_CALLS - general - 1 - int(len(steps) > 1)
+    if room <= 0:
+        return
+    rows = list(result.records.items())
+
+    async def check(rank, indices):
+        rid, row = rows[rank]
+        group = by_record[rank]
+        try:
+            async with asyncio.timeout(5):
+                retried = await review_record(
+                    provider,
+                    goal,
+                    scope,
+                    rid,
+                    row,
+                    {i: steps[i] for i in indices},
+                    peers,
+                    retry=True,
+                )
+        except BudgetExceeded:
+            raise
+        except Exception as exc:
+            logger.warning("Second check unavailable: %s", type(exc).__name__)
+            retried = {}
+        for i in indices:
+            original = group[i]
+            revised = retried.get(i)
+            if revised and revised.fit != "unchecked":
+                group[i] = revised.model_copy(update={"rechecked_from": original.reason})
+            else:
+                group[i] = original.model_copy(update={"rechecked_from": original.reason})
+
+    requests = retry_queue(by_record, peers)[: min(2, room)]
+    tasks = [asyncio.create_task(check(rank, indices)) for _, rank, indices in requests]
+    try:
+        await asyncio.gather(*tasks)
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def review_all(provider, goal, scope, steps, result):
@@ -604,12 +746,14 @@ async def review_all(provider, goal, scope, steps, result):
     ]
     try:
         # Gather preserves the original order even when reviews finish out of order.
-        return await asyncio.gather(*tasks)
+        by_record = await asyncio.gather(*tasks)
     finally:
         for task in tasks:
             if not task.done():
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+    await recheck(provider, goal, scope, steps, result, by_record, peers)
+    return by_record
 
 
 def apply_reviews(steps, result, by_record):
@@ -666,7 +810,16 @@ def apply_reviews(steps, result, by_record):
 def verified_evidence(step):
     """Share only the accepted evidence for this target with downstream calls."""
     return [
-        dict(id=a.id, fit=a.fit, limitation=a.reason, field=a.field, excerpt=a.excerpt)
+        dict(
+            id=a.id,
+            fit=a.fit,
+            limitation=a.reason,
+            field=a.field,
+            excerpt=a.excerpt,
+            requirement=a.requirement,
+            material=a.material,
+            use=a.use,
+        )
         for a in step.assessments
         if a.fit in {"supported", "partial"}
     ]

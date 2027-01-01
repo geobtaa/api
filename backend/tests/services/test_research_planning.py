@@ -158,9 +158,22 @@ async def test_unscoped_discovery_is_blocked(monkeypatch):
     lookup.assert_not_awaited()
 
 
-def decision(target=1, passage=1, fit="supported", reason="none", terminology=None):
+def contribution(requested, material=None):
+    return assessment.Contribution(
+        requirement=requested,
+        material=material or requested,
+        use=f"Compare the {material or requested} across areas.",
+    )
+
+
+def decision(target=1, passage=1, fit="supported", reason="none", terminology=None, part=None):
     return assessment.Decision(
-        target=target, passage=passage, fit=fit, reason=reason, terminology=terminology
+        target=target,
+        passage=passage,
+        fit=fit,
+        reason=reason,
+        terminology=terminology,
+        contribution=part,
     )
 
 
@@ -181,7 +194,8 @@ async def test_independent_review_rejects_cross_target_and_unquoted_evidence():
     model = provider.Provider()
 
     async def check(prompt, context, schema, *, record_review):
-        assert record_review and schema is assessment.RecordReview
+        assert schema is assessment.RecordReview
+        assert record_review or assessment.RECHECK in prompt
         (target,) = context["targets"]
         title = "Estuary contours" if target["target"] == 1 else "Other"
         assert context["record"]["passages"] == [(1, "dct_title_s", title)]
@@ -209,7 +223,7 @@ async def test_regional_source_cannot_be_promoted_to_local():
     )
     step = research.Step(topic="Estuary", tried=[], count=0)
     check = await assessment.validate(
-        "a", rows["a"], step, [decision()], assessment.packet(rows["a"])
+        "a", rows["a"], step, [decision(part=contribution("Estuary"))], assessment.packet(rows["a"])
     )
     assert (check.fit, check.reason) == ("partial", "place")
 
@@ -497,11 +511,11 @@ def test_missing_evidence_and_mismatched_measurements_are_distinct():
 async def test_gap_downgrades_a_model_supported_source_even_with_a_verbatim_quote():
     record = {"a": {"dct_title_s": "Satellite observations"}}
     result = research.Results(["a"], 1, record, 1, 1, {}, [], [], "", ["a"], [])
-    review = verdict(decision(reason="resolution"))
+    review = verdict(decision(reason="resolution", part=contribution("Satellite observations")))
     p = provider.Provider()
     p.generate = AsyncMock(return_value=review)
-    steps = [research.Step(topic="observations", tried=[], count=0)]
-    await assessment.assess(p, "observations", research.State(), steps, result)
+    steps = [research.Step(topic="Satellite observations", tried=[], count=0)]
+    await assessment.assess(p, "Satellite observations", research.State(), steps, result)
     assert steps[0].fit == "partial" and steps[0].gaps == ["resolution"]
     assert result.direct == [] and list(result.records) == ["a"]
 
@@ -794,7 +808,7 @@ async def test_locality_and_record_type_do_not_establish_partial_relevance():
             "validation",
         )
     record["a"]["dct_title_s"] = "Passenger ferry terminals"
-    assert (await validate("partial")).fit == "partial"
+    assert (await validate("partial")).reason == "background"
 
 
 def test_live_rows_preserve_clarification_and_separate_image_leads():
@@ -925,7 +939,10 @@ def synonym_pick(**changes):
     terms = dict(
         requested="motor vehicle collisions", catalog_term="car crashes", relation="equivalent"
     )
-    return decision(terminology=assessment.Terminology(**{**terms, **changes}))
+    return decision(
+        terminology=assessment.Terminology(**{**terms, **changes}),
+        part=contribution("motor vehicle collisions", "Car crashes"),
+    )
 
 
 def synonym_review(**changes):
@@ -1010,7 +1027,8 @@ async def test_component_cannot_supply_full_support_and_incidental_match_is_excl
         )
 
     assert (await check("incidental")).fit == "rejected"
-    assert (await check("component")).fit == "partial"
+    assert (await check("component")).fit != "supported"
+    assert (await check("component")).reason == "background"
 
 
 def test_passage_suggestions_are_record_local_and_bounded(monkeypatch):
@@ -1304,3 +1322,108 @@ def test_peer_hints_require_compatible_scope_even_with_identical_vectors(monkeyp
         4: set(),
         5: set(),
     }
+
+
+@pytest.mark.asyncio
+async def test_partial_requires_verified_material_and_use():
+    step = scope_step("Monthly ridership by route", "ridership")
+    row = {"dct_title_s": "Ridership by route"}
+    for part in [
+        None,
+        contribution("bus fares", "Ridership"),
+        contribution("ridership", "invented ridership"),
+        contribution("ridership").model_copy(update={"use": "Read the report"}),
+    ]:
+        check = await assessment.validate(
+            "x",
+            row,
+            step,
+            [decision(fit="partial", reason="vintage", part=part)],
+            assessment.packet(row),
+        )
+        assert check.reason == "background" and check.fit == "rejected"
+    valid = contribution("ridership", "Ridership by route")
+    check = await assessment.validate(
+        "x",
+        row,
+        step,
+        [decision(fit="partial", reason="vintage", part=valid)],
+        assessment.packet(row),
+    )
+    assert (check.fit, check.use, check.material) == ("partial", valid.use, valid.material)
+
+
+@pytest.mark.asyncio
+async def test_repair_prioritizes_invalid_and_rechecks_only_failed_need():
+    result = review_fixture(1)
+    steps = [research.Step(topic=t, tried=[], count=0) for t in ("levels", "volumes")]
+    model = provider.Provider()
+    model.generate = AsyncMock(
+        side_effect=[
+            verdict(decision(), decision(2, 77)),
+            verdict(decision(1, fit="rejected", reason="off_topic"), decision(2)),
+            assessment.Audit(combination="unverified", verify=[]),
+        ]
+    )
+    await assessment.assess(model, "Study", research.State(), steps, result)
+    retry = model.generate.await_args_list[1]
+    assert [t["target"] for t in retry.args[1]["targets"]] == [2]
+    assert not retry.kwargs["record_review"]
+    assert steps[0].fit == steps[1].fit == "supported"
+    assert steps[1].assessments[0].rechecked_from == "invalid_passage"
+    assert steps[0].assessments[0].rechecked_from is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("spent,expected", [(0, 2), (4, 1), (5, 0)])
+async def test_repair_uses_only_spare_general_calls_and_preserves_failure(spent, expected):
+    model = provider.Provider()
+    model.calls = spent
+    model.generate = AsyncMock(return_value=verdict(decision(), decision()))
+    result = review_fixture(4)
+    steps = [research.Step(topic="counts", tried=[], count=0)]
+    await assessment.assess(model, "Study", research.State(), steps, result)
+    assert model.generate.await_count == 4 + expected
+    assert sum(bool(a.rechecked_from) for a in steps[0].assessments) == expected
+    assert not result.records and steps[0].fit == "unchecked"
+
+
+@pytest.mark.asyncio
+async def test_second_check_budget_exhaustion_stops_turn():
+    model = provider.Provider()
+    model.generate = AsyncMock(side_effect=[verdict(), provider.BudgetExceeded()])
+    with pytest.raises(provider.BudgetExceeded):
+        await assessment.assess(
+            model, "Study", research.State(), [scope_step("gates", "gates")], review_fixture(1)
+        )
+
+
+def test_retry_queue_ranks_malformed_before_disagreement_and_subject_failure():
+    def item(fit, reason):
+        return assessment.outcome("a", {}, fit, reason)
+
+    miss = item("rejected", "subject_unverified")
+    rows = [
+        {0: miss},
+        {0: item("rejected", "place")},
+        {0: miss, 1: item("supported", "none")},
+        {0: miss},
+        {0: item("unchecked", "duplicate_decision")},
+    ]
+    assert assessment.retry_queue(rows, {0: {1}, 1: {0}}) == [(0, 4, [0]), (1, 2, [0]), (2, 0, [0])]
+
+
+def test_local_window_promotes_material_but_respects_jobs_and_cutoff():
+    ids = list(map(str, range(14)))
+    rows = {rid: dict(dct_title_s="Broad inventory") for rid in ids}
+    rows["8"]["dct_title_s"] = "Ferry timetable"
+    rows["10"]["dct_title_s"] = "Ferry timetable"
+    rows["11"]["dct_title_s"] = "Ferry timetable"
+    rows["11"]["dct_issued_s"] = "1941"
+    rows["12"]["dct_title_s"] = "Ferry timetable"
+    groups = [[rid for rid in ids if rid != "1"], ["1"]]
+    order = selection.review_order(
+        ids, groups, rows, [(target("ferry timetable"), None), (target("docks"), None)]
+    )
+    assert order[:3] == ["8", "1", "11"]
+    assert order[12:] == ids[12:] and sorted(order) == sorted(ids)
