@@ -37,7 +37,15 @@ it('limits selection to five and retries a failed turn with the same constraints
         JSON.stringify({
           answer: 'Cited match [1]',
           steps: [
-            { topic: 'roads', tried: ['roads'], count: 1 },
+            {
+              topic: 'roads',
+              tried: ['roads'],
+              count: 1,
+              fit: 'supported',
+              sources: ['route'],
+            },
+            { topic: 'paths', tried: ['paths'], count: 0, fit: 'partial' },
+            { topic: 'parks', tried: ['parks'], count: 0, fit: 'missing' },
             { topic: 'bikeways', tried: ['bikeways', 'bike paths'], count: 0 },
           ],
           method: 'Align both layers first.',
@@ -72,6 +80,9 @@ it('limits selection to five and retries a failed turn with the same constraints
     await screen.findByText('Cited match [1]', { selector: 'article p' })
   ).toBeInTheDocument();
   expect(screen.getByText('roads')).toBeInTheDocument();
+  expect(screen.getByText(/Supported by catalog evidence/)).toBeInTheDocument();
+  expect(screen.getByText(/Partial lead/)).toBeInTheDocument();
+  expect(screen.getByText(/No verified source/)).toBeInTheDocument();
   expect(screen.getByText(/Also tried bike paths/)).toBeInTheDocument();
   expect(screen.getByText(/Align both layers first/)).toBeInTheDocument();
   expect(api.mock.calls[0][1].body).toBe(api.mock.calls[1][1].body);

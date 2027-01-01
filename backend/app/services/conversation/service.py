@@ -10,7 +10,7 @@ from urllib.parse import quote, urlencode
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from . import catalog, geography, guidance, research, sets
+from . import assessment, catalog, geography, guidance, research, sets
 from . import previews as catalog_previews
 from .provider import Provider, Usage
 from .research import State
@@ -285,7 +285,9 @@ def cited(summary: Summary, records: dict) -> tuple[str, list[Citation]]:
     return "\n".join(lines), sources
 
 
-def complete_examples(text, citations, records, direct, thumbnails, query, components=()):
+def complete_examples(
+    text, citations, records, direct, thumbnails, query, components=(), quotes=None
+):
     """Use verbatim catalog entries if a model omits a match or its quote fails validation."""
     seen = {c.id for c in citations}
     # A missing quote for one layer must not silently drop its catalog link.
@@ -295,7 +297,7 @@ def complete_examples(text, citations, records, direct, thumbnails, query, compo
     for rid in sorted(records, key=lambda key: (key not in required, key not in thumbnails)):
         if len(citations) >= 5 or (rid not in required and len(citations) >= min(3, minimum)):
             break
-        if rid not in direct or rid in seen or rid in {".", ".."}:
+        if (rid not in direct and rid not in required) or rid in seen or rid in {".", ".."}:
             continue
         if rid not in required and citations and needs_preview and rid not in thumbnails:
             continue
@@ -304,8 +306,9 @@ def complete_examples(text, citations, records, direct, thumbnails, query, compo
             (k for k, v in row.items() if not k.startswith("ocr ·") and research.exact(v, query)),
             "dct_title_s",
         )
+        field, excerpt = (quotes or {}).get(rid, (field, row[field]))
         title = row["dct_title_s"]
-        detail = title
+        detail = title if rid in direct else "Partial lead — " + title
         if field.startswith(("field ·", "document ·")):
             detail += " — " + row[field][:150]
         elif year := row.get("gbl_indexYear_im", "").split(",")[0]:
@@ -316,7 +319,7 @@ def complete_examples(text, citations, records, direct, thumbnails, query, compo
                 id=rid,
                 title=title,
                 field=field,
-                excerpt=row[field],
+                excerpt=excerpt,
                 url="/resources/" + quote(rid, safe=""),
                 preview=thumbnails.get(rid),
             )
@@ -357,6 +360,10 @@ async def respond(
     current_set = dict(pairs).get("research_set")
     pairs = [(k, v) for k, v in pairs if k != "research_set"]
     steps = []
+    prior = turn.research if enhanced and turn.history else None
+    goal = prior.goal if prior else ""
+    needs = prior.needs if prior and prior.topic == dict(pairs).get("q", "") else []
+    pending = prior.pending if prior and prior.topic == dict(pairs).get("q", "") else []
     method = ""
     result = None
     broader = ""
@@ -380,10 +387,20 @@ async def respond(
             token = current_set
         params = pairs + ([("research_set", token)] if token else [])
         refs = [c.id for c in kwargs.get("citations", [])] + [v.id for v in visual_matches]
+        if enhanced and not refs and status in {"guidance", "clarify"} and prior:
+            refs = prior.references
         return Reply(
             steps=steps,
-            method=method,
-            research=research.state(pairs, broader or related_topic, visual_query, refs)
+            method=method if status != "clarify" else "",
+            research=research.state(
+                pairs,
+                broader or related_topic,
+                visual_query,
+                refs,
+                goal=goal,
+                needs=needs,
+                pending=pending,
+            )
             if enhanced
             else None,
             inspected_count=result.inspected if result else None,
@@ -449,18 +466,42 @@ async def respond(
         if proposal is None:
             if enhanced:
                 proposal = await provider.generate(
-                    PLAN + research.INSTRUCTIONS, context, research.Plan
+                    PLAN + research.INSTRUCTIONS + research.PROJECT, context, research.Strategy
                 )
-                proposal = research.adjust(proposal, pairs, turn.message, turn.research)
+                proposal = research.adjust(proposal, pairs, turn.message, prior)
+                proposal = research.remember(proposal, prior, pairs)
+                if isinstance(proposal, research.Strategy):
+                    if proposal.intent == "new":
+                        pending = []
+                        needs = []
+                    if proposal.intent in {"new", "search", "adjust"} or not goal:
+                        goal = proposal.goal
+                    if proposal.needs:
+                        needs = proposal.needs
             else:
                 proposal = await provider.generate(PLAN, context, catalog.Proposal)
-        proposal = catalog.explicit_bounds(turn.message, proposal, pairs)
+        windows = {(n.first, n.last) for n in needs if n.first or n.last}
+        if len(windows) < 2:
+            proposal = catalog.explicit_bounds(turn.message, proposal, pairs)
+        elif isinstance(proposal, research.Strategy) and proposal.action in {"discover", "refine"}:
+            # The union can include open ends. Per-target windows still apply inside it.
+            starts = [n.first for n in needs]
+            ends = [n.last for n in needs]
+            proposal = proposal.model_copy(
+                update=dict(
+                    start=min(starts) if all(starts) else None, end=max(ends) if all(ends) else None
+                )
+            )
         if enhanced:
-            method = research.workflow(getattr(proposal, "method", ""), turn.message)
+            method = research.advice(proposal, turn.message)
             if proposal.action == "guidance" and (proposal.place or proposal.keywords):
                 proposal = proposal.model_copy(update={"action": "discover"})
         if proposal.action == "guidance":
             return outside()
+        if pending and not proposal.place:
+            return reply(
+                "clarify", "Which place should I use for the previous search?", suggestions=pending
+            )
         if proposal.action == "clarify":
             return reply("clarify", QUESTIONS.get(proposal.clarification, QUESTIONS["subject"]))
         if previous and proposal.action in {"compare", "discuss_previews"}:
@@ -490,6 +531,10 @@ async def respond(
                 feature = (proposal.feature_name or "").strip()
             elif proposal.action == "discuss_previews":
                 return reply("clarify", "Which map would you like to know more about?")
+            elif enhanced and not pairs and not proposal.keywords:
+                return reply(
+                    "clarify", "Which source or subject should I look up?", suggestions=pending
+                )
     if not selected and not discuss:
         previous_pairs = pairs
         try:
@@ -499,8 +544,11 @@ async def respond(
         if choices is None:
             return reply("clarify", f"I couldn’t locate {proposal.place}. What region is it in?")
         if choices:
+            if enhanced:
+                pending = choices
             return reply("clarify", f"Which {proposal.place} did you mean?", suggestions=choices)
 
+        pending = []
         pairs = catalog.refine_scope(
             turn.message, proposal, pairs, previous_pairs, controlled=not enhanced
         )
@@ -557,16 +605,33 @@ async def respond(
                 else ""
             )
         ).strip()[:280]
+        if (
+            not dict(pairs).get("q", "").strip()
+            and not visual_query
+            and not any(
+                k.startswith((catalog.GEO, catalog.YEAR))
+                or k in (catalog.SPATIAL, catalog.CLASS_KEY)
+                for k, _ in pairs
+            )
+        ):
+            return reply("clarify", "Which subject or area should I search for this project?")
         result, pairs, steps = await research.orchestrate(
             pairs, theme, proposal, visual_query, provider, visitor, emit
         )
         scope = pairs + theme
-        if len(steps) > 1 or research.required_kind(turn.message):
+        await assessment.assess(
+            provider, goal or turn.message, research.state(pairs), steps, result
+        )
+        if len(steps) > 1 or research.required_kind(turn.message) or result.inspected:
             broader = ""
         if any("coverage_note" in row for row in result.records.values()):
             note = "Regional leads need a local coverage check."
         if any(row.get("dct_accessRights_s") == "Restricted" for row in result.records.values()):
             note += " Some records have restricted access."
+        if proposal.place and geography.region(pairs) != ("", ""):
+            label = research.state(pairs).place
+            if label and label.casefold() != proposal.place.casefold():
+                note = f"Searching {label}. " + note
         note = note.strip()
         ids = result.ids
         total_count = result.total
@@ -677,7 +742,9 @@ async def respond(
                 note = no_match(pairs, bool(turn.history))
     if not records and not previews:
         message = "I couldn’t verify a direct match in the available descriptions."
-        if selected:
+        if result and "source review" in result.warnings:
+            message = "I couldn’t check which sources fit. See candidate records in Results."
+        elif selected:
             message = "None of the selected records are in the current results."
         elif total_count == 0:
             message = no_match(pairs, bool(turn.history))
@@ -699,7 +766,11 @@ async def respond(
             ANSWER
             + (
                 """
-Answer the research question directly. For multiple searches cover each available
+Address the current question within the project. A partial source needs an explicit
+limitation. Only attribute evidence to the source IDs listed for that target. Do not
+imply that missing materials were found. When a question asks for an attribute, do
+not substitute a different measure or field. Answer the research question directly.
+For multiple searches cover each available
 component. Give the dataset year for each dated layer, especially for current coverage.
 Never quote coverage_note as metadata. Label missing components, outdated data, restricted access
 and regional leads. Never claim a collection includes a particular sheet or year
@@ -719,6 +790,7 @@ Do not assert claims about the requested subject from a related topic.
             {
                 "message": turn.message,
                 "records": records,
+                "project": goal,
                 "searches": [step.model_dump() for step in steps],
                 "unverified_leads": [rid for rid in records if result and rid not in result.direct],
                 "thumbnail_ids": list(thumbnails),
@@ -751,7 +823,7 @@ Do not assert claims about the requested subject from a related topic.
     except Exception as exc:
         logger.warning("Answer unavailable: %s", type(exc).__name__)
         visual_matches = previews[:3]
-        if enhanced and result and result.direct and not previews:
+        if enhanced and result and result.quotes and not previews:
             text, citations = complete_examples(
                 "",
                 [],
@@ -760,6 +832,7 @@ Do not assert claims about the requested subject from a related topic.
                 thumbnails,
                 dict(pairs).get("q", ""),
                 result.components,
+                result.quotes,
             )
             if citations:
                 return reply("results", text, citations=citations, dictionary_matches=matches)
@@ -777,7 +850,7 @@ Do not assert claims about the requested subject from a related topic.
     ]
     if related_url:
         suggestions = ["Where else can I search for this?"]
-    if enhanced and result and not related_url and result.direct and not visual_matches:
+    if enhanced and result and not related_url and result.quotes:
         text, citations = complete_examples(
             text,
             citations,
@@ -786,6 +859,7 @@ Do not assert claims about the requested subject from a related topic.
             thumbnails,
             dict(pairs).get("q", ""),
             result.components,
+            result.quotes,
         )
     if enhanced and related_url and not citations:
         citations = [

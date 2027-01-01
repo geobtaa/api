@@ -1,0 +1,72 @@
+[
+  {
+    "project": "Logging on the Saginaw River",
+    "question": "For an environmental history paper, I want to see where the sawmills were along the Saginaw River in Michigan in the late 1800s. What map would you start with?",
+    "follow_up": "Does the map actually label mills or just show the river?",
+    "target": "Period map with identifiable sawmills on the requested river.",
+    "level": "Undergraduate"
+  },
+  {
+    "project": "The Oregon Trail",
+    "question": "I'm tracing westward migration for a US history course. Can you find a historical map showing the Oregon Trail across Nebraska?",
+    "follow_up": "Which rivers or forts could I use to trace the route on that map?",
+    "target": "Historical route map that includes the Nebraska segment.",
+    "level": "Undergraduate"
+  },
+  {
+    "project": "Art and transit in London",
+    "question": "I'm looking at graphic design in public transit. Can you show me a schematic London Underground map from the 1930s?",
+    "follow_up": "Can I tell from the record who designed it?",
+    "target": "A dated London transit diagram for the requested decade.",
+    "level": "Undergraduate"
+  },
+  {
+    "project": "Food access in Baltimore",
+    "question": "For my first web map I'd like to plot farmers markets in Baltimore, Maryland. Is there a dataset of market locations I can use?",
+    "follow_up": "Does it include hours or days of operation?",
+    "target": "Usable market locations or a specific source for the city.",
+    "level": "Undergraduate"
+  },
+  {
+    "project": "Hawaiian volcanism",
+    "question": "I'm making a class poster about lava flows on the island of Hawaii. What geologic map shows flows from different eruptions of Mauna Loa?",
+    "follow_up": "Which legend or attribute would tell me the age of a flow?",
+    "target": "Map of the correct volcano with evidence it distinguishes flow ages or eruptions.",
+    "level": "Undergraduate"
+  },
+  {
+    "project": "Lead exposure and older housing",
+    "question": "I'm researching lead exposure risk in Philadelphia. Which tract-level datasets could I combine to compare childhood blood lead screening results with the share of homes built before 1950?",
+    "follow_up": "How should I handle tracts with few children screened?",
+    "target": "Two sources at compatible geography with identification of the housing measure.",
+    "level": "Graduate"
+  },
+  {
+    "project": "Coastal retreat",
+    "question": "I want to estimate shoreline retreat along the Lake Michigan coast of Racine County, Wisconsin. Can you find two shoreline datasets at least 30 years apart?",
+    "follow_up": "Are both shorelines based on the same definition of the water's edge?",
+    "target": "Two dated usable shoreline vintages spanning the requested interval.",
+    "level": "Graduate"
+  },
+  {
+    "project": "Wildfire and forest management",
+    "question": "For a study of wildfire in northern California, where can I download fire perimeter polygons and federal land ownership boundaries to overlay in GIS?",
+    "follow_up": "Which dates in the fire data refer to when the fire burned?",
+    "target": "Two suitable downloadable layers or concrete sources for both.",
+    "level": "Graduate"
+  },
+  {
+    "project": "Rural commuting",
+    "question": "I'm comparing county commuting patterns in Kansas and Missouri. Which Census origin-destination files would let me count people who cross the state line to work?",
+    "follow_up": "How do I distinguish the county of residence from the county of employment?",
+    "target": "Specific commuting flow product covering both states and a method to identify interstate flows.",
+    "level": "Graduate"
+  },
+  {
+    "project": "Language access in schools",
+    "question": "For a study of language access, I need school attendance boundaries for Portland, Oregon and small-area estimates of people who speak limited English. Which sources should I use?",
+    "follow_up": "How would you allocate estimates when a census tract crosses an attendance boundary?",
+    "target": "Attendance zones rather than district outlines and a suitable small-area population measure.",
+    "level": "Graduate"
+  }
+]

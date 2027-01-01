@@ -268,6 +268,28 @@ def resolve_settlement(places: list[dict], current: Pairs) -> list[dict]:
     return places
 
 
+def contextual_place(choices, proposal, current):
+    """Resolve only within exact gazetteer matches. A hint cannot create a new filter."""
+    if len(choices) < 2 or proposal.relation or not hasattr(proposal, "area_type"):
+        return choices
+    if any(k == SPATIAL or k == "geo_label" or k.startswith(GEO) for k, _ in current):
+        return choices
+    if proposal.area_type == "state":
+        candidates = [c for c in choices if c.get("placetype") == "state"]
+        if len(candidates) == 1:
+            return candidates
+    hint = (proposal.implied_region or "").strip().casefold()
+    if hint:
+        candidates = [
+            c
+            for c in choices
+            if hint in {part.strip().casefold() for part in c["display_name"].split(",")[1:]}
+        ]
+        if len(candidates) == 1:
+            return candidates
+    return choices
+
+
 async def translate(current: Pairs, p: Proposal) -> tuple[Pairs, list[str] | None]:
     pairs = current.copy()
     if p.keywords is not None:
@@ -346,7 +368,16 @@ async def translate(current: Pairs, p: Proposal) -> tuple[Pairs, list[str] | Non
         if exact:
             choices = exact
             if "," not in label and not p.relation:
-                choices = resolve_settlement(exact, current)
+                choices = resolve_settlement(contextual_place(exact, p, current), current)
+        elif "," in label and hasattr(p, "area_type"):
+            parts = [v.strip() for v in label.split(",")]
+            qualified = [
+                c
+                for c in choices
+                if set(parts) <= {v.strip().casefold() for v in c["display_name"].split(",")}
+            ]
+            if qualified:
+                choices = qualified
         if len(choices) != 1:
             return current, [x["display_name"][:180] for x in choices] or None
         place = choices[0]

@@ -16,16 +16,25 @@ from app.services.conversation.provider import Provider
 CASES = json.loads((Path(__file__).parents[1] / "tests/fixtures/research_v2.json").read_text())
 
 
-PROJECTS = json.loads(
-    (Path(__file__).parents[1] / "tests/fixtures/research_projects_v3.json").read_text()
-)
+def project_prompts(cohort):
+    root = Path(__file__).parents[1] / "tests/fixtures"
+    versions = ["v3", "v4", "v5"] if cohort == "all" else [cohort]
+    prompts = []
+    for version in versions:
+        cases = json.loads((root / f"research_projects_{version}.json").read_text())
+        if len(cases) != 10 or any(not p["follow_up"].strip() for p in cases):
+            raise ValueError("Each cohort must have ten two-turn research projects")
+        prompts.extend(cases)
+    if len({case["question"] for case in prompts}) != len(prompts):
+        raise ValueError("Duplicate project question")
+    return prompts
 
 
-async def collect(folder, *, projects=False, allow_external=False):
+async def collect(folder, *, projects=False, allow_external=False, cohort="v3"):
     folder.mkdir(exist_ok=False, parents=True)
     threads = [[q] for q in CASES["questions"]] + CASES["conversations"]
     if projects:
-        threads = [[p["question"], p["follow_up"]] for p in PROJECTS]
+        threads = [[p["question"], p["follow_up"]] for p in project_prompts(cohort)]
     for number, thread in enumerate(threads):
         history = []
         params = ""
@@ -55,8 +64,13 @@ async def collect(folder, *, projects=False, allow_external=False):
             elapsed = time.monotonic() - started
             pairs = [(k, v) for k, v in answer.search_params if k != "research_set"]
             key = dict(answer.search_params).get("research_set")
-            base, count = await catalog.search_ids(pairs, 30)
+            if projects and answer.total_count is None:
+                base, count = [], 0
+            else:
+                base, count = await catalog.search_ids(pairs, 30)
             rank = await sets.resolve("evaluation", key, dict(pairs).get("q", "")) if key else base
+            if key and answer.total_count == 0:
+                rank = []
             choices = list(dict.fromkeys(base[:10] + rank[:10]))
             random.SystemRandom().shuffle(choices)
             label = f"{number:03}-{step}"
@@ -75,6 +89,7 @@ async def collect(folder, *, projects=False, allow_external=False):
             )
             if projects:
                 review.update(
+                    status=answer.status,
                     method=answer.method,
                     steps=[s.model_dump() for s in answer.steps],
                     sources=[s.model_dump() for s in answer.external_sources],
@@ -169,15 +184,29 @@ if __name__ == "__main__":
     parser.add_argument(
         "--allow-external", action="store_true", help="Enable official lookups for --projects"
     )
+    parser.add_argument(
+        "--cohort",
+        choices=["v3", "v4", "v5", "all"],
+        help="Choose a project set. Defaults to the original v3 set.",
+    )
     args = parser.parse_args()
     assert len(set(CASES["questions"])) == 100
     assert len(CASES["conversations"]) == 30
     print("Validated 100 questions and 30 conversations")
-    assert len({p["question"] for p in PROJECTS if p["follow_up"]}) == 10
+    print(f"Validated {len(project_prompts('all'))} research projects")
+    if args.cohort and not args.projects:
+        parser.error("--cohort requires --projects")
     if args.allow_external and not args.projects:
         parser.error("--allow-external requires --projects")
     if args.projects:
-        asyncio.run(collect(args.projects, projects=True, allow_external=args.allow_external))
+        asyncio.run(
+            collect(
+                args.projects,
+                projects=True,
+                allow_external=args.allow_external,
+                cohort=args.cohort or "v3",
+            )
+        )
     if args.collect:
         asyncio.run(collect(args.collect))
     if args.score and not score(args.score):

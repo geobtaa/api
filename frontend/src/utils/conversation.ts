@@ -77,8 +77,23 @@ export interface VisualMatch {
 
 export interface Answer {
   method?: string;
-  steps?: Array<{ topic: string; tried: string[]; count: number }>;
+  steps?: Array<{
+    topic: string;
+    tried: string[];
+    count: number;
+    fit?: 'supported' | 'partial' | 'missing' | 'unchecked';
+    sources?: string[];
+  }>;
   research?: {
+    goal?: string;
+    pending?: string[];
+    needs?: Array<{
+      label: string;
+      term: string;
+      retries: string[];
+      first: number | null;
+      last: number | null;
+    }>;
     topic: string;
     broader: string;
     visual: string;

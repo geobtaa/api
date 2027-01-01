@@ -1,0 +1,72 @@
+[
+  {
+    "project": "Copper mining on the Keweenaw Peninsula",
+    "question": "I'm writing about Michigan's copper boom. Can you find a map made before 1920 that shows copper mines on the Keweenaw Peninsula?",
+    "follow_up": "Which map would help me locate individual mines? What in the description tells you that?",
+    "target": "Dated Keweenaw mine map with evidence of copper mining.",
+    "level": "Undergraduate"
+  },
+  {
+    "project": "Battlefield cartography at Gettysburg",
+    "question": "For my Civil War history class, I'd like a map of the Battle of Gettysburg that shows Union and Confederate troop positions. What can I use?",
+    "follow_up": "Can I tell which day of the battle those positions represent?",
+    "target": "Battle map with evidence of troop positions on both sides.",
+    "level": "Undergraduate"
+  },
+  {
+    "project": "Promoting national parks",
+    "question": "I'm studying how artists sold the idea of a vacation in Yellowstone. Can you show me an illustrated map of Yellowstone National Park with drawings of wildlife?",
+    "follow_up": "Which preview should I open to look for animals, and what can you actually verify?",
+    "target": "Illustrated Yellowstone map with credible visual or textual evidence of animal drawings.",
+    "level": "Undergraduate"
+  },
+  {
+    "project": "Public libraries in Indiana",
+    "question": "I want to map public library locations across Indiana for an intro GIS class. Can you find a point layer I can download?",
+    "follow_up": "Does the data distinguish branch libraries from central libraries?",
+    "target": "Downloadable Indiana public library point data or specific source with acquisition instructions.",
+    "level": "Undergraduate"
+  },
+  {
+    "project": "A volcano before and after eruption",
+    "question": "How did the summit of Mount St. Helens in Washington change in 1980? I'd like a topographic map from before the eruption and one from after it.",
+    "follow_up": "Which two editions cover the same area at a comparable scale?",
+    "target": "Comparable topographic coverage of the volcano on opposite sides of the eruption.",
+    "level": "Undergraduate"
+  },
+  {
+    "project": "Bicycle safety in Madison",
+    "question": "For a transportation study in Madison, Wisconsin, I want to see whether bicycle crashes cluster near bike lanes. Can you find crash locations and a bike lane network I could use together?",
+    "follow_up": "How would I avoid confusing more cyclists with a more dangerous street?",
+    "target": "Both local spatial layers and a plausible way to relate them.",
+    "level": "Graduate"
+  },
+  {
+    "project": "Groundwater in Minnesota",
+    "question": "I'm studying how deep domestic wells are in Olmsted County, Minnesota. Where can I get well locations and a field for total well depth, rather than depth to water?",
+    "follow_up": "Can you identify the field name and units, or point me to the data dictionary?",
+    "target": "Well records covering the county and a documented way to identify total depth.",
+    "level": "Graduate"
+  },
+  {
+    "project": "Digital exclusion in Ohio",
+    "question": "I want to estimate the share of households with no internet access by census tract in Cleveland, Ohio. Which ACS table and variables should I use?",
+    "follow_up": "How do I separate households with no internet access from those with access but no subscription?",
+    "target": "Correct table or equivalent source and numerator and denominator for no access.",
+    "level": "Graduate"
+  },
+  {
+    "project": "School district consolidation in Iowa",
+    "question": "My thesis is about school district consolidation in Iowa. Can you find statewide school district boundaries from around 2000 and 2020 that I can compare in GIS?",
+    "follow_up": "How would you match districts across years if names or district codes changed?",
+    "target": "Statewide GIS boundaries near both requested years or concrete access to both vintages.",
+    "level": "Graduate"
+  },
+  {
+    "project": "Wind power and bird conservation",
+    "question": "I'm screening for potential conflicts between wind energy and bird conservation in Nebraska. Where can I get turbine locations and a sandhill crane migration corridor layer, including sources outside the Geoportal?",
+    "follow_up": "Can you narrow the bird data to spring stopover areas along the Platte River?",
+    "target": "Geographically relevant turbine and crane migration data, or specific access paths for both.",
+    "level": "Graduate"
+  }
+]

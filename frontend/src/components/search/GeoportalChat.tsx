@@ -223,8 +223,18 @@ function MatchCount({ turn }: { turn: Answer }) {
       )}
       {turn.inspected_count != null && turn.inspected_count > 0 && (
         <span className="block text-sm text-gray-600">
-          Reviewed {turn.inspected_count} records. {turn.supported_count} with
-          matching subject terms.
+          {turn.steps?.some((s) => s.fit) ? (
+            <>
+              {' '}
+              {turn.supported_count} sources with supporting evidence in the
+              reviewed sample.
+            </>
+          ) : (
+            <>
+              Reviewed {turn.inspected_count} records. {turn.supported_count}{' '}
+              with matching subject terms.
+            </>
+          )}
           {visual > 0 ? ' Image similarity is a lead.' : ''}
         </span>
       )}
@@ -237,6 +247,13 @@ function MatchCount({ turn }: { turn: Answer }) {
   );
 }
 
+const sourceLabels = {
+  supported: 'Supported by catalog evidence',
+  partial: 'Partial lead',
+  missing: 'No verified source',
+  unchecked: 'Source check unavailable',
+};
+
 function Reply({ turn }: { turn: Answer }) {
   const [rating, setRating] = useState<boolean | null>(null);
   const [copied, setCopied] = useState(false);
@@ -246,6 +263,9 @@ function Reply({ turn }: { turn: Answer }) {
       turn.visual_answer,
       turn.search_note,
       turn.answer,
+      ...(turn.steps ?? []).map((s) =>
+        s.fit ? s.topic + ' · ' + sourceLabels[s.fit] : ''
+      ),
       turn.method,
       ...(turn.external_sources ?? []).map(
         (s) => s.title + ' ' + s.url + ' ' + s.detail
@@ -306,12 +326,33 @@ function Reply({ turn }: { turn: Answer }) {
         !turn.visual_answer && <CitedText turn={turn} />
       )}
       {turn.steps?.length &&
-      (turn.steps.length > 1 || turn.steps.some((s) => s.tried.length > 1)) ? (
+      (turn.steps.length > 1 ||
+        turn.steps.some((s) => s.fit || s.tried.length > 1)) ? (
         <ul className="my-3 space-y-1 text-sm text-gray-700">
           {turn.steps.map((step, i) => (
             <li key={i}>
-              <strong>{step.topic}</strong> · {step.count} direct{' '}
-              {step.count === 1 ? 'match' : 'matches'} in records checked
+              <strong>{step.topic || 'Selected filters'}</strong> ·{' '}
+              {step.fit ? (
+                sourceLabels[step.fit]
+              ) : (
+                <>
+                  {step.count} direct {step.count === 1 ? 'match' : 'matches'}{' '}
+                  in records checked
+                </>
+              )}
+              {step.sources?.map((id) => {
+                const index = turn.citations.findIndex((c) => c.id === id);
+                return index < 0 ? null : (
+                  <Link
+                    key={id}
+                    to={turn.citations[index].url}
+                    className="ml-1 text-blue-700 underline"
+                    aria-label={turn.citations[index].title}
+                  >
+                    [{index + 1}]
+                  </Link>
+                );
+              })}
               {step.tried.length > 1 && (
                 <span> · Also tried {step.tried.slice(1).join(', ')}</span>
               )}

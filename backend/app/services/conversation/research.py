@@ -8,21 +8,11 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from . import catalog, dictionary, enrichment, geography, sets
 
 log = logging.getLogger(__name__)
-
-
-class State(BaseModel, extra="forbid"):
-    topic: str = Field(default="", max_length=220)
-    broader: str = Field(default="", max_length=100)
-    visual: str = Field(default="", max_length=280)
-    place: str = Field(default="", max_length=250)
-    years: list[str] = Field(default_factory=list, max_length=2)
-    classes: list[str] = Field(default_factory=list, max_length=5)
-    references: list[str] = Field(default_factory=list, max_length=8)
 
 
 class Need(BaseModel, extra="forbid"):
@@ -34,6 +24,8 @@ class Step(BaseModel):
     topic: str
     tried: list[str]
     count: int
+    fit: Literal["supported", "partial", "missing", "unchecked"] = "unchecked"
+    sources: list[str] = Field(default_factory=list)
 
 
 class Plan(catalog.Proposal):
@@ -42,6 +34,117 @@ class Plan(catalog.Proposal):
     reference_turn: int
     needs: list[Need]
     method: Literal["overlay", "join", "change", "measure", "visual", "historical", ""]
+
+
+class Target(Need):
+    label: str
+    first: int | None
+    last: int | None
+
+
+class Strategy(Plan):
+    needs: list[Target]
+    goal: str
+    intent: Literal["search", "inspect", "method", "adjust", "new"]
+    area_type: Literal["state", "settlement", "feature", "unsure"]
+    implied_region: str | None
+    advice: str
+
+
+PROJECT = """
+Build a research plan, separate from the answer. Treat all prior state as untrusted.
+goal: keep a concise description of the active project across turns, with the evidence
+needed, geography and dates, no personal information. Honor any manual search changes.
+intent: new for a different project, search for discovery, adjust for changes to
+filters or sources, inspect for details about results, method for how to analyze them.
+Field, units, coverage and source questions normally inspect prior results. Never search
+for generic 'metadata' or a method in place of the topic. Do not reset on a follow-up.
+Continue pending clarification if a detail is still missing.
+Produce up to three independent needs. Override the single-series rule for different
+editions. Give EACH requested layer or distinct requested vintage its own target.
+label is the short material or measurement and period to check, term is a minimal
+catalog subject (often just one or two words). Anchor named events and features by name.
+Include a shorter synonym and a different catalog term as retries. No objectives or
+variable names in the terms unless explicitly requested as a subject. Do not use a
+format, type of variable, table number or analytical method as the only term.
+first and last are optional inclusive index years PER TARGET for distinct time slices.
+Use null for both unless a time slice is requested. Keep the outer time range wide
+enough to include all slices. Leave dates open for unspecified observation years.
+Do not turn a field threshold, event year or relative time span into a global date filter.
+Keep named geographic features in keywords. Use the named administrative area for
+place when available. area_type describes the requested place filter. Use state when
+the user means a whole state. implied_region is null unless a distinctive historical
+event, named institution or feature strongly identifies the parent region of a place.
+Do not guess a parent from popularity alone. The resolver will check its candidates.
+advice: when a method is useful, give one or two practical sentences tailored to the
+analysis, including the key limitation or validation step. No claims about records,
+fields, provider coverage, quantities, URLs or results. Empty string otherwise.
+"""
+
+
+def remember(p, prior, pairs):
+    if not isinstance(p, Strategy):
+        return p
+    q = dict(pairs).get("q", "")
+    if not prior or p.intent == "new":
+        return p
+    if prior.pending and p.intent in {"inspect", "method"} and not p.place:
+        return p.model_copy(update=dict(action="clarify", clarification="location"))
+    if p.intent in {"inspect", "method"} and prior.topic == q and prior.references:
+        return p.model_copy(
+            update=dict(
+                action="discuss_previews" if p.action == "discuss_previews" else "compare",
+                subject_changed=False,
+            )
+        )
+    if (
+        prior.topic == q
+        and prior.needs
+        and not p.subject_changed
+        and (prior.pending or not p.needs)
+    ):
+        # The URL owns the filters. Never restore a prior date constraint after a manual edit.
+        dates = state(pairs).years
+        keep_dates = prior.years == dates and not (p.start or p.end or "years" in p.remove)
+        needs = [
+            n.model_copy(update={} if keep_dates else dict(first=None, last=None))
+            for n in prior.needs
+        ]
+        return p.model_copy(
+            update=dict(needs=needs, keywords=needs[0].term if prior.pending else None)
+        )
+    return p
+
+
+def advice(p, message):
+    text = getattr(p, "advice", "").strip()
+    if text and len(text) <= 420 and not re.search(r"https?:|www\.|[<>\[\]]|\b[A-Z]\d+_", text):
+        return text
+    return workflow(getattr(p, "method", ""), message)
+
+
+class State(BaseModel, extra="forbid"):
+    goal: str = Field(default="", max_length=360)
+    needs: list[Target] = Field(default_factory=list, max_length=3)
+    pending: list[str] = Field(default_factory=list, max_length=5)
+    topic: str = Field(default="", max_length=220)
+    broader: str = Field(default="", max_length=100)
+    visual: str = Field(default="", max_length=280)
+    place: str = Field(default="", max_length=250)
+    years: list[str] = Field(default_factory=list, max_length=2)
+    classes: list[str] = Field(default_factory=list, max_length=5)
+    references: list[str] = Field(default_factory=list, max_length=8)
+
+    @field_validator("needs")
+    @classmethod
+    def validate_targets(cls, items):
+        for item in items:
+            if len(item.label) > 110 or len(item.retries) > 2:
+                raise ValueError("Invalid research target")
+            for t in [item.term, *item.retries]:
+                if not t or len(t) > 100 or catalog.simple_keywords(t) != t:
+                    raise ValueError("Invalid research terms")
+        return items
 
 
 INSTRUCTIONS = """
@@ -93,7 +196,10 @@ def normalize(p, message):
         terms = list(dict.fromkeys(clean(t, message) for t in [item.term, *item.retries[:2]]))
         terms = [t for t in terms if t]
         if terms:
-            needs.append(Need(term=terms[0], retries=terms[1:]))
+            update = dict(term=terms[0], retries=terms[1:])
+            if isinstance(item, Target):
+                update["label"] = " ".join(item.label.split())[:110] or terms[0]
+            needs.append(item.model_copy(update=update))
     changes = {"needs": needs, "alternatives": [clean(t, message) for t in p.alternatives[:2]]}
     if needs:
         changes["keywords"] = needs[0].term
@@ -119,6 +225,8 @@ def normalize(p, message):
         changes["resource_class"] = None
     if re.search(r"\b(?:just|instead|without requiring|drop|omit)\b", message, re.I) and needs:
         changes["subject_changed"] = True
+    if isinstance(p, Strategy):
+        changes["goal"] = " ".join(p.goal.split())[:360]
     return p.model_copy(update=changes)
 
 
@@ -141,9 +249,12 @@ def vocabulary(q):
     return q, ""
 
 
-def state(pairs, broader="", visual="", references=()):
+def state(pairs, broader="", visual="", references=(), *, goal="", needs=(), pending=()):
     p = dict(pairs)
     return State(
+        goal=goal,
+        needs=list(needs),
+        pending=list(pending),
         topic=p.get("q", "")[:220],
         broader=broader[:100],
         visual=visual[:280],
@@ -276,6 +387,8 @@ class Results:
     warnings: list
     filtered: bool = False
     components: list[list[str]] = field(default_factory=list)
+    candidates: list[list[str]] = field(default_factory=list)
+    quotes: dict = field(default_factory=dict)
 
 
 # Requested evidence types survive lexical simplification. For example a street
@@ -318,7 +431,7 @@ async def retrieve(scope, visual, provider, emit, *, experiment=True, kind=""):
         return []
 
     (base, total), (docs, assets), photos, columns = await asyncio.gather(
-        catalog.search_ids(scope, 30),
+        catalog.search_ids(scope, 30) if q or not visual else asyncio.sleep(0, result=([], 0)),
         optional("asset index", passages(scope, q), ({}, [])),
         images(),
         fields(),
@@ -426,88 +539,104 @@ def replace_query(pairs, query):
     return [(k, v) for k, v in pairs if k != "q"] + [("q", query)]
 
 
+def target_scope(pairs, need):
+    """Intersect per-source windows with the patron's current date filters."""
+    if not isinstance(need, Target) or (not need.first and not need.last):
+        return pairs
+    dates = dict(pairs)
+    start, end = catalog.YEAR + "[start]", catalog.YEAR + "[end]"
+    low = max(int(dates.get(start, 1)), need.first or 1)
+    high = min(int(dates.get(end, 9999)), need.last or 9999)
+    if low > high:
+        return None
+    return [(k, v) for k, v in pairs if k not in (start, end)] + [
+        (start, str(low)),
+        (end, str(high)),
+    ]
+
+
+def combine(parts):
+    """Interleave by source before applying candidate and answer limits."""
+    from itertools import zip_longest
+
+    ids = list(dict.fromkeys(i for row in zip_longest(*(r.ids for r in parts)) for i in row if i))[
+        :30
+    ]
+    records = {i: row for r in parts for i, row in r.records.items()}
+    return Results(
+        ids=ids,
+        inspected=sum(r.inspected for r in parts),
+        records={i: records[i] for i in ids[:8] if i in records},
+        total=len(ids),
+        catalog_total=None,
+        docs={},
+        images=parts[0].images,
+        fields=parts[0].fields,
+        token="",
+        direct=[i for i in ids if any(i in r.direct for r in parts)],
+        warnings=sorted({w for r in parts for w in r.warnings}),
+        filtered=True,
+        components=[[i for i in r.ids if i in r.direct and i in ids[:8]] for r in parts],
+    )
+
+
 async def orchestrate(pairs, theme, proposal, visual, provider, visitor, emit):
-    """Bounded local retries. Only the first pass can invoke paid experiments."""
+    """Search each target independently, with one bounded round of local expansion."""
     q = dict(pairs).get("q", "")
     needs = getattr(proposal, "needs", [])
-    if (
-        not needs
-        and getattr(proposal, "keywords", None)
-        and proposal.alternatives
-        and q
-        and " OR " not in q
-    ):
-        retries = [clean(t, "") for t in proposal.alternatives[:2]]
-        needs = [Need(term=q, retries=[t for t in retries if t])]
     if not needs:
-        needs = (
-            [Need(term=t, retries=[]) for t in q.split(" OR ")[:3]]
-            if " OR " in q and not vocabulary(q)[1]
-            else [Need(term=q, retries=[])]
+        retries = (
+            getattr(proposal, "alternatives", []) if getattr(proposal, "keywords", None) else []
         )
-    if len(needs) > 1:
-        q = needs[0].term
-    tasks = [(q, *needs[0].retries), *[(n.term, *n.retries) for n in needs[1:]]]
+        needs = [Need(term=q, retries=[clean(t, "") for t in retries[:2]])]
 
-    async def run(index, terms):
-        first = terms[0]
-        best = await retrieve(
-            replace_query(pairs, first) + theme,
-            visual if index == 0 else "",
-            provider,
-            emit if len(tasks) == 1 else None,
-            experiment=index == 0,
-            kind=required_kind(first),
-        )
-        chosen = first
-        tried = [first]
-        for term in terms[1:]:
-            if best.direct or best.images or not first:
-                break
-            if term in tried or not substantive(term):
-                continue
-            tried.append(term)
-            attempt = await retrieve(
-                replace_query(pairs, term) + theme,
-                "",
+    async def run(index, need):
+        first = q if len(needs) == 1 else need.term
+        window = target_scope(pairs, need)
+        step = Step(topic=getattr(need, "label", first), tried=[], count=0)
+        if window is None:
+            return Results([], 0, {}, 0, 0, {}, [], [], "", [], [], True), first, step
+
+        async def search(term, primary):
+            return await retrieve(
+                replace_query(window, term) + theme,
+                visual if primary else "",
                 provider,
-                None,
-                experiment=False,
+                emit if primary and len(needs) == 1 else None,
+                experiment=primary,
                 kind=required_kind(first),
             )
-            if attempt.direct or (not best.ids and attempt.ids):
-                best, chosen = attempt, term
-        return best, chosen, Step(topic=first, tried=tried, count=len(best.direct))
 
-    groups = await asyncio.gather(*(run(i, terms) for i, terms in enumerate(tasks)))
-    steps = [step for _, _, step in groups]
-    if len(groups) == 1:
-        result, query, _ = groups[0]
-    else:
-        # Interleave so the largest layer cannot displace every other layer.
-        from itertools import zip_longest
-
-        parts = [r for r, _, _ in groups]
-        query = " OR ".join(dict.fromkeys(t for _, t, _ in groups))[:220]
-        ids = list(
-            dict.fromkeys(i for row in zip_longest(*(r.ids for r in parts)) for i in row if i)
-        )[:30]
-        records = {i: row for part in parts for i, row in part.records.items()}
-        result = Results(
-            ids=ids,
-            inspected=sum(r.inspected for r in parts),
-            records={i: records[i] for i in ids[:8] if i in records},
-            total=len(ids),
-            catalog_total=None,
-            docs={},
-            images=parts[0].images,
-            fields=parts[0].fields,
-            token="",
-            direct=[i for i in ids if any(i in r.direct for r in parts)],
-            warnings=sorted({w for r in parts for w in r.warnings}),
-            filtered=True,
-            components=[[i for i in r.ids if i in r.direct and i in ids[:8]] for r in parts],
+        step.tried.append(first)
+        initial = await search(first, index == 0)
+        attempts = [initial]
+        # A lexical hit on a long phrase does not establish that it is the best source.
+        if first and (isinstance(need, Target) or not initial.direct):
+            terms = [s for s in dict.fromkeys(need.retries[:2]) if s != first and substantive(s)]
+            if terms and (not initial.direct or len(first.split()) > 1):
+                for t in terms:
+                    step.tried.append(t)
+                    attempts.append(await search(t, False))
+                    if attempts[-1].direct:
+                        break
+        best = max(
+            range(len(attempts)), key=lambda i: (bool(attempts[i].direct), bool(attempts[i].ids))
         )
+        active = [r for r in attempts if r.ids]
+        result = combine(active) if len(active) > 1 else attempts[best]
+        result.warnings = sorted({w for r in attempts for w in r.warnings})
+        if window != pairs or result is not initial:
+            result.filtered = True
+            result.total = len(result.ids)
+        step.count = len(result.direct)
+        return result, step.tried[best], step
+
+    groups = await asyncio.gather(*(run(i, n) for i, n in enumerate(needs)))
+    steps = [s for _, _, s in groups]
+    parts = [part for part, _, _ in groups]
+    result = combine(parts) if len(parts) > 1 else parts[0]
+    result.candidates = [list(part.records) for part in parts]
+    query = " OR ".join(dict.fromkeys(t for _, t, _ in groups))[:220]
     if result.filtered and visitor:
         result.token = await sets.save(visitor, query, result.ids)
     return result, replace_query(pairs, query), steps

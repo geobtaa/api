@@ -172,14 +172,14 @@ The evidence index contributes lexical and MiniLM nearest-neighbor results.
 Optional CLIP and dictionary rankings join by parent ID through reciprocal rank
 fusion. Recheck public status, scope and source revision before use. Rerank up
 to 30 parents by subject terms, visual relevance, matching fields or pages,
-and title. Pass up to eight records to the answer model. Quotes must occur
+and title. Pass up to eight records to the source review. Quotes must occur
 in the cited field. A title and date can be shown directly if no summary
 survives. OCR is a tentative reading and visual similarity is a lead.
 Matching terms and valid quotes alone cannot establish every generated claim.
 
 `catalog_total` is the keyword count. `inspected_count` counts reviewed
-candidates and `supported_count` counts candidates with the search terms or
-eligible filter-only matches. `total_count` is the count for the linked search.
+candidates and `supported_count` counts unique records judged to support a
+target in the sample. `total_count` is the count for the linked search.
 When evidence adds parents outside the keyword results, `research_set`
 identifies a 30-minute shortlist. Redis stores IDs under a random visitor-
 and query-scoped key. Results, facets and H3 reapply filters to those IDs.
@@ -190,23 +190,51 @@ Partial retrieval is reported in `unavailable`.
 ### Planning research projects
 
 The planner separates the requested materials from the purpose of the research.
-It can propose up to three independently searched sources. Each has an initial
-term and at most two local retries. Retries preserve the same filters and theme.
+It can propose up to three independent targets. Separate layers and editions
+can have different targets. Each includes its own description, an initial term,
+up to two alternate terms and an optional time window. Each window intersects
+the active date filters. Disjoint windows produce no candidates. Retries keep
+the theme and other filters. Interleaving preserves candidates from a small
+result set alongside a large one.
 Only the first search can invoke the optional paid dictionary experiment.
 An explicit correction can drop words from a follow-up. A comparison can refer
 back through the six exchanges supplied by the client. The API checks access
 and search eligibility again before reading evidence.
 
+The client carries `goal`, `needs` and unresolved place choices in `research`
+alongside the current topic and references. The tab keeps this state with the
+conversation. It is a planning hint, never authorization. An explicit topic
+change starts a new plan. New URL filters override prior state. A follow-up
+request for methods or details can reopen the cited sources. An unresolved
+location can produce another clarification. Discovery without a query, visual
+request or meaningful filters must not search the entire catalog.
+
+The resolver considers administrative level and a parent region inferred
+from a distinctive feature or event. Only a unique match among gazetteer
+candidates can resolve that hint. The resolver ignores hints when an active
+area or explicit spatial relation takes precedence. Inferences can be wrong.
+Check the selected geography and edit the filter in Results.
+
 For named localities the API checks titles and spatial labels in addition to
 bounding boxes. State-level leads require a local coverage check. This heuristic
 can miss relevant records with sparse descriptions or abbreviated place names.
 Aerial photos and building footprints require evidence of the requested type.
-The planner interleaves results from independent searches, deduplicates IDs
-and uses a shortlist for combined or filtered results. Counts have distinct meanings.
+After retrieval, one separate structured model call reviews the project and
+candidate metadata for all targets, within the existing per-turn and daily
+limits. This is a second pass by the same provider. Each proposed match must
+reference the correct candidate group and supply an exact excerpt from a field
+other than OCR or the internal coverage note. Regional sources are limited to
+partial credit. Only accepted records go to the discovery summary. The
+shortlist can still contain candidates the reviewer did not select. Image
+suggestions are separate leads. The source review can overstate relevance or
+overlook candidates. In particular, a verbatim quote cannot prove that an old
+dataset is current or that two sources are comparable.
 
-- Each item in `steps` identifies the requested topic, the terms tried and the
-  number of direct term matches in the selected attempt. This number measures
-  subject evidence among reviewed records. A shorter retry may be less specific.
+- Each item in `steps` identifies the requested topic, tried terms and source IDs.
+  The `fit` value is `supported`, `partial`, `missing` or `unchecked`. Missing
+  means no qualifying evidence was verified in this sample. Unchecked means
+  review was unavailable. Only interpret `count` as the supported source count
+  when review completed. Outside sources are evaluated separately.
 - A combined shortlist has no single keyword total, so `catalog_total` is null.
   Its inspected count sums reviews across components. A record can appear in
   several reviews. The linked total counts unique records in the shortlist.
@@ -217,7 +245,7 @@ The separate `method` is a suggested workflow. It does not establish coverage,
 compatibility, observation dates or the presence of particular variables. Reviewed
 guides can appear alongside citations, including when live lookup is disabled.
 Only results returned by an adapter carry the retrieved label. Outside searches
-use controlled terms and recognized state names. Local names are checked against
+can run per unresolved target and use controlled terms and recognized state names. Local names are checked against
 returned titles on the server. No local place string is added to outbound queries.
 
 ### Local evidence build
@@ -285,10 +313,20 @@ experiment is independently gated by `CONVERSATION_DICTIONARY_ENABLED`.
 
 ### Research evaluation
 
-The ten student projects in `backend/tests/fixtures/research_projects_v3.json`
-each have a fixed follow-up. From the backend directory, the optional paid
-`python -m scripts.evaluate_research --projects /tmp/project-review` collects
-manual review packets in a new folder using the offline budget. Add
+Run `python -m pytest tests/services/test_research_planning.py` from the backend
+to exercise the planner, ambiguous geography, date intersections, context,
+evidence checks and optional lookups using synthetic cases without model calls.
+
+The three sets of student projects in `backend/tests/fixtures/research_projects_v*.json`
+have ten initial questions and ten fixed follow-ups apiece. The first development
+set is v3, the second evaluation is v4, and the most recent is v5. Future
+generalization tests should use unseen prompts frozen before implementation.
+The planner and reviewer never load these fixtures.
+
+From the backend directory the optional paid
+`python -m scripts.evaluate_research --projects /tmp/project-review --cohort all`
+collects all 30 projects in a new folder using the offline budget. Omit
+`--cohort` to keep the original ten-project run, or select v3, v4 or v5. Add
 `--allow-external` to include enabled agency adapters. The collector calls the
 service directly. To measure end-to-end latency, replay the same questions
 through the pilot streaming endpoint and time the final event.

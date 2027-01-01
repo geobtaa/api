@@ -254,7 +254,21 @@ async def supplement(reply, turn, emit):
             "checking",
             {"answer": reply.answer, "citations": [c.model_dump() for c in reply.citations]},
         )
-    hits = await lookup(reply.search_params)
+    # Do not require a single external record to contain every requested layer.
+    base = [(k, v) for k, v in reply.search_params if k != "q"]
+    queries = {}
+    for step in reply.steps:
+        if step.fit == "supported" and not guidance.OUTSIDE.search(turn.message):
+            continue
+        for term in step.tried:
+            scope = base + [("q", term)]
+            key = terms(scope)
+            if key[0]:
+                queries.setdefault(key, scope)
+                break
+    scopes = list(queries.values())[:3] or [reply.search_params]
+    groups = await asyncio.gather(*(lookup(scope) for scope in scopes))
+    hits = list({hit.url: hit for group in groups for hit in group}.values())[:5]
     if hits and reply.status in {"empty", "guidance"} and not reply.citations:
         reply.answer = "I found an outside source to check. " + hits[0].title + "."
         reply.suggestions = []
