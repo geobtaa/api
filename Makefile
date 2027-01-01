@@ -1971,3 +1971,20 @@ geomg-alpha-config: ## Validate both sibling configurations using dev2's existin
 	@test "$(KAMAL_DEST)" = dev2
 	@kamal config -d dev2 -c config/deploy.geomg-alpha.yml >/dev/null
 	@kamal config -d dev2 -c admin/config/deploy.alpha.yml >/dev/null
+
+# Explicit local workflows; import first, then build a fresh index with the same release.
+OVERTURE_RELEASE ?= 2026-10-21.0
+EXTENT_ARGS ?=
+.PHONY: overture-import extent-backfill extent-audit
+overture-import: ## Import a pinned Overture reference release into the local database
+	cd backend && PYTHONPATH=. python scripts/manage_extent.py import --release "$(OVERTURE_RELEASE)" $(EXTENT_ARGS)
+
+extent-backfill: ## Compute resumable resource extent enrichment locally
+	cd backend && PYTHONPATH=. python scripts/manage_extent.py backfill --release "$(OVERTURE_RELEASE)" $(EXTENT_ARGS)
+
+extent-audit: ## Audit extent classifications without changing database records
+	cd backend && PYTHONPATH=. python scripts/manage_extent.py audit --release "$(OVERTURE_RELEASE)" $(EXTENT_ARGS)
+
+.PHONY: extent-reindex
+extent-reindex: ## Build and validate a fresh local index with the pinned Overture release
+	cd backend && PYTHONPATH=. OVERTURE_RELEASE="$(OVERTURE_RELEASE)" ELASTICSEARCH_URL=http://localhost:9200 python scripts/reindex_atomic.py

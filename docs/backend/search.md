@@ -587,3 +587,11 @@ particular, a cold mixed page needs group counting and up to two retrievals;
 report cold and warm-stage measurements separately and assess them on the catalog.
 The results-page analytics properties include the matching metadata so partial
 match usage can be distinguished from strict searches, including cached responses.
+
+### Geographic extent
+
+The Overture-backed [Geographic extent facet](geographic_extent.md) distinguishes
+statewide, county-wide, regional, and broader extents. It supports OR selection
+within extent categories and refinement by matched state, without changing
+spatial ranking. The facet becomes available after a validated local import,
+backfill, and complete reindex.

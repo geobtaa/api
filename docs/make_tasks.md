@@ -363,3 +363,14 @@ uv sync --project backend --locked --extra dev --python 3.12
 uv run --project backend --extra dev --locked make lint-check
 uv run --project backend --extra dev --locked make test
 ```
+
+## Geographic extent (local)
+
+- `make overture-import`: stage and validate the pinned Overture reference release.
+- `make extent-audit`: read-only classification audit; use `EXTENT_ARGS='--report /tmp/extent.jsonl'`.
+- `make extent-backfill`: resumable enrichment, including resources without bounds.
+- `make extent-reindex`: build and validate a fresh local index with extent fields.
+
+`OVERTURE_RELEASE` defaults to `2026-10-21.0`; `EXTENT_ARGS` accepts `--after` and
+`--batch-size` for backfills/audits. Use the configured backend Python environment.
+See [Geographic extent](backend/geographic_extent.md) for semantics and provenance.

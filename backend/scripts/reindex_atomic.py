@@ -38,6 +38,12 @@ from app.elasticsearch.collection_context import (  # noqa: E402
     direct_member_ids,
 )
 from app.elasticsearch.mappings import INDEX_MAPPING  # noqa: E402
+from app.services.extent.service import (
+    extent_release,
+    prepare_index,
+    rebuild_release,
+    validate_index,
+)
 from db.database import database  # noqa: E402
 
 load_dotenv()
@@ -660,12 +666,17 @@ async def main() -> None:
         raise ValueError("REINDEX_ATOMIC_RETAIN_PREVIOUS must be >= 0")
 
     new_index = _build_versioned_index_name(base_alias)
+    extent_context = None
 
     try:
         overall_start = perf_counter()
         await database.connect()
         create_start = perf_counter()
+        requested_release = await rebuild_release(es, base_alias)
         await _create_versioned_index(new_index)
+        _, release = await prepare_index(es, new_index, requested_release)
+        extent_context = extent_release(release)
+        extent_context.__enter__()
         create_seconds = perf_counter() - create_start
 
         source_versions = await _source_versions()
@@ -698,7 +709,7 @@ async def main() -> None:
                     bulk_max_retries=bulk_max_retries,
                 )
                 stats.update(replay_stats)
-                if not allow_partial:
+                if not allow_partial or release:
                     if stats["errors"] > 0:
                         raise RuntimeError(
                             f"New index has indexing errors ({stats['errors']}); "
@@ -712,6 +723,7 @@ async def main() -> None:
                         )
 
                 if not stats["errors"] and stats["es_count"] == stats["db_total"]:
+                    await validate_index(es, new_index)
                     await advance_search_revision(es, new_index, ready=True)
 
                 old_alias_targets = await _current_alias_targets(base_alias)
@@ -766,6 +778,8 @@ async def main() -> None:
                 perf_counter() - overall_start,
             )
     finally:
+        if extent_context is not None:
+            extent_context.__exit__(None, None, None)
         try:
             await database.disconnect()
         except Exception:

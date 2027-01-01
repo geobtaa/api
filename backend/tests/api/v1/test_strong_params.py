@@ -173,7 +173,13 @@ class TestStrongParams:
 
         # Spatial facet parameters
         spatial_params = [param for param in SEARCH_ALLOWED_PARAMS if "geo_" in param]
-        assert len(spatial_params) == 3  # Should have geo_country, geo_region, geo_county
+        assert set(spatial_params) == {
+            "fq[geo_country][]",
+            "fq[geo_region][]",
+            "fq[geo_county][]",
+            "fq[geo_extent][]",
+            "fq[geo_extent_state][]",
+        }
 
     def test_gazetteer_params_minimal_but_complete(self):
         """Test that GAZETTEER_ALLOWED_PARAMS is minimal but covers essential functionality."""

@@ -1,6 +1,8 @@
 export const CONFIGURED_FACETS = [
   'year_histogram',
   'dct_spatial_sm',
+  'geo_extent',
+  'geo_extent_state',
   'time_period',
   'gbl_resourceClass_sm',
   'gbl_resourceType_sm',

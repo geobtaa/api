@@ -10,6 +10,7 @@ from db.migrations.create_fast_embeddings import create_fast_embeddings_table
 from db.migrations.create_gazetteer_tables import create_gazetteer_tables
 from db.migrations.create_item_allmaps_table import create_item_allmaps_table
 from db.migrations.create_resource_relationships import create_relationships_table
+from db.migrations.overture_extent import install_overture_extent
 from db.migrations.rename_ai_enrichments import rename_ai_enrichments_table
 from db.migrations.rename_all_item_tables import rename_all_item_tables
 from db.migrations.rename_document_id_to_item_id import rename_document_id_to_item_id
@@ -87,6 +88,7 @@ def run_migrations():
         # Initialize API rate limiting schema and tiers (idempotent)
         logger.info("Initializing API rate limiting schema and tiers...")
         init_api_rate_limiting()
+        install_overture_extent()
 
     except Exception as e:
         logger.error(f"Error running migrations: {str(e)}")
