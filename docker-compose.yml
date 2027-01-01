@@ -123,6 +123,9 @@ services:
       # React Router server-side loaders in dev (runs inside this container)
       - API_BASE_URL=http://api:8000/api/v1
       - ANALYTICS_BASE_URL=${ANALYTICS_BASE_URL:-http://localhost:${FRONTEND_PORT:-5173}}
+      - CONVERSATION_ENABLED=${CONVERSATION_ENABLED:-false}
+      - CONVERSATION_PILOT_TOKEN=${CONVERSATION_PILOT_TOKEN:-}
+      - CONVERSATION_INVITE_CODE=${CONVERSATION_INVITE_CODE:-}
       - BTAA_GEOSPATIAL_API_KEY=${BTAA_GEOSPATIAL_API_KEY:-}
       - NODE_ENV=development
     command: sh -lc "rm -rf node_modules/.vite 2>/dev/null; npm run dev -- --host 0.0.0.0 --port 3000"

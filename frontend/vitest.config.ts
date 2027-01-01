@@ -8,7 +8,7 @@ export default defineConfig({
   plugins: [react()],
   test: {
     globals: true,
-    exclude: [...configDefaults.exclude, 'browser-tests/**', '.viewer-browser-build/**'],
+    exclude: [...configDefaults.exclude, 'browser-tests/**', 'conversation-tests/**', '.viewer-browser-build/**'],
     // Bound expensive DOM/accessibility audits on shared development and CI CPUs.
     maxWorkers: 2,
     environment: 'happy-dom',

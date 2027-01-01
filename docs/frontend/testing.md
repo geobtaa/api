@@ -641,3 +641,21 @@ requests fail the suite. Failed CI runs retain Playwright traces and screenshots
 The browser CI job pins Ubuntu 24.04 to match Playwright 1.60 browser support;
 update the runner and Playwright together when upgrading this suite.
 See [the viewer integration](ogm-viewer.md) for dependency and upgrade policy.
+
+## Conversational search
+
+Run `npx playwright test -c playwright.conversation.config.ts` in `frontend/`
+to check the dedicated chat route, streamed records, result counts, filters, follow-ups,
+draft retention across catalog navigation, new chats, keyword search and
+accessibility with mocked responses.
+
+The feature is off by default. Without access, submitting a question
+continues to use ordinary search, including any active filters.
+The server checks CONVERSATION_ENABLED and CONVERSATION_PILOT_TOKEN.
+Outside local development, access also requires a valid invitation through
+the pilot form. The server reads CONVERSATION_INVITE_CODE and issues a
+signed, HTTP-only cookie. Keep credentials out of the browser bundle.
+
+The chat page needs the conversational search API for live requests.
+The tests use synthetic records and work without that API. The design
+was evaluated on written questions with model grading.

@@ -1,3 +1,4 @@
+import { canAsk } from './lib/conversation.server';
 import { publicImageUrl } from '../src/utils/publicImages';
 import {
   Links,
@@ -28,7 +29,7 @@ const isGoogleTagManagerEnabled =
 
 export async function loader({ request }: LoaderFunctionArgs) {
   const themeId = getThemeIdFromRequest(request);
-  return { themeId };
+  return { themeId, conversation: await canAsk(request) };
 }
 
 function RootDocument({
@@ -75,7 +76,7 @@ function RootDocument({
 }
 
 export default function Root() {
-  const { themeId } = useLoaderData<typeof loader>();
+  const { themeId, conversation } = useLoaderData<typeof loader>();
   const location = useLocation();
   const isStandaloneViewerRoute = ['/mirador', '/ogm-viewer'].includes(
     location.pathname
@@ -93,6 +94,7 @@ export default function Root() {
         ) : (
           <Providers
             initialThemeId={themeId}
+            conversation={conversation}
             turnstilePreview={turnstilePreview}
           >
             {isGoogleTagManagerEnabled &&

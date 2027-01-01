@@ -1,7 +1,10 @@
+import { useConversation } from '../context/ConversationContext';
+import { supportsConversation } from '../utils/conversation';
+import { MessageCircle } from 'lucide-react';
 import { PartialMatchNotice } from '../components/search/PartialMatchNotice';
 import React, { useEffect, useRef, useState } from 'react';
 import { Seo } from '../components/Seo';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { SearchResults } from '../components/SearchResults';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { SearchConstraints } from '../components/search/SearchConstraints';
@@ -498,9 +501,17 @@ function SearchContent({
     updateSearch({ advancedQuery: [] });
   };
 
-  // Extract spelling suggestions from meta
+  // Spelling suggestions apply to the visitor's own keywords, not generated terms.
+  const conversation = useConversation();
+  const lastSearch = conversation?.turns.at(-1)?.search_url;
+  const generatedQuery =
+    lastSearch &&
+    new URLSearchParams(lastSearch.split('?')[1]).get('q') ===
+      searchParams.get('q');
   const spellingSuggestions =
-    activeSearchResults?.meta?.spellingSuggestions || [];
+    conversation?.pending || generatedQuery
+      ? []
+      : activeSearchResults?.meta?.spellingSuggestions || [];
 
   useEffect(() => {
     if (activeIsLoading || !activeSearchResults) return;
@@ -644,6 +655,17 @@ function SearchContent({
           {query ? `Search results for ${query}` : 'Search'}
         </h1>
         <div className="w-full px-4 sm:px-6 lg:px-8 pt-2">
+          {conversation && supportsConversation(searchParams) && (
+            <Link
+              to={'/ask?' + searchParams}
+              className="mb-3 inline-flex items-center gap-2 rounded-full bg-brand px-4 py-2 text-sm font-medium text-white hover:underline"
+            >
+              <MessageCircle aria-hidden size={16} />
+              {conversation.turns.length || conversation.draft
+                ? 'Back to chat'
+                : 'Ask the Geoportal'}
+            </Link>
+          )}
           <PartialMatchNotice
             matching={activeSearchResults?.meta?.matching}
             totalCount={activeSearchResults?.meta?.totalCount ?? 0}

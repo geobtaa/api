@@ -1,3 +1,9 @@
+import { useConversation } from '../context/ConversationContext';
+import {
+  routeQuestion,
+  supportsConversation,
+  type SearchMode,
+} from '../utils/conversation';
 import React, { useState, useEffect, useRef } from 'react';
 import { clearGeoFilter } from '../utils/bbox';
 import { Search, Settings, X, MapPin } from 'lucide-react';
@@ -117,6 +123,12 @@ export function SearchField({
   const location = useLocation();
   const [searchParams] = useSearchParams();
 
+  const chat = useConversation();
+  const [mode, setMode] = useState<SearchMode>('auto');
+  const available =
+    chat && showAdvancedButton && supportsConversation(searchParams);
+  const asking = !!available && routeQuestion(query, mode, searchParams);
+
   // Placename autocomplete state
   const [selectedPlace, setSelectedPlace] = useState<GazetteerPlace | null>(
     null
@@ -169,7 +181,7 @@ export function SearchField({
   // Fetch keyword suggestions
   useEffect(() => {
     let isCurrent = true;
-    if (!query.trim()) {
+    if (asking || !query.trim()) {
       setSuggestions([]);
       return () => {
         isCurrent = false;
@@ -215,12 +227,12 @@ export function SearchField({
       isCurrent = false;
       clearTimeout(fetchSuggestionsDebounced);
     };
-  }, [query, isKeywordInputFocused]);
+  }, [query, isKeywordInputFocused, asking]);
 
   // Fetch placename suggestions
   useEffect(() => {
     let isCurrent = true;
-    if (!query.trim()) {
+    if (asking || !query.trim()) {
       setPlaceSuggestions([]);
       setIsLoadingPlaces(false);
       return () => {
@@ -261,7 +273,7 @@ export function SearchField({
       isCurrent = false;
       clearTimeout(fetchPlaceSuggestionsDebounced);
     };
-  }, [query, isKeywordInputFocused]);
+  }, [query, isKeywordInputFocused, asking]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -360,6 +372,13 @@ export function SearchField({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (asking && chat) {
+      chat.ask(query.trim());
+      setQuery('');
+      setShowSuggestions(false);
+      return;
+    }
+    chat?.reset();
     const newParams = buildSearchNavigationParams(query.trim());
     navigate(`/search?${newParams.toString()}`);
     setShowSuggestions(false);
@@ -457,6 +476,7 @@ export function SearchField({
     nextQuery: string,
     options?: { searchField?: string }
   ) => {
+    chat?.reset();
     const newParams = buildSearchNavigationParams(nextQuery, options);
     navigate(`/search?${newParams.toString()}`);
     setShowSuggestions(false);
@@ -499,7 +519,7 @@ export function SearchField({
       // Always handle Enter in keyword input: prevent native form submit (which can cause
       // full-page navigation to current URL and leave user on homepage). Either run
       // suggestion navigation or trigger our submit handler via requestSubmit().
-      if (selectedIndex >= 0) {
+      if (!asking && selectedIndex >= 0) {
         e.preventDefault();
         const selectedItem = keywordMenuItems[selectedIndex];
         if (selectedItem.kind === 'suggestion') {
@@ -570,22 +590,23 @@ export function SearchField({
     isLoadingPlaces && placeSuggestions.length === 0
       ? [{ kind: 'place_loading', id: 'place-loading' }]
       : [];
-  const keywordMenuItems: KeywordSuggestionItem[] = trimmedQuery
-    ? [
-        ...placeLoadingItems,
-        ...placeSuggestions.map((place) => ({
-          kind: 'place' as const,
-          id: `place-${place.id}`,
-          place,
-        })),
-        ...suggestions.map((suggestion) => ({
-          kind: 'suggestion' as const,
-          id: `suggestion-${suggestion.text}`,
-          suggestion,
-        })),
-        { kind: 'see_all' as const, id: 'see-all' },
-      ]
-    : [];
+  const keywordMenuItems: KeywordSuggestionItem[] =
+    !asking && trimmedQuery
+      ? [
+          ...placeLoadingItems,
+          ...placeSuggestions.map((place) => ({
+            kind: 'place' as const,
+            id: `place-${place.id}`,
+            place,
+          })),
+          ...suggestions.map((suggestion) => ({
+            kind: 'suggestion' as const,
+            id: `suggestion-${suggestion.text}`,
+            suggestion,
+          })),
+          { kind: 'see_all' as const, id: 'see-all' },
+        ]
+      : [];
 
   const getKeywordSuggestionGroup = (
     item: KeywordSuggestionItem
@@ -855,9 +876,9 @@ export function SearchField({
               <button
                 type="submit"
                 className="inline-flex items-center px-3 py-3 text-sm font-medium transition-colors hover:bg-brand/90 focus:outline-none focus:ring-2 focus:ring-white/70 focus:ring-inset sm:px-4"
-                aria-label="Submit search"
+                aria-label={asking ? 'Ask the Geoportal' : 'Submit search'}
               >
-                <span>Search</span>
+                <span>{asking ? 'Ask' : 'Search'}</span>
               </button>
 
               {showAdvancedButton && (
@@ -888,6 +909,27 @@ export function SearchField({
           </div>
         </div>
 
+        {available && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white">
+            <select
+              aria-label="Search mode"
+              value={mode}
+              onChange={(e) => setMode(e.target.value as SearchMode)}
+              className="rounded border border-white/40 bg-brand py-1 px-2 text-xs text-white"
+            >
+              <option value="auto">Auto</option>
+              <option value="keyword">Keywords only</option>
+              <option value="ask">Ask the Geoportal</option>
+            </select>
+            <span aria-live="polite">
+              {mode === 'keyword'
+                ? 'Keyword search only'
+                : asking
+                  ? 'Sends your question to OpenAI. Omit personal details.'
+                  : 'Questions use OpenAI. Omit personal details.'}
+            </span>
+          </div>
+        )}
         <span id="search-description" className="sr-only">
           Press Enter or click the search button to submit your search
         </span>

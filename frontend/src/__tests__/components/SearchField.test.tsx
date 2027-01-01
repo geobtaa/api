@@ -8,6 +8,7 @@ import {
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
+import { ConversationProvider } from '../../context/ConversationContext';
 import { SearchField } from '../../components/SearchField';
 
 const fetchNominatimSearchMock = vi.fn();
@@ -50,6 +51,39 @@ describe('SearchField', () => {
         dispatchEvent: vi.fn(),
       })),
     });
+  });
+
+  it('keeps questions and repeated filters in ordinary search with chat off', async () => {
+    const facet = 'include_filters[gbl_resourceClass_sm][]';
+    const params = new URLSearchParams([
+      [facet, 'Maps'],
+      [facet, 'Datasets'],
+      ['page', '3'],
+    ]);
+    render(
+      <MemoryRouter initialEntries={['/search?' + params]}>
+        <ConversationProvider enabled={false}>
+          <SearchField showAdvancedButton />
+          <LocationProbe />
+        </ConversationProvider>
+      </MemoryRouter>
+    );
+    const question = 'Where are the ferry routes?';
+    const input = screen.getByRole('searchbox', { name: 'Search input' });
+    fireEvent.change(input, { target: { value: question } });
+    expect(screen.queryByLabelText('Search mode')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Submit search' }));
+    const location = screen.getByTestId('location-probe');
+    params.delete('page');
+    params.set('q', question);
+    await waitFor(() =>
+      expect(location).toHaveAttribute('data-search', '?' + params)
+    );
+    expect(location).toHaveAttribute('data-pathname', '/search');
+    expect(fetch).not.toHaveBeenCalledWith(
+      '/search/conversation',
+      expect.anything()
+    );
   });
 
   it('applies only a bbox filter when selecting a place suggestion', async () => {
