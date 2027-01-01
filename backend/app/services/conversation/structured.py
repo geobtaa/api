@@ -151,7 +151,7 @@ def assemble(passages, output):
     return facts + validated(passages, output)
 
 
-async def cached_extract(model, rid, passages):
+async def cached_extract(model, rid, passages, *, read_only=False):
     # No query, target, visitor or fit decision is stored. Changed public text,
     # including a changed dictionary definition, creates a different key.
     name = key(rid, passages)
@@ -162,6 +162,8 @@ async def cached_extract(model, rid, passages):
             return Extraction.model_validate_json(raw)
     except Exception as exc:
         logger.warning("Evidence cache read unavailable: %s", type(exc).__name__)
+    if read_only:
+        return Extraction(facts=[])
     output = await extract(model, passages)
     accepted = validated(passages, output)
     if accepted or not output.facts:

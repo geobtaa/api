@@ -39,6 +39,8 @@ it('limits selection to five and retries a failed turn with the same constraints
           steps: [
             {
               topic: 'roads',
+              indispensable: ['Roadway counts'],
+              accepted_alternatives: ['Volume estimates'],
               tried: ['roads'],
               count: 1,
               fit: 'supported',
@@ -164,6 +166,8 @@ it('limits selection to five and retries a failed turn with the same constraints
   expect(checks).toHaveTextContent('Useful for · traffic');
   expect(checks).toHaveTextContent('Compare traffic by route.');
   expect(checks).toHaveTextContent('Rechecked');
+  expect(screen.getByText(/Roadway counts/)).toBeInTheDocument();
+  expect(screen.getByText(/Volume estimates/)).toBeInTheDocument();
   fireEvent.click(screen.getByText('Catalog evidence (1)'));
   expect(checks).toHaveTextContent('Measured daily traffic.');
   expect(checks).toHaveTextContent('dct_description_sm');

@@ -305,6 +305,9 @@ function RecordChecks({ checks }: { checks: Checks }) {
                 : 'Wording corrected from excerpt'}
             </span>
           )}
+          {check.fit === 'supported' && check.use && (
+            <p className="mt-1">{check.use}</p>
+          )}
           {check.fit === 'partial' && check.use && (
             <div className="mt-1">
               <p>
@@ -478,6 +481,18 @@ function Reply({ turn }: { turn: Answer }) {
                   <summary className="cursor-pointer text-blue-700">
                     How I searched
                   </summary>
+                  {!!step.indispensable?.length && (
+                    <p>
+                      <strong>Required evidence</strong> ·{' '}
+                      {step.indispensable.join(' · ')}
+                    </p>
+                  )}
+                  {!!step.accepted_alternatives?.length && (
+                    <p>
+                      <strong>Possible alternatives</strong> ·{' '}
+                      {step.accepted_alternatives.join(' · ')}
+                    </p>
+                  )}
                   {step.time_role && step.time_role !== 'unspecified' && (
                     <p>
                       Dates refer to{' '}

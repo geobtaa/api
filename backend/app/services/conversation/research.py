@@ -91,6 +91,8 @@ class RecordAssessment(BaseModel):
 
 
 class Step(BaseModel):
+    indispensable: list[str] = Field(default_factory=list)
+    accepted_alternatives: list[str] = Field(default_factory=list)
     assessments: list[RecordAssessment] = Field(default_factory=list)
     gaps: list[str] = Field(default_factory=list)
     probes: list[Probe] = Field(default_factory=list)

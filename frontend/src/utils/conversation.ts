@@ -83,6 +83,8 @@ export interface Answer {
     tried: string[];
     time_role?: string;
     gaps?: string[];
+    indispensable?: string[];
+    accepted_alternatives?: string[];
     assessments?: Array<{
       id: string;
       title: string;

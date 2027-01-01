@@ -1072,14 +1072,20 @@ def verified_evidence(step):
 
 
 async def assess(provider, goal, scope, steps, result):
-    if os.getenv("CONVERSATION_STRUCTURED_EVIDENCE") == "true":
-        from . import structured
+    hybrid_enabled = os.getenv("CONVERSATION_HYBRID_EVIDENCE") == "true"
+    if hybrid_enabled or os.getenv("CONVERSATION_STRUCTURED_EVIDENCE") == "true":
+        if hybrid_enabled:
+            from . import hybrid
 
-        by_record = await structured.review(provider, steps, result)
+            by_record = await hybrid.review(provider, goal, steps, result)
+        else:
+            from . import structured
+
+            by_record = await structured.review(provider, steps, result)
         apply_reviews(steps, result, by_record)
         if len(steps) < 2:
             return None
-        # Evidence selection and compatibility warnings must be repeatable.
+        # The individual source decisions do not prove cross-source compatibility.
         return Audit(
             combination="unverified" if all(s.sources for s in steps) else "incomplete",
             verify=["place", "vintage"],

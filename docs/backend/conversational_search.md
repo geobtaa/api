@@ -334,6 +334,60 @@ and measurement constraints affect the decision. Regional leads remain
 partial. Multi-source compatibility remains unverified until checked.
 Planning and answer generation still use the provider.
 
+### Hybrid evidence experiment
+
+Enable `CONVERSATION_HYBRID_EVIDENCE=true` alongside research mode to try
+the hybrid reviewer. This opt-in switch takes precedence over structured
+selection. It leaves retrieval, source visibility and the eight-record limit
+unchanged.
+
+1. A separate planning call extracts indispensable phrases, explicitly
+   permitted alternatives, geometry and required attributes before seeing
+   records. The server checks phrases against the question and target.
+   Dates, time roles, area and filters come from the frozen search plan.
+   Missing or duplicate entries fall back to the original target. The
+   structured hints appear under **How I searched**.
+2. Each record uses the structured experiment's content-keyed cache.
+   Only facts validated against the current packet reach the reviewer.
+   If the packet is new or Redis is unavailable, the reviewer receives
+   the native numbered metadata passages without extracted tags. No
+   extra live extraction call is made on a miss.
+3. A clear date or state conflict excludes that target locally. Missing
+   coverage, unverified time bounds, restricted access or a required
+   geometry or field that could not be confirmed limit an otherwise
+   acceptable record to partial. Only remaining targets go to the
+   record-level model. It evaluates contribution and suitability in the
+   original research context. Source IDs are assigned by the server.
+4. Each accepted decision needs a specific phrase copied from an eligible
+   passage and a plain-text explanation of its use. The server validates
+   the span and format. It cannot prove the proposed use is sound.
+   Invalid contributions count as unchecked under `invalid_passage`.
+   At most two spare general calls can revisit malformed outcomes while
+   reserving one call for the answer. If that reserve prevents requirement
+   extraction, the original target is used. All calls respect the shared
+   budget. Compatibility remains unverified for multi-source results.
+
+### Replaying hybrid reviews
+
+Run from the backend with the original numbered case files, two independent
+structured captures in `extractions/a` and `extractions/b`, and corresponding
+hybrid captures in `reviews/a` and `reviews/b`. Each review file has the same
+name as its case file. The trace binds each saved model response to a digest
+of the instructions, input, schema name and options. Do not include credentials
+in review captures.
+
+```sh
+python -m scripts.benchmark_hybrid /tmp/cases /tmp/extractions /tmp/reviews /tmp/judgments.json /tmp/hybrid-scores.json
+```
+
+The offline command verifies the calls, rebuilds all eligibility decisions
+and fails on a missing response, changed input, stale extraction or a result
+that differs from the original capture. It uses the same project coverage,
+selection overlap, decision agreement and relevance metrics as the paired
+review benchmark. Two independent runs vary both requirements and
+suitability judgments as well as the underlying evidence extraction.
+The replay does not measure the separate effects of those changes.
+
 ### Default per-need review
 
 After retrieval, the service sends each eligible record in its own structured
