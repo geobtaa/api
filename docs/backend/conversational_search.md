@@ -263,7 +263,9 @@ choose a numbered passage belonging to its own candidate group. The server
 recovers the field, record and verbatim excerpt from that number. OCR and
 internal coverage notes cannot be selected. For a search with recorded probes
 and specific subject terms, at least one must occur in the title, subject
-headings or chosen excerpt after excluding the area, dates and generic words.
+headings, alternative titles or chosen excerpt after excluding the area,
+dates and generic words. A partial lead supported only by the excerpt must
+also cover all significant words in the initial multiword material search.
 This check can miss synonyms and cannot validate a measurement by itself.
 Regional sources are limited to
 partial credit. Only accepted records go to the discovery summary. The

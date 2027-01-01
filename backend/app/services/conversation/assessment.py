@@ -211,7 +211,7 @@ CONTEXT = topic_terms(
 )
 
 
-def topic_match(step, row, quote):
+def topic_match(step, row, quote, *, partial=False):
     """Require a subject signal beyond geography, dates and format for both fit levels."""
     area = step.probes[0].area if step.probes else ""
     query = step.topic + " " + (step.tried[0] if step.tried else "")
@@ -219,12 +219,32 @@ def topic_match(step, row, quote):
     specific = {word for word in specific if not word.isdecimal()}
     if not specific:
         return True
-    text = " ".join([row.get("dct_title_s", ""), row.get("dct_subject_sm", ""), quote])
-    evidence = topic_terms(text)
-    if specific & evidence:
+    heading = " ".join(
+        row.get(k, "") for k in ("dct_title_s", "dct_subject_sm", "dct_alternative_sm")
+    )
+    heading_terms = topic_terms(heading)
+    # A description can mention an incidental subject. When it is the only
+    # support for a partial lead, require the original material as a whole.
+    evidence = topic_terms(quote)
+    if partial and step.tried:
+        material = (
+            topic_terms(step.tried[0])
+            - topic_terms(area)
+            - topic_terms(
+                "public layer data dataset downloadable download format GIS spatial historical"
+            )
+        )
+        material = {w for w in material if not w.isdecimal()}
+        if (
+            len(material) > 1
+            and not material & specific & heading_terms
+            and not material <= evidence
+        ):
+            return False
+    if specific & (heading_terms | evidence):
         return True
     # A compound noun can also be cataloged as two adjacent words.
-    words = re.findall(r"\w+", text.lower())
+    words = re.findall(r"\w+", (heading + " " + quote).lower())
     return any((a + b).rstrip("s") in specific for a, b in zip(words, words[1:], strict=False))
 
 
@@ -247,7 +267,11 @@ def accepted(review, records, candidates, steps=()):
             continue
         gap = getattr(item, "limitation", "none")
         fit = "partial" if "coverage_note" in row or gap != "none" else item.fit
-        if steps and steps[index].probes and not topic_match(steps[index], row, quote):
+        if (
+            steps
+            and steps[index].probes
+            and not topic_match(steps[index], row, quote, partial=fit == "partial")
+        ):
             continue
         group = found.setdefault(index, {})
         if len(group) < 2:

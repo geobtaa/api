@@ -852,3 +852,17 @@ async def test_missing_encoder_keeps_the_lexical_ranking(monkeypatch):
     pool = research.Results(list(rows), 2, rows, 2, None, {}, [], [], "", [], [])
     ids, _ = await selection.rank([pool], target("Quarries"), None)
     assert ids == ["b", "a"]
+
+
+def test_incidental_reference_does_not_establish_a_partial_material_match():
+    step = research.Step(
+        topic="Historic harbor shipping manifests",
+        tried=["shipping manifests", "shipping"],
+        count=0,
+    )
+    row = {"dct_title_s": "Harbor administration"}
+    assert not assessment.topic_match(step, row, "Fees for shipping cargo.", partial=True)
+    assert assessment.topic_match(step, row, "Includes shipping manifests from 1930.", partial=True)
+    assert assessment.topic_match(
+        step, {"dct_title_s": "Shipping records"}, "Partial coverage.", partial=True
+    )
