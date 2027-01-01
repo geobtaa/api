@@ -435,6 +435,7 @@ class Results:
     components: list[list[str]] = field(default_factory=list)
     candidates: list[list[str]] = field(default_factory=list)
     quotes: dict = field(default_factory=dict)
+    semantic_ids: list[str] = field(default_factory=list)
 
 
 # Requested evidence types survive lexical simplification. For example a street

@@ -78,6 +78,7 @@ def live_row(project, reply):
         retrieved=trace["retrieved"] if trace else [],
         reviewed=trace["reviewed"] if trace else [],
         selected=trace["selected"] if trace else [],
+        semantic_ids=trace.get("semantic_ids", []) if trace else [],
         presented=list(
             dict.fromkeys(
                 row["id"] for group in ("citations", "visual_matches") for row in reply[group]

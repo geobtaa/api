@@ -19,9 +19,13 @@ from app.services.conversation.provider import Provider
 CASES = json.loads((Path(__file__).parents[1] / "tests/fixtures/research_v2.json").read_text())
 
 
+ORIGINAL = ("v3", "v4", "v5", "v6", "v7")
+COHORTS = (*ORIGINAL, "v8")
+
+
 def project_prompts(cohort):
     root = Path(__file__).parents[1] / "tests/fixtures"
-    versions = ["v3", "v4", "v5", "v6", "v7"] if cohort == "all" else [cohort]
+    versions = {"original50": ORIGINAL, "all": COHORTS}.get(cohort, (cohort,))
     prompts = []
     for version in versions:
         cases = json.loads((root / f"research_projects_{version}.json").read_text())
@@ -147,6 +151,12 @@ async def collect(folder, *, projects=False, allow_external=False, cohort="v3"):
             )
     if rankings:
         (folder / "rankings.json").write_text(json.dumps(rankings, indent=2))
+        if cohort == "all":
+            # The frozen judgment pool predates the sixth cohort.
+            original = project_prompts("original50")
+            (folder / "rankings-original50.json").write_text(
+                json.dumps(rankings[: len(original)], indent=2)
+            )
 
 
 def dcg(grades):
@@ -291,6 +301,9 @@ def read_projects(path):
     else:
         manifest = json.loads((path / "manifest.json").read_text())
         cases = project_prompts(manifest["cohort"])
+        if manifest["cohort"] == "all" and signature(cases) != manifest["signature"]:
+            # The previous collector used "all" for v3 through v7. Require the exact digest.
+            cases = project_prompts("original50")
         if signature(cases) != manifest["signature"]:
             raise ValueError("Fixture changed since collection")
         rows = []
@@ -333,7 +346,7 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--cohort",
-        choices=["v3", "v4", "v5", "v6", "v7", "all"],
+        choices=[*COHORTS, "original50", "all"],
         help="Choose a project set. Defaults to the original v3 set.",
     )
     args = parser.parse_args()

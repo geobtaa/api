@@ -261,12 +261,33 @@ candidate metadata for all targets, within the existing per-turn and daily
 limits. This is a second pass by the same provider. Each proposed match must
 choose a numbered passage belonging to its own candidate group. The server
 recovers the field, record and verbatim excerpt from that number. OCR and
-internal coverage notes cannot be selected. For a search with recorded probes
-and specific subject terms, at least one must occur in the title, subject
-headings, alternative titles or chosen excerpt after excluding the area,
-dates and generic words. A partial lead supported only by the excerpt must
-also cover all significant words in the initial multiword material search.
-This check can miss synonyms and cannot validate a measurement by itself.
+internal coverage notes cannot be selected.
+
+For a search with recorded probes, the default subject check looks for
+specific terms in the title, subject headings, alternative titles or chosen
+excerpt. It excludes the area, dates and generic words. If only the excerpt
+supports a partial lead, the significant words in a multiword material
+request must be present.
+
+When the local encoder is configured, the reviewer also sees up to three
+suggested passage numbers per target. The server compares a cleaned initial
+term with up to 12 eligible excerpts per record and selects at most one per
+record with cosine similarity of at least 0.40. The reviewer still sees every
+eligible passage. It distinguishes literal matches, equivalent terminology,
+usable components and incidental references. Incidental references are
+discarded and components can earn at most partial credit.
+
+When the wording check fails, the reviewer can identify two different phrases
+for the same concept or a component. The service verifies one phrase against
+the need or original search term and the other against the cited passage.
+Broadened search terms cannot establish this connection. Both phrases must
+contain distinctive subject words after removing geography and generic terms.
+A normalized vector dot product of at least 0.55 corroborates the correspondence.
+Both thresholds are pilot heuristics. Similar concepts can still represent
+different measurements. No extra remote call is required. Missing local
+vectors leave the ordinary wording check in place. Neither route changes
+candidate eligibility, source quotation checks or regional limitations.
+
 Regional sources are limited to
 partial credit. Only accepted records go to the discovery summary. The
 shortlist can still contain candidates the reviewer did not select. Image
@@ -415,9 +436,10 @@ Run `python -m pytest tests/services/test_research_planning.py` from the backend
 to exercise the planner, ambiguous geography, date intersections, context,
 evidence checks and optional lookups using synthetic cases without model calls.
 
-The five sets of student projects in `backend/tests/fixtures/research_projects_v*.json`
+The six sets of student projects in `backend/tests/fixtures/research_projects_v*.json`
 have ten initial questions and ten fixed follow-ups apiece. The first development
-set is v3, followed by v4, v5, v6 and v7. Future
+set is v3, followed by v4 through v8. The ten v8 pairs were frozen before
+the terminology changes. Future
 generalization tests should use unseen prompts frozen before implementation.
 The planner and reviewer never load these fixtures.
 
@@ -458,8 +480,14 @@ paired gains and losses identify where useful evidence disappeared.
 For the separate paid project evaluation below, set
 `CONVERSATION_EVALUATION_ENABLED=true` only in the local evaluation process
 and use the full cohort. This adds eligible ID lists to the reply and writes
-`rankings.json` for the opening questions. Score it with the same command.
-It includes IDs retained by the reviewer and IDs shown as citations or image
+`rankings.json` for all opening questions. With `--cohort all`, score the
+additional `rankings-original50.json` file against the fixed 50-project
+benchmark. The ten new projects have no frozen relevance judgments.
+The optional `semantic_ids` list identifies records retained only through
+phrase corroboration when replaying the same reviewer choices through
+the wording check. This comparison cannot measure the effect of changing
+the prompt or highlighting passages. Rankings also include IDs retained
+by the reviewer and IDs shown as citations or image
 leads. An image can appear independently of text review. A displayed ID
 does not establish that the generated answer is accurate. Use the separate
 answer rubric below. Leave tracing off in normal use.
@@ -468,8 +496,12 @@ answer rubric below. Leave tracing off in normal use.
 
 From the backend directory the optional paid
 `python -m scripts.evaluate_research --projects /tmp/project-review --cohort all`
-collects all 50 projects in a new folder using the offline budget. Omit
-`--cohort` to keep the original ten-project run, or select v3, v4, v5, v6 or v7. Add
+collects all 60 projects in a new folder using the offline budget. Omit
+`--cohort` to keep the original ten-project run. Select one version from v3
+through v8 or use `--cohort original50` for the previous five sets. Score the
+original 50 and v8 separately to distinguish paired changes from performance
+on new prompts. The scorer recognizes earlier full-cohort manifests by their
+exact prompt digest. Add
 `--allow-external` to include enabled agency adapters. The collector calls the
 service directly. To measure end-to-end latency, replay the same questions
 through the pilot streaming endpoint and time the final event.

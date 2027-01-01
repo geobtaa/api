@@ -85,6 +85,7 @@ class RetrievalTrace(BaseModel):
     retrieved: list[str]
     reviewed: list[str]
     selected: list[str]
+    semantic_ids: list[str] = Field(default_factory=list)
 
 
 class Reply(BaseModel):
@@ -705,7 +706,10 @@ async def respond(
         )
         if os.getenv("CONVERSATION_EVALUATION_ENABLED") == "true":
             trace = RetrievalTrace(
-                retrieved=result.ids, reviewed=reviewed, selected=list(result.records)
+                retrieved=result.ids,
+                reviewed=reviewed,
+                selected=list(result.records),
+                semantic_ids=result.semantic_ids,
             )
         checks = assessment.compatibility(steps, review, getattr(proposal, "method", ""))
         if areas or len(steps) > 1 or research.required_kind(turn.message) or result.inspected:

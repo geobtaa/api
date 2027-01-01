@@ -1,12 +1,14 @@
 """Check each requested source against retrieved evidence before drafting an answer."""
 
+import asyncio
 import logging
+import os
 import re
 from typing import Literal
 
 from pydantic import BaseModel
 
-from . import inspection
+from . import enrichment, inspection
 from .provider import BudgetExceeded
 
 logger = logging.getLogger(__name__)
@@ -40,11 +42,19 @@ Limitation = Literal[
 ]
 
 
+class Terminology(BaseModel, extra="forbid"):
+    relation: Literal["literal", "equivalent", "component", "incidental"]
+    requested: str
+    catalog_term: str
+
+
 class Evidence(Finding):
     limitation: Limitation
+    terminology: Terminology | None = None
 
 
 class Pick(BaseModel, extra="forbid"):
+    terminology: Terminology
     target: int
     passage: int
     fit: Literal["supported", "partial"]
@@ -100,7 +110,7 @@ def resolve(selection, passages):
         return selection
     findings = []
     for item in selection.findings[:6]:
-        if item.passage not in passages:
+        if item.passage not in passages or item.terminology.relation == "incidental":
             continue
         number, field, quote = passages[item.passage]
         findings.append(
@@ -109,7 +119,8 @@ def resolve(selection, passages):
                 record=number,
                 field=field,
                 quote=quote,
-                fit=item.fit,
+                fit="partial" if item.terminology.relation == "component" else item.fit,
+                terminology=item.terminology,
                 limitation=item.limitation,
             )
         )
@@ -172,6 +183,23 @@ similar name, catalog year, preview or overlapping bounding box alone is insuffi
 Use partial only for a usable lead on the specific material with a remaining limitation.
 Reject unrelated, conflicting or merely contextual records. If a target has no lead,
 omit it. Each record contains [passage number, field, verbatim text] triples.
+Compare the actual material supplied, independently of keyword overlap. Consider
+alternate technical names, abbreviations, older vocabulary, and field definitions.
+A different term can name the same thing. A related process, proxy, broader category,
+incidental mention, or shared study area does not establish equivalence.
+For each finding classify terminology.relation. Use literal for the same wording,
+equivalent for the same concept expressed differently, component for a usable part
+of the requested material, incidental for context alone (omit such findings).
+Copy the shortest complete subject phrase verbatim from this target's need or
+original term into requested. Copy the corresponding phrase from the chosen
+passage verbatim into catalog_term. Include the object or measure, omit place names,
+generic formats and dates. Use empty strings for literal matches. Do not infer a
+variable from topic similarity. Preserve all temporal, spatial and access limits.
+For each target, inspect suggested_passages for alternate vocabulary. These are
+unverified reading aids, never support by themselves. Check the full record for
+conflicts and consider other passages even when no suggestion is provided.
+Inspect every eligible candidate. Prefer the most direct source and include a
+second distinct useful source when it adds evidence, especially across periods.
 Choose the passage NUMBER that best proves the subject, beyond location and format.
 This is not the record number.
 Evaluate each requested source independently before checking the combination.
@@ -248,10 +276,116 @@ def topic_match(step, row, quote, *, partial=False):
     return any((a + b).rstrip("s") in specific for a, b in zip(words, words[1:], strict=False))
 
 
-def accepted(review, records, candidates, steps=()):
+def phrase_terms(phrase, area):
+    if not 2 <= len(phrase) <= 100:
+        return set()
+    return {t for t in topic_terms(phrase) - CONTEXT - topic_terms(area) if not t.isdecimal()}
+
+
+def anchored(phrase, text):
+    return bool(re.search(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", text, re.I))
+
+
+def subject_pair(item, step):
+    """Only compare phrases copied from the same target and its chosen excerpt."""
+    terms = getattr(item, "terminology", None)
+    if not terms or terms.relation not in {"equivalent", "component"}:
+        return None
+    request = terms.requested.strip()
+    supplied = terms.catalog_term.strip()
+    area = step.probes[0].area if step.probes else ""
+    left = phrase_terms(request, area)
+    right = phrase_terms(supplied, area)
+    if not left or not right or left <= right or right <= left:
+        return None
+    if not any(anchored(request, t) for t in [step.topic, *step.tried[:1]]):
+        return None
+    if not anchored(supplied, item.quote):
+        return None
+
+    # Strip common place and format tokens before scoring. Preserve word order.
+    def focus(text, tokens):
+        return " ".join(w for w in re.findall(r"\w+", text.lower()) if topic_terms(w) & tokens)
+
+    pair = focus(request, left), focus(supplied, right)
+    return pair if all(pair) else None
+
+
+# Cosine is a corroborating signal. The reviewer still has to explicitly
+# identify a correspondence and both phrases have to exist in the evidence.
+MIN_SIMILARITY = 0.55
+
+
+def cosine(a, b):
+    return sum(x * y for x, y in zip(a, b, strict=True))
+
+
+def suggest(targets, passages, steps):
+    """Surface likely paraphrases without changing eligibility or hiding other evidence."""
+    excerpts = {}
+    counts = {}
+    for number, (rid, field, text) in passages.items():
+        if field not in {
+            "dct_title_s",
+            "dct_alternative_sm",
+            "dct_description_sm",
+            "description · passage",
+            "dct_subject_sm",
+            "gbl_resourceType_sm",
+        } and not field.startswith(("field ·", "document ·")):
+            continue
+        if counts.get(rid, 0) >= 12:
+            continue
+        counts[rid] = counts.get(rid, 0) + 1
+        excerpts[number] = (rid, text[:240])
+    if not excerpts:
+        return
+    topics = []
+    for step in steps:
+        area = step.probes[0].area if step.probes else ""
+        subject = step.tried[0] if step.tried else step.topic
+        terms = phrase_terms(subject, area)
+        topics.append(" ".join(w for w in subject.split() if topic_terms(w) & terms))
+    texts = list(dict.fromkeys([t for t in topics if t] + [t for _, t in excerpts.values()]))
+    index = dict(zip(texts, enrichment.vectors(texts), strict=True))
+    for target, topic in zip(targets, topics, strict=True):
+        if not topic:
+            continue
+        best = {}
+        for number, (rid, text) in excerpts.items():
+            if rid not in target["candidates"]:
+                continue
+            score = cosine(index[topic], index[text])
+            if score >= 0.4 and (rid not in best or score > best[rid][0]):
+                best[rid] = (score, number)
+        target["suggested_passages"] = [n for _, n in sorted(best.values(), reverse=True)[:3]]
+
+
+async def corroborate(review, steps):
+    if not os.getenv("CONVERSATION_MODEL_DIR"):
+        return set()
+    pairs = {}
+    for i, item in enumerate(review.findings[:6]):
+        if 1 <= item.target <= len(steps):
+            pair = subject_pair(item, steps[item.target - 1])
+            if pair:
+                pairs[i] = pair
+    if not pairs:
+        return set()
+    try:
+        texts = list(dict.fromkeys(t for pair in pairs.values() for t in pair))
+        vectors = await asyncio.to_thread(enrichment.vectors, texts)
+        index = dict(zip(texts, vectors, strict=True))
+        return {i for i, (a, b) in pairs.items() if cosine(index[a], index[b]) >= MIN_SIMILARITY}
+    except Exception as exc:
+        logger.warning("Terminology verification unavailable: %s", type(exc).__name__)
+        return set()
+
+
+def accepted(review, records, candidates, steps=(), verified=()):
     ids = list(records)
     found = {}
-    for item in review.findings[:6]:
+    for position, item in enumerate(review.findings[:6]):
         if not (1 <= item.target <= len(candidates) and 1 <= item.record <= len(ids)):
             continue
         index = item.target - 1
@@ -270,6 +404,7 @@ def accepted(review, records, candidates, steps=()):
         if (
             steps
             and steps[index].probes
+            and position not in verified
             and not topic_match(steps[index], row, quote, partial=fit == "partial")
         ):
             continue
@@ -290,6 +425,7 @@ async def assess(provider, goal, scope, steps, result):
         dict(
             target=i + 1,
             need=s.topic,
+            original_term=s.tried[0] if s.tried else "",
             time_role=s.time_role,
             candidates=[j + 1 for j, rid in enumerate(records) if rid in candidates[i]],
         )
@@ -297,6 +433,11 @@ async def assess(provider, goal, scope, steps, result):
     ]
     try:
         data, passages = packet(records)
+        if os.getenv("CONVERSATION_MODEL_DIR"):
+            try:
+                await asyncio.to_thread(suggest, targets, passages, steps)
+            except Exception as exc:
+                logger.warning("Passage suggestions unavailable: %s", type(exc).__name__)
         review = await provider.generate(
             VERIFY,
             {
@@ -309,7 +450,16 @@ async def assess(provider, goal, scope, steps, result):
             Selection,
         )
         review = resolve(review, passages)
-        found = accepted(review, records, candidates, steps)
+        verified = await corroborate(review, steps)
+        found = accepted(review, records, candidates, steps, verified)
+        if verified:
+            lexical = accepted(review, records, candidates, steps)
+            previously = {rid for group in lexical.values() for rid in group}
+            result.semantic_ids = [
+                rid
+                for rid in records
+                if rid not in previously and any(rid in g for g in found.values())
+            ]
     except BudgetExceeded:
         raise
     except Exception as exc:

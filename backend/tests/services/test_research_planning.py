@@ -665,7 +665,13 @@ def test_passage_selection_is_bound_to_source_and_target():
     assert data[1]["passages"][-1] == (3, "dct_description_sm", "Contours every ten meters.")
 
     def pick(target, passage):
-        return assessment.Pick(target=target, passage=passage, limitation="none", fit="supported")
+        return assessment.Pick(
+            target=target,
+            passage=passage,
+            limitation="none",
+            fit="supported",
+            terminology=assessment.Terminology(relation="literal", requested="", catalog_term=""),
+        )
 
     picked = assessment.Selection(
         findings=[pick(1, 3), pick(2, 3), pick(1, 0), pick(2, 10)],
@@ -866,3 +872,154 @@ def test_incidental_reference_does_not_establish_a_partial_material_match():
     assert assessment.topic_match(
         step, {"dct_title_s": "Shipping records"}, "Partial coverage.", partial=True
     )
+
+
+def test_new_cohort_has_ten_distinct_pairs_outside_frozen_retrieval_benchmark():
+    from scripts.benchmark_retrieval import read
+    from scripts.evaluate_research import project_prompts
+
+    originals = project_prompts("original50")
+    unseen = project_prompts("v8")
+    assert project_prompts("all") == originals + unseen
+    assert len(unseen) == 10 and len(originals) == 50
+    assert {c["question"] for c in originals}.isdisjoint(c["question"] for c in unseen)
+    assert [c["project"] for c in originals] == [r["project"] for r in read("research_replay")]
+
+
+def synonym_step():
+    return research.Step(
+        topic="Seaport motor vehicle collisions",
+        tried=["motor vehicle collisions", "transportation"],
+        count=0,
+        probes=[
+            research.Probe(
+                operation="initial",
+                term="motor vehicle collisions",
+                hits=4,
+                candidates=2,
+                area="Seaport",
+                years=[],
+                filters=[],
+            )
+        ],
+    )
+
+
+def synonym_pick(**changes):
+    terms = dict(
+        requested="motor vehicle collisions", catalog_term="car crashes", relation="equivalent"
+    )
+    return assessment.Pick(
+        target=1,
+        passage=1,
+        fit="supported",
+        limitation="none",
+        terminology=assessment.Terminology(**{**terms, **changes}),
+    )
+
+
+def synonym_review(**changes):
+    return assessment.Selection(
+        findings=[synonym_pick(**changes)], combination="alternatives", verify=[]
+    )
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        dict(requested="vehicle collision"),
+        dict(requested="transportation"),
+        dict(requested="Seaport"),
+        dict(catalog_term="automobile wrecks"),
+        dict(catalog_term="port"),
+        dict(relation="literal"),
+    ],
+)
+def test_equivalence_requires_two_grounded_subjects(changes):
+    review = assessment.resolve(
+        synonym_review(**changes), {1: (1, "dct_title_s", "Car crashes in Seaport")}
+    )
+    assert assessment.subject_pair(review.findings[0], synonym_step()) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("score", "expected"), [(0.83, True), (0.24, False)])
+async def test_terminology_check_changes_only_subject_gate(monkeypatch, score, expected):
+    monkeypatch.setenv("CONVERSATION_MODEL_DIR", "local")
+
+    def vectors(texts):
+        assert texts == ["motor vehicle collisions", "car crashes"]
+        return [[1, 0], [score, (1 - score**2) ** 0.5]]
+
+    monkeypatch.setattr(assessment.enrichment, "vectors", vectors)
+    rows = {"r": {"dct_title_s": "Car crashes in Seaport"}}
+    steps = [synonym_step()]
+    review = assessment.resolve(synonym_review(), assessment.packet(rows)[1])
+    verified = await assessment.corroborate(review, steps)
+    assert not assessment.accepted(review, rows, [["r"]], steps)
+    assert bool(assessment.accepted(review, rows, [["r"]], steps, verified)) == expected
+    assert not assessment.accepted(review, rows, [[]], steps, verified)
+    rows["r"]["dct_title_s"] = "A different title"
+    assert not assessment.accepted(review, rows, [["r"]], steps, verified)
+
+
+@pytest.mark.asyncio
+async def test_semantic_evidence_still_respects_coverage_and_preserves_quote(monkeypatch):
+    monkeypatch.setenv("CONVERSATION_MODEL_DIR", "local")
+    monkeypatch.setattr(assessment.enrichment, "vectors", lambda texts: [[1.0, 0.0] for t in texts])
+    rows = {
+        "r": {
+            "dct_title_s": "Car crashes reported annually",
+            "coverage_note": "Regional lead only.",
+        }
+    }
+    result = research.Results(["r"], 1, rows, 1, 1, {}, [], [], "", [], [])
+    steps = [synonym_step()]
+    model = provider.Provider()
+    model.generate = AsyncMock(return_value=synonym_review())
+    await assessment.assess(model, "Can I study collisions?", research.State(), steps, result)
+    assert result.semantic_ids == ["r"]
+    assert steps[0].fit == "partial" and steps[0].gaps == ["place"]
+    assert result.quotes["r"] == ("dct_title_s", "Car crashes reported annually")
+    assert model.generate.await_args.args[1]["targets"][0]["suggested_passages"] == [1]
+    assert model.generate.await_count == 1
+
+
+def test_component_cannot_supply_full_support_and_incidental_match_is_excluded():
+    passages = {1: (1, "dct_title_s", "Car crashes in Seaport")}
+    assert not assessment.resolve(synonym_review(relation="incidental"), passages).findings
+    component = assessment.resolve(synonym_review(relation="component"), passages)
+    assert component.findings[0].fit == "partial"
+
+
+def test_passage_suggestions_are_target_scoped_and_diverse(monkeypatch):
+    monkeypatch.setattr(assessment.enrichment, "vectors", lambda texts: [[1.0, 0.0] for t in texts])
+    records = {
+        str(i): dict(dct_title_s=f"Result {i}", dct_description_sm="Second passage.")
+        for i in range(6)
+    }
+    targets = [dict(candidates=[1, 2]), dict(candidates=[4, 5, 6])]
+    assessment.suggest(targets, assessment.packet(records)[1], [synonym_step(), synonym_step()])
+    assert set(targets[0]["suggested_passages"]) == {1, 3}
+    assert set(targets[1]["suggested_passages"]) == {7, 9, 11}
+
+
+@pytest.mark.asyncio
+async def test_semantic_outage_keeps_literal_evidence(monkeypatch):
+    monkeypatch.setenv("CONVERSATION_MODEL_DIR", "local")
+
+    def missing(texts):
+        raise OSError
+
+    monkeypatch.setattr(assessment.enrichment, "vectors", missing)
+    rows = {
+        "a": {"dct_title_s": "Car crashes in Seaport"},
+        "b": {"dct_title_s": "Motor vehicle collisions"},
+    }
+    result = research.Results(list(rows), 2, rows, 2, 2, {}, [], [], "", [], [])
+    review = synonym_review()
+    review.findings.append(synonym_pick(relation="literal").model_copy(update={"passage": 2}))
+    model = provider.Provider()
+    model.generate = AsyncMock(return_value=review)
+    await assessment.assess(model, "Show me collisions", research.State(), [synonym_step()], result)
+    assert list(result.records) == ["b"] and not result.semantic_ids
