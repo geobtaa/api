@@ -20,7 +20,7 @@ CASES = json.loads((Path(__file__).parents[1] / "tests/fixtures/research_v2.json
 
 def project_prompts(cohort):
     root = Path(__file__).parents[1] / "tests/fixtures"
-    versions = ["v3", "v4", "v5", "v6"] if cohort == "all" else [cohort]
+    versions = ["v3", "v4", "v5", "v6", "v7"] if cohort == "all" else [cohort]
     prompts = []
     for version in versions:
         cases = json.loads((root / f"research_projects_{version}.json").read_text())
@@ -106,6 +106,7 @@ async def collect(folder, *, projects=False, allow_external=False, cohort="v3"):
                     failure_stage=None,
                     status=answer.status,
                     method=answer.method,
+                    compatibility=answer.compatibility,
                     steps=[s.model_dump() for s in answer.steps],
                     sources=[s.model_dump() for s in answer.external_sources],
                     note=answer.search_note,
@@ -214,6 +215,10 @@ def summarize_projects(rows, baseline=()):
     seconds = []
     probes = []
     followups = Counter()
+    checks = 0
+    questions = 0
+    cited_again = 0
+    cited_first = 0
     for p in rows:
         grade = p["grade"]
         if (
@@ -236,6 +241,12 @@ def summarize_projects(rows, baseline=()):
         if (a["question"], b["question"]) != identity(p):
             raise ValueError("Turn mismatch")
         followups[b["status"]] += 1
+        questions += int(b["status"] == "clarify" or b.get("answer", "").rstrip().endswith("?"))
+        first_ids = {r["id"] for r in a.get("citations", [])}
+        if first_ids:
+            cited_first += 1
+            cited_again += int(any(c["id"] in first_ids for c in b.get("citations", [])))
+        checks += int(bool(a.get("compatibility")))
         for turn in (a, b):
             costs.append(turn["usage"]["cost_nanodollars"])
             seconds.append(turn["events"]["final"])
@@ -250,6 +261,10 @@ def summarize_projects(rows, baseline=()):
         paired=dict(changes),
         gaps=dict(stages),
         follow_up_status=dict(followups),
+        follow_up_questions=questions,
+        first_answers_with_checks=checks,
+        first_answers_with_citations=cited_first,
+        follow_ups_reusing_citations=cited_again,
         turns=len(costs),
         usd=sum(costs) / 1e9,
         median_seconds=statistics.median(seconds),
@@ -308,7 +323,7 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--cohort",
-        choices=["v3", "v4", "v5", "v6", "all"],
+        choices=["v3", "v4", "v5", "v6", "v7", "all"],
         help="Choose a project set. Defaults to the original v3 set.",
     )
     args = parser.parse_args()

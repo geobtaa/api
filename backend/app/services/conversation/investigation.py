@@ -284,7 +284,7 @@ async def investigate(pairs, theme, p, visual, provider, visitor, emit):
                 visual if primary else "",
                 provider,
                 emit if primary else None,
-                experiment=primary,
+                experiment=primary and not (visual and getattr(provider, "calls", 0) >= 2),
                 kind=research.required_kind(n.term),
             )
         if not p.relation:

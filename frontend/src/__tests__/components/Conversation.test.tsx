@@ -69,6 +69,9 @@ it('limits selection to five and retries a failed turn with the same constraints
             { topic: 'parks', tried: ['parks'], count: 0, fit: 'missing' },
             { topic: 'bikeways', tried: ['bikeways', 'bike paths'], count: 0 },
           ],
+          compatibility: [
+            'Check that the polygons use the same boundary definition.',
+          ],
           method: 'Align both layers first.',
           status: 'answered',
           citations: [],
@@ -115,6 +118,11 @@ it('limits selection to five and retries a failed turn with the same constraints
     screen.getByText(/transport · Delaware — 290 catalog hits, 10 shortlisted/)
   ).toBeInTheDocument();
   expect(screen.getByText(/Also tried bike paths/)).toBeInTheDocument();
+  expect(
+    screen.getByRole('region', { name: 'Using these sources together' })
+  ).toHaveTextContent(
+    'Check that the polygons use the same boundary definition.'
+  );
   expect(screen.getByText(/Align both layers first/)).toBeInTheDocument();
   expect(api.mock.calls[0][1].body).toBe(api.mock.calls[1][1].body);
   expect(JSON.parse(api.mock.calls[0][1].body)).toMatchObject({

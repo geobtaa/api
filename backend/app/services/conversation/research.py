@@ -40,6 +40,7 @@ class Probe(BaseModel):
 
 
 class Step(BaseModel):
+    gaps: list[str] = Field(default_factory=list)
     probes: list[Probe] = Field(default_factory=list)
     time_role: TimeRole = "unspecified"
     topic: str

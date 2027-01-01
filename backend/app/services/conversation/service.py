@@ -10,7 +10,7 @@ from urllib.parse import quote, urlencode
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from . import assessment, catalog, geography, guidance, investigation, research, sets
+from . import assessment, catalog, geography, guidance, inspection, investigation, research, sets
 from . import previews as catalog_previews
 from .provider import Provider, Usage
 from .research import State
@@ -82,6 +82,7 @@ class VisualMatch(BaseModel):
 
 
 class Reply(BaseModel):
+    compatibility: list[str] = Field(default_factory=list)
     steps: list[research.Step] = Field(default_factory=list)
     method: str = ""
     research: State | None = None
@@ -238,6 +239,8 @@ def cited(summary: Summary, records: dict) -> tuple[str, list[Citation]]:
                 re.findall(r"\d+", " ".join(record.values()))
             ):
                 continue
+        if isinstance(claim, GroundedClaim) and claim.field.startswith("ocr ·"):
+            continue
         if claim.record_id in seen or "://" in claim.statement or "[" in claim.statement:
             continue
         seen.add(claim.record_id)
@@ -368,6 +371,7 @@ async def respond(
     time_role = prior.time_role if prior else "unspecified"
     method = ""
     result = None
+    review = None
     broader = ""
     total_count = None
     related_url = None
@@ -382,17 +386,22 @@ async def respond(
     selected = turn.selected_ids
 
     discuss = False
+    continuation = None
+    checks = []
 
     def reply(status, answer, **kwargs):
         token = result.token if result else ""
-        if current_set and (status in {"guidance", "clarify"} or selected or discuss):
+        if current_set and (
+            status in {"guidance", "clarify"} or selected or discuss or continuation
+        ):
             token = current_set
         params = pairs + ([("research_set", token)] if token else [])
         refs = [c.id for c in kwargs.get("citations", [])] + [v.id for v in visual_matches]
-        if enhanced and not refs and status in {"guidance", "clarify"} and prior:
+        if enhanced and not refs and (status in {"guidance", "clarify"} or continuation) and prior:
             refs = prior.references
         return Reply(
             steps=steps,
+            compatibility=checks,
             method=method if status != "clarify" else "",
             research=research.state(
                 pairs,
@@ -448,6 +457,17 @@ async def respond(
         return reply("guidance", answer, external_sources=destinations)
 
     outside_requested = guidance.OUTSIDE.search(turn.message)
+    if (
+        prior
+        and outside_requested
+        and not re.search(
+            r"\b(?:search|look|sources?|geo\s*portal|catalog|elsewhere|"
+            r"where else|external|other sites?)\b",
+            turn.message,
+            re.I,
+        )
+    ):
+        outside_requested = None
     if outside_requested and (
         not enhanced
         or (pairs and len(turn.message.split()) <= 12 and not re.search(r"\d{4}", turn.message))
@@ -465,7 +485,36 @@ async def respond(
     visual_enabled = os.getenv("CONVERSATION_VISUAL_ENABLED") == "true"
     previous = turn.history[-1] if turn.history else None
     feature = ""
-    if not selected:
+    if (
+        prior
+        and not selected
+        and not pending
+        and not outside_requested
+        and not catalog.confirmation(turn.message, pairs)
+    ):
+        route = await provider.generate(inspection.ROUTE, context, inspection.Continuation)
+        if route.action != "search":
+            previous, selected = inspection.resolve(turn.history, route)
+            continuation = route
+            if route.action == "method":
+                method = inspection.advice(route.method)
+            if previous and previous.visual_ids and visual_enabled and route.action == "visual":
+                discuss = True
+                selected = []
+            elif not selected:
+                if route.positions:
+                    return reply(
+                        "results",
+                        "Which cited title should I check?",
+                    )
+                if method:
+                    answer, method = method, ""
+                    return reply("results", answer)
+                return reply(
+                    "results",
+                    "There’s no cited record to check yet. I can search for one.",
+                )
+    if not selected and not discuss:
         proposal = catalog.confirmation(turn.message, pairs) if previous else None
         if proposal is None:
             if enhanced:
@@ -635,9 +684,12 @@ async def respond(
             pairs, theme, proposal, visual_query, provider, visitor, emit
         )
         scope = pairs + theme
-        await assessment.assess(
+        if await inspection.expand(result.records, goal + " " + turn.message) is False:
+            result.warnings.append("record details")
+        review = await assessment.assess(
             provider, goal or turn.message, research.state(pairs), steps, result
         )
+        checks = assessment.compatibility(steps, review, getattr(proposal, "method", ""))
         if areas or len(steps) > 1 or research.required_kind(turn.message) or result.inspected:
             broader = ""
         if any("coverage_note" in row for row in result.records.values()):
@@ -663,8 +715,11 @@ async def respond(
     else:
         records = await catalog.evidence(ids) if ids else {}
     if enhanced and selected and records:
+        focus = continuation.focus[:160] if continuation else feature or turn.message
+        if await inspection.expand(records, focus + " " + turn.message, selected=True) is False:
+            note = "I could only check the short catalog descriptions."
         try:
-            docs, _ = await research.passages(scope, feature or dict(pairs).get("q", ""), ids)
+            docs, _ = await research.passages(scope, focus, list(records))
             research.attach(records, docs)
         except Exception:
             logger.warning("Could not recheck selected passages")
@@ -779,10 +834,16 @@ async def respond(
             logger.warning("Catalog previews unavailable: %s", type(exc).__name__)
     try:
         summary = await provider.generate(
-            ANSWER
+            inspection.READ
+            if enhanced and selected
+            else ANSWER
             + (
                 """
-Address the current question within the project. A partial source needs an explicit
+Address the current question within the project.
+Consider the compatibility checks. State why the available records can or cannot be
+used together. Avoid claiming a pair is complete unless the relationship is documented.
+Use the individual quotes and record IDs, never cite a recommendation or limitation as fact.
+A partial source needs an explicit
 limitation. Only attribute evidence to the source IDs listed for that target. Do not
 imply that missing materials were found. When a question asks for an attribute, do
 not substitute a different measure or field. Answer the research question directly.
@@ -807,6 +868,11 @@ Do not assert claims about the requested subject from a related topic.
                 "message": turn.message,
                 "records": records,
                 "project": goal,
+                "compatibility_checks": checks,
+                "source_relationship": getattr(review, "combination", "")
+                if enhanced and result
+                else "",
+                "focus": continuation.focus[:160] if continuation else "",
                 "searches": [step.model_dump(exclude={"probes"}) for step in steps],
                 "unverified_leads": [rid for rid in records if result and rid not in result.direct],
                 "thumbnail_ids": list(thumbnails),
@@ -833,6 +899,20 @@ Do not assert claims about the requested subject from a related topic.
         ):
             visual_answer = lead
         text, citations = cited(summary, records)
+        if enhanced and result and not related_url:
+            # A candidate accepted only as a lead must stay visibly qualified.
+            text = "\n".join(
+                (
+                    "Partial lead — "
+                    if c.id not in result.direct and "partial" not in line.lower()
+                    else ""
+                )
+                + line
+                for c, line in zip(citations, text.splitlines(), strict=True)
+            )
+        if not citations and continuation and method:
+            answer, method = method, ""
+            return reply("results", answer)
         if enhanced or not visual_matches:
             for citation in citations:
                 citation.preview = thumbnails.get(citation.id)

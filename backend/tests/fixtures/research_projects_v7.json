@@ -1,0 +1,72 @@
+[
+  {
+    "project": "The Mississippi at the Twin Cities",
+    "question": "I'm writing a local history essay about the falls that powered flour milling. Can I see a nineteenth-century Minneapolis map showing St. Anthony Falls and the mills?",
+    "follow_up": "Can you tell whether that map labels individual mill owners?",
+    "target": "A period map tied to the falls and milling or a specific mill-district sheet to inspect.",
+    "level": "Undergraduate"
+  },
+  {
+    "project": "The Black Death in historical atlases",
+    "question": "For medieval history, I'm looking for a historical atlas map showing the spread of the Black Death across Europe in the 1300s. A modern reconstruction is fine.",
+    "follow_up": "Does the legend show the date the disease reached each area?",
+    "target": "A map or atlas plate explicitly depicting the epidemic's progression, potentially published later.",
+    "level": "Undergraduate"
+  },
+  {
+    "project": "The American Civil Rights movement",
+    "question": "For an exhibit on segregation, I need a 1930s residential security map of Detroit. Is there one I can use?",
+    "follow_up": "Does it come with the original area descriptions, or only the map?",
+    "target": "Detroit-specific historical grading map or verified direct access to that map.",
+    "level": "Undergraduate"
+  },
+  {
+    "project": "Camping in Michigan",
+    "question": "For a recreation geography class I'd like to put Michigan state park campgrounds on a map. Where can I get their locations?",
+    "follow_up": "Can I tell which sites have electricity from those data?",
+    "target": "Spatial campground inventory covering Michigan state parks or a specific way to obtain the locations.",
+    "level": "Undergraduate"
+  },
+  {
+    "project": "Road trips on Route 66",
+    "question": "I'm comparing the design of tourism brochures. Can you find an illustrated road map of Arizona from the 1950s featuring Route 66?",
+    "follow_up": "Which of these is best for studying advertising, and why?",
+    "target": "An Arizona highway or tourism map from the decade with route or pictorial evidence.",
+    "level": "Undergraduate"
+  },
+  {
+    "project": "Riparian forest in Vermont",
+    "question": "For a watershed study in Vermont, I need stream centerlines and land cover that separates forests from agriculture. What could I use to estimate forest cover within 100 meters of streams?",
+    "follow_up": "Should I use a 100 meter buffer directly on these layers, or do I have to reproject them?",
+    "target": "Two relevant layers or specific national products covering the state with a workable classification.",
+    "level": "Graduate"
+  },
+  {
+    "project": "Comparing air monitoring coverage",
+    "question": "I'm comparing where ground-level ozone is monitored in Wisconsin and Illinois. Where can I get station coordinates and observation dates from a single monitoring program?",
+    "follow_up": "How could I identify stations active in both 2018 and 2023?",
+    "target": "A consistent station inventory with parameter, geography and date information across both states.",
+    "level": "Graduate"
+  },
+  {
+    "project": "Historical segregation in Chicago",
+    "question": "My thesis compares residential segregation in Chicago in 1940 and 1970. I need neighborhood-scale population counts by race and matching census tract boundaries. Where should I begin?",
+    "follow_up": "Can I compare the tract identifiers directly across these decades?",
+    "target": "Concrete source for both historical tract populations and geographies with relevant dates.",
+    "level": "Graduate"
+  },
+  {
+    "project": "Irrigation and groundwater depletion",
+    "question": "I'm investigating irrigation on the Texas High Plains. Can I get irrigated cropland and groundwater-level change data for the Ogallala aquifer since 2000?",
+    "follow_up": "Which layers represent measurements and which are modeled estimates?",
+    "target": "Geographically relevant irrigation and aquifer water-level sources with compatible periods.",
+    "level": "Graduate"
+  },
+  {
+    "project": "Detecting tidal marsh loss",
+    "question": "I'm studying tidal marsh loss on the Maryland side of Chesapeake Bay. Could you find comparable land-cover maps from the early 1990s and about 2020?",
+    "follow_up": "Do they use the same wetlands classes and pixel size?",
+    "target": "Two appropriate coastal land-cover editions or a documented series covering both periods.",
+    "level": "Graduate"
+  }
+]

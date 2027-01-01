@@ -281,6 +281,48 @@ Only results returned by an adapter carry the retrieved label. Outside searches
 can run per unresolved target and use controlled terms and recognized state names. Local names are checked against
 returned titles on the server. No local place string is added to outbound queries.
 
+### Inspecting sources and answering follow-ups
+
+With research mode enabled, the API separates a new search from a request
+to inspect a cited resource, discuss a preview or explain an analysis method.
+A short structured routing call uses the current question and conversation
+state. Explicit selections, pending place clarification and requests to check
+a zero-result search use their existing paths. The model can refer to numbered
+citations within one exchange. Its references are resolved locally against
+the browser-supplied history. Current theme filters, the current search or the
+visitor-bound shortlist, and publication checks still apply. An unavailable
+selection cannot be replaced by another record from the conversation.
+
+Before the independent source review, the service reads up to eight candidates
+in more detail. For selected records it considers up to five. Allowed fields
+include descriptions, alternate titles, attribution, resource type, dates,
+rights and licenses. A long description contributes the opening and a contiguous
+passage chosen by word overlap. The size per description passage is 1,400
+characters for discovery and 3,600 for inspection. For public-access records
+only, the service checks the first 512 defined dictionary entries in ID order,
+selecting up to two relevant definitions per discovery candidate or six per
+inspected record. This is local text matching, separate from optional remote
+embedding retrieval. Only selected public field names and definition excerpts
+are used, excluding staff notes. This additional lookup has a three-second
+limit. On failure the short catalog descriptions remain available.
+
+Each reviewed step can carry `gaps`, short codes for unresolved evidence needs.
+A reported limitation caps a finding at partial even when the quote is valid.
+The review considers whether the records are interchangeable, incomplete,
+in conflict, unverified or sufficiently documented for the task. The
+`compatibility` array contains up to four locally worded checks shown under
+**Using these sources together**. These describe the local record evidence.
+Outside referrals are attached later and may provide additional options.
+There is no downloaded-data join or spatial overlay in this check. A metadata
+match does not prove that fields, geometry, vintage or units are compatible.
+
+A follow-up asking for method advice can receive conditional guidance even
+without usable catalog records. Source claims still require a verbatim excerpt
+from a current record. OCR text alone is excluded. When a visual search and
+a new search plan follow a routing call, the optional dictionary experiment
+is skipped to leave room under the six-call limit. The interactive spending
+limit and separate offline evaluation limit still apply.
+
 ### Local evidence build
 
 Install the backend visual extra and local Tesseract. For staged PDF guides
@@ -350,16 +392,16 @@ Run `python -m pytest tests/services/test_research_planning.py` from the backend
 to exercise the planner, ambiguous geography, date intersections, context,
 evidence checks and optional lookups using synthetic cases without model calls.
 
-The four sets of student projects in `backend/tests/fixtures/research_projects_v*.json`
+The five sets of student projects in `backend/tests/fixtures/research_projects_v*.json`
 have ten initial questions and ten fixed follow-ups apiece. The first development
-set is v3, followed by v4, v5 and v6. Future
+set is v3, followed by v4, v5, v6 and v7. Future
 generalization tests should use unseen prompts frozen before implementation.
 The planner and reviewer never load these fixtures.
 
 From the backend directory the optional paid
 `python -m scripts.evaluate_research --projects /tmp/project-review --cohort all`
-collects all 40 projects in a new folder using the offline budget. Omit
-`--cohort` to keep the original ten-project run, or select v3, v4, v5 or v6. Add
+collects all 50 projects in a new folder using the offline budget. Omit
+`--cohort` to keep the original ten-project run, or select v3, v4, v5, v6 or v7. Add
 `--allow-external` to include enabled agency adapters. The collector calls the
 service directly. To measure end-to-end latency, replay the same questions
 through the pilot streaming endpoint and time the final event.
@@ -389,7 +431,11 @@ Scoring runs offline. It also accepts a JSON export containing `projects` with
 the fixture pair, grade, assessment, follow-up assessment (`follow_up_assessment`)
 and two response objects in `turns`, each including its question and final event
 time in seconds. It reports paired changes, gaps, search attempts, latency and
-token costs. Follow-up status describes routing only. Review the text for intent
+token costs. It separately counts initial replies with compatibility checks
+and follow-ups reusing a cited record ID. Citation reuse can be useful for
+inspection and counterproductive for a request to change sources. The follow-up question count includes both explicit clarification responses
+and answers ending in a question mark, even when the response status is
+`results`. These diagnostics do not change a project's grade. Follow-up status describes routing only. Review the text for intent
 preservation. Keep direct service timings separate from streamed client timings.
 Record interrupted diagnostic runs independently from completed comparisons.
 

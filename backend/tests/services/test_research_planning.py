@@ -10,6 +10,7 @@ from app.services.conversation import (
     catalog,
     external,
     geography,
+    inspection,
     investigation,
     provider,
     research,
@@ -380,7 +381,7 @@ def test_project_comparison_uses_both_prompts_but_only_initial_grade():
         steps=[],
         events={"final": 2},
     )
-    b = dict(a, question="And when?", status="answered")
+    b = dict(a, question="And when?", status="results", answer="Which source?")
     case = dict(
         question="Where?",
         follow_up="And when?",
@@ -390,6 +391,7 @@ def test_project_comparison_uses_both_prompts_but_only_initial_grade():
         turns=[a, b],
     )
     stats = summarize_projects([case], [dict(case, grade="Strong")])
+    assert stats["follow_up_questions"] == 1
     assert stats["paired"] == {"declined": 1} and stats["usable"] == 0 and stats["usd"] == 246 / 1e9
     with pytest.raises(ValueError, match="mismatch"):
         summarize_projects([case], [dict(case, follow_up="Why?")])
@@ -424,3 +426,191 @@ def test_static_guide_urls_have_no_whitespace():
         and n.value.startswith("https://")
     ]
     assert urls and all(not any(c.isspace() for c in url) for url in urls)
+
+
+def route(action="inspect", turn=1, positions=(), method=""):
+    return inspection.Continuation(
+        action=action, turn=turn, positions=list(positions), focus="frequency", method=method
+    )
+
+
+def test_references_are_relative_to_a_single_exchange():
+    first = service.Exchange(question="A?", answer="A", citation_ids=["a", "b"])
+    second = service.Exchange(question="B?", answer="B", citation_ids=["c"])
+    history = [first, second]
+    assert inspection.resolve(history, route(turn=2, positions=[2, 2, 1])) == (first, ["b", "a"])
+    assert inspection.resolve(history, route(turn=0)) == (None, [])
+    assert inspection.resolve(history, route(turn=3)) == (None, [])
+    assert inspection.resolve(history, route(positions=[2])) == (second, [])
+
+
+@pytest.mark.asyncio
+async def test_read_beyond_catalog_snippet_and_select_dictionary_definition(monkeypatch):
+    body = "Observation protocol. " * 260 + "Frequency of acquisition is weekly."
+
+    async def details(ids):
+        return {"a": {"dct_description_sm": [body], "dct_creator_sm": ["Earth Lab"]}}, {
+            "a": [
+                (8, "interval", "Frequency of measurement in days."),
+                (9, "rating", "Quality of measurement."),
+            ]
+        }
+
+    records = {"a": {"dct_title_s": "Acquisitions"}, "retired": {"dct_title_s": "Removed"}}
+    monkeypatch.setattr(inspection, "details", details)
+    assert await inspection.expand(records, "What was the frequency?", selected=True)
+    assert list(records) == ["a"]
+    row = records["a"]
+    assert "weekly" in row["description · passage"] and row["description · passage"] in body
+    assert row["dct_creator_sm"] == "Earth Lab"
+    assert row["field · interval (8)"] == "Frequency of measurement in days."
+    assert "field · rating (9)" not in row
+
+
+def test_missing_evidence_and_mismatched_measurements_are_distinct():
+    a = research.Step(topic="spring", tried=[], count=1, fit="supported")
+    b = research.Step(topic="fall", tried=[], count=0, fit="missing")
+    review = assessment.Audit(findings=[], combination="incomplete", verify=["units", "units"])
+    checks = assessment.compatibility([a, b], review)
+    assert len(checks) == 2 and "1 of 2" in checks[0] and "units" in checks[1]
+    b.fit = "partial"
+    review.combination = "conflict"
+    assert "conflict" in assessment.compatibility([a, b], review)[0]
+    review.combination = "alternatives"
+    assert not assessment.compatibility([a, b], review)
+    assert assessment.compatibility([a, b], review, "change")
+
+
+@pytest.mark.asyncio
+async def test_gap_downgrades_a_model_supported_source_even_with_a_verbatim_quote():
+    record = {"a": {"dct_title_s": "Satellite observations"}}
+    result = research.Results(["a"], 1, record, 1, 1, {}, [], [], "", ["a"], [])
+    review = assessment.Audit(
+        findings=[
+            assessment.Evidence(
+                target=1,
+                record=1,
+                field="dct_title_s",
+                quote="Satellite",
+                fit="supported",
+                limitation="resolution",
+            )
+        ],
+        combination="unverified",
+        verify=["resolution"],
+    )
+    p = provider.Provider()
+    p.generate = AsyncMock(return_value=review)
+    steps = [research.Step(topic="observations", tried=[], count=0)]
+    await assessment.assess(p, "observations", research.State(), steps, result)
+    assert steps[0].fit == "partial" and steps[0].gaps == ["resolution"]
+    assert result.direct == [] and list(result.records) == ["a"]
+
+
+def followup(**updates):
+    args = dict(
+        message="How often were they collected?",
+        mode="ask",
+        search_params="q=sampling&research_set=key",
+        research=research.State(topic="sampling", references=["one", "two"], goal="Study sampling"),
+        history=[
+            dict(question="Observations?", answer="Two releases.", citation_ids=["one", "two"])
+        ],
+    )
+    return service.Turn(**(args | updates))
+
+
+@pytest.mark.asyncio
+async def test_followup_checks_shortlist_and_current_filters_before_reading(monkeypatch):
+    monkeypatch.setenv("CONVERSATION_RESEARCH_ENABLED", "true")
+    monkeypatch.setattr(service.sets, "resolve", AsyncMock(return_value=["one"]))
+    eligible = AsyncMock(return_value=[])
+    monkeypatch.setattr(catalog, "eligible_ids", eligible)
+    lookup = AsyncMock(side_effect=AssertionError)
+    monkeypatch.setattr(catalog, "search_ids", lookup)
+    monkeypatch.setattr(inspection, "details", lookup)
+    p = provider.Provider()
+    p.generate = AsyncMock(return_value=route())
+    reply = await service.respond(followup(), [(catalog.CLASS_KEY, "Imagery")], p, visitor="test")
+    assert reply.status == "empty" and not reply.citations
+    assert (catalog.CLASS_KEY, "Imagery") in eligible.await_args.args[0]
+    assert eligible.await_args.args[1] == ["one"]
+    assert reply.research.references == ["one", "two"] and "research_set=key" in reply.search_url
+    lookup.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_inspect_reopens_specific_cited_record_and_quotes_exact_source(monkeypatch):
+    monkeypatch.setenv("CONVERSATION_RESEARCH_ENABLED", "true")
+    monkeypatch.setattr(service.sets, "resolve", AsyncMock(return_value=["one", "two"]))
+    monkeypatch.setattr(catalog, "eligible_ids", AsyncMock(return_value=["two"]))
+    monkeypatch.setattr(
+        catalog, "evidence", AsyncMock(return_value={"two": {"dct_title_s": "Readings"}})
+    )
+    monkeypatch.setattr(
+        inspection,
+        "details",
+        AsyncMock(
+            return_value=({"two": {"dct_description_sm": ["Frequency is weekly."]}}, {"two": []})
+        ),
+    )
+    monkeypatch.setattr(research, "passages", AsyncMock(return_value=({}, [])))
+    monkeypatch.setattr(service.catalog_previews, "for_records", lambda ids: {})
+    p = provider.Provider()
+    summary = service.GroundedSummary(
+        visual_ids=[],
+        visual_answer=None,
+        suggestions=[],
+        claims=[
+            dict(
+                record_id="two",
+                statement="Collected weekly.",
+                field="dct_description_sm",
+                quote="Frequency is weekly.",
+            )
+        ],
+    )
+    p.generate = AsyncMock(side_effect=[route(positions=[2]), summary])
+    reply = await service.respond(followup(), [], p, visitor="test")
+    assert reply.answer == "Collected weekly. [1]"
+    assert [c.id for c in reply.citations] == ["two"]
+    assert p.generate.await_args.args[0] == inspection.READ
+
+
+@pytest.mark.asyncio
+async def test_method_followup_without_citations_retains_context(monkeypatch):
+    monkeypatch.setenv("CONVERSATION_RESEARCH_ENABLED", "true")
+    p = provider.Provider()
+    recommendation = "Check the sampling interval before aggregating."
+    p.generate = AsyncMock(return_value=route(action="method", method=recommendation))
+    turn = followup(
+        history=[dict(question="Observations?", answer="No records.")],
+        research=research.State(topic="sampling", goal="Check sampling"),
+    )
+    reply = await service.respond(turn, [], p)
+    assert reply.answer == recommendation and not reply.citations and not reply.method
+    assert "research_set=key" in reply.search_url and reply.research.goal == "Check sampling"
+    assert not inspection.advice("Try https://example.org")
+
+
+@pytest.mark.asyncio
+async def test_change_of_topic_goes_to_planner_without_old_selection(monkeypatch):
+    monkeypatch.setenv("CONVERSATION_RESEARCH_ENABLED", "true")
+    p = provider.Provider()
+    p.generate = AsyncMock(
+        side_effect=[
+            route("search"),
+            blueprint(
+                action="clarify",
+                intent="new",
+                clarification="location",
+                goal="Study a harbor",
+                needs=[],
+            ),
+        ]
+    )
+    eligible = AsyncMock(side_effect=AssertionError)
+    monkeypatch.setattr(catalog, "eligible_ids", eligible)
+    reply = await service.respond(followup(message="Start over with a study of a harbor"), [], p)
+    assert reply.status == "clarify" and reply.research.goal == "Study a harbor"
+    eligible.assert_not_awaited()

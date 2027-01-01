@@ -266,6 +266,7 @@ function Reply({ turn }: { turn: Answer }) {
       ...(turn.steps ?? []).map((s) =>
         s.fit ? s.topic + ' · ' + sourceLabels[s.fit] : ''
       ),
+      ...(turn.compatibility ?? []),
       turn.method,
       ...(turn.external_sources ?? []).map(
         (s) => s.title + ' ' + s.url + ' ' + s.detail
@@ -399,6 +400,16 @@ function Reply({ turn }: { turn: Answer }) {
             </li>
           ))}
         </ul>
+      ) : null}
+      {turn.compatibility?.length ? (
+        <section aria-label="Using these sources together" className="my-3">
+          <strong className="text-brand">Using these sources together</strong>
+          <ul className="ml-5 list-disc">
+            {turn.compatibility.map((check) => (
+              <li key={check}>{check}</li>
+            ))}
+          </ul>
+        </section>
       ) : null}
       {turn.method && (
         <p className="my-3">

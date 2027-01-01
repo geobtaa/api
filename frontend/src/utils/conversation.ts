@@ -76,11 +76,13 @@ export interface VisualMatch {
 }
 
 export interface Answer {
+  compatibility?: string[];
   method?: string;
   steps?: Array<{
     topic: string;
     tried: string[];
     time_role?: string;
+    gaps?: string[];
     probes?: Array<{
       operation: string;
       term: string;
