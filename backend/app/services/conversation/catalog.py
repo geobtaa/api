@@ -30,9 +30,7 @@ QUESTION = re.compile(
     r"i need|i want|i['’]m|i am|help me)\b",
     re.I,
 )
-LITERAL = re.compile(
-    r'["“”]|(?:^|\s)(?:AND|OR|NOT)\b|^\S+:\S+|^(?=\S*\d)\S*[-_/]\S*$|^10\.\d+/|^https?://'
-)
+LITERAL = re.compile(r'["“”]|(?:^|\s)(?:AND|OR|NOT)\b|^\S+:\S+|^10\.\d+/|^https?://')
 
 
 class Proposal(BaseModel):
@@ -79,8 +77,15 @@ def parse_context(raw: str) -> Pairs:
 
 
 def literal(message: str, pairs: Pairs) -> bool:
+    # Check each identifier property separately so separators cannot cause backtracking.
+    identifier = (
+        not any(c.isspace() for c in message)
+        and any(c.isdecimal() for c in message)
+        and any(c in "-_/" for c in message)
+    )
     return bool(
-        LITERAL.search(message)
+        identifier
+        or LITERAL.search(message)
         or any(k == "adv_q" or (k == "search_field" and v != "all_fields") for k, v in pairs)
     )
 

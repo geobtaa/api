@@ -49,6 +49,22 @@ async def test_literal_no_charge(client, query):
 
 
 @pytest.mark.parametrize(
+    ("message", "literal"),
+    [
+        ("series_12", True),
+        ("part/4", True),
+        ("1" + "-" * 1199, True),
+        ("-" * 1200, False),
+        ("A-12 maps", False),
+        ("series-one", False),
+        ("12", False),
+    ],
+)
+async def test_identifier_requires_one_token_with_digits_and_a_separator(message, literal):
+    assert catalog.literal(message, []) is literal
+
+
+@pytest.mark.parametrize(
     "raw",
     [
         "include_non_public=true",
