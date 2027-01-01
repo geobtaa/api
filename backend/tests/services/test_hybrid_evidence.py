@@ -15,7 +15,7 @@ from app.services.conversation import (
     selection,
     structured,
 )
-from scripts.benchmark_hybrid import RecordedModel
+from scripts.benchmark_hybrid import RecordedModel, compare_steps
 
 ROW = dict(
     dct_title_s="Cedar harbor moorings",
@@ -460,3 +460,114 @@ async def test_component_review_is_opt_in_and_uses_one_record_call(monkeypatch):
     (group,) = await hybrid.review(m, GOAL, [need()], data(), loader=loader)
     assert group[0].reason == "assumption" and group[0].fit == "rejected"
     assert m.generate.await_count == 2 and m.generate.await_args.args[2] is component_review.Review
+
+
+def proposal(**fields):
+    return hybrid.StepInput(
+        **(
+            dict(
+                pair=1,
+                passage=outcome().passage,
+                material="Harbor moorings",
+                use="Plot harbor moorings to locate service areas.",
+                limitation="none",
+            )
+            | fields
+        )
+    )
+
+
+async def second_look(m, row=ROW):
+    other = need().model_copy(update={"topic": "operating costs"})
+    steps = [need(), other]
+    old = assessment.outcome("r", row, "rejected", "background")
+    groups = [{0: old, 1: old}]
+    await hybrid.review_steps(
+        m,
+        GOAL,
+        steps,
+        hybrid.bind(GOAL, steps, hybrid.Requirements(needs=[])),
+        [("r", row)],
+        groups,
+    )
+    assert groups[0][1] is old
+    return groups[0][0]
+
+
+@pytest.mark.asyncio
+async def test_step_recovery_is_local_and_never_a_recommendation():
+    m = model(
+        hybrid.StepReview(inputs=[proposal()]),
+        hybrid.Checks(decisions=[hybrid.Check(pair=1, finding="documented")]),
+    )
+    found = await second_look(m)
+    assert (found.fit, found.reason, found.repair) == ("partial", "scope", "component")
+    assert found.rechecked_from == "background" and found.requirement == need().topic
+    assert found.excerpt == ROW["dct_description_sm"]
+    assert len(m.generate.await_args.args[1]["disputes"]) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "inputs",
+    [
+        [proposal(), proposal()],
+        [proposal(pair=42)],
+        [proposal(material="Boat slips")],
+        [proposal(passage=99)],
+        [proposal(use="https://example.org")],
+    ],
+)
+async def test_unbound_step_evidence_cannot_reopen_exclusions(inputs):
+    m = model(hybrid.StepReview(inputs=inputs))
+    assert (await second_look(m)).fit == "rejected"
+    m.generate.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "findings", [[], ["unverified"], ["conflict"], ["documented", "documented"]]
+)
+async def test_step_verification_requires_unique_confirmation(findings):
+    m = model(
+        hybrid.StepReview(inputs=[proposal()]),
+        hybrid.Checks(decisions=[hybrid.Check(pair=1, finding=value) for value in findings]),
+    )
+    assert (await second_look(m)).fit == "rejected"
+
+
+@pytest.mark.asyncio
+async def test_step_review_reserves_answer_and_skips_ineligible_records():
+    m = model()
+    await second_look(m, dict(ROW, dct_accessRights_s="Restricted"))
+    await second_look(m, dict(ROW, coverage_note="Partial"))
+    m.calls = provider.MAX_GENERAL_CALLS - 2
+    await second_look(m)
+    m.generate.assert_not_awaited()
+    assert (await second_look(model(provider.Unavailable()))).fit == "rejected"
+    with pytest.raises(provider.BudgetExceeded):
+        await second_look(model(hybrid.StepReview(inputs=[proposal()]), provider.BudgetExceeded()))
+
+
+def test_step_pool_does_not_propagate_a_useful_record_to_other_needs():
+    checks = [
+        dict(id="shared", target=1, fit="partial"),
+        dict(id="shared", target=2, fit="rejected"),
+    ]
+    a = [dict(project="p", reviewed=["shared"], assessments=checks)]
+    b = [
+        dict(
+            project="p",
+            reviewed=["shared"],
+            assessments=[checks[0], dict(checks[1], fit="supported")],
+        )
+    ]
+    labels = [dict(project="p", id="shared", target=i, grade=g) for i, g in enumerate([2, 1], 1)]
+    result = compare_steps([a, b], labels)
+    assert result["combined"]["before"]["precision"] == 1
+    assert result["combined"]["after"]["precision"] == 0.5
+    assert result["by_grade"]["2"]["both"] == result["by_grade"]["1"]["flips"] == 1
+    assert result["tier_agreement"] == 0.5
+    for invalid in [labels[:1], labels * 2, [*labels, dict(labels[0], target=3)]]:
+        with pytest.raises(ValueError):
+            compare_steps([a, b], invalid)

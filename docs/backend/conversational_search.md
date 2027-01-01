@@ -402,6 +402,30 @@ It can use the same passage as the reviewer. It never upgrades a result.
 A possible synonym without matching catalog terminology stays a lead.
 Missing cached facts can affect this distinction.
 
+### Experimental research step checks
+
+Set `CONVERSATION_STEP_REVIEW=true` with hybrid evidence to reconsider
+excluded public inputs for individual source needs. It works with either
+record reviewer. Both experimental switches default to off.
+
+When two general calls remain in addition to the answer, a methods pass
+checks whether a researcher could complete an operation using the record.
+It receives numbered record and target pairs. The server checks that a
+proposed material phrase occurs in the cited public passage of that record.
+It checks the full passage for negative wording before shortening it for
+review. A separate verification pass evaluates the proposed operation
+against the original need, exclusion reason and documented contents.
+Neither pass sees benchmark labels. Verification uses the same model, so
+the two assessments can share errors.
+
+Only uniquely confirmed inputs become partial leads for the specific need.
+Existing positive decisions, unreviewed records, hard conflicts and records
+with uncertain coverage notes stay unchanged. The assessment keeps the
+original reason in `rechecked_from` and marks `repair` as `component`.
+A missing or malformed confirmation leaves the exclusion in place.
+Both passes share the existing budget and request limits. A busy live turn
+can skip them even when a reviewer-only benchmark has room.
+
 ### Recommendations and research leads
 
 In hybrid discovery, `evidence_groups.recommendations` contains each record
@@ -797,6 +821,24 @@ the two returned indexes. Each call has the server-bound `id`, a `retry`
 boolean and the original numbered `decisions`. The helper compares initial
 calls only, resolving passage numbers within the saved record.
 The offline commands make no provider calls.
+
+### Scoring contributions to specific steps
+
+For `python -m scripts.benchmark_hybrid`, use `--step-review` when the
+captures include the optional step checks. Match `--components` to the
+record reviewer independently. Add `--step-judgments PATH` to either
+baseline or experimental runs for comparable component scores.
+Supply a JSON list of objects with `project`, one-based `target`, record
+`id` and integer `grade`. Obtain a separate judgment for each reviewed
+pair using the same 0–3 relevance rubric applied to that target alone.
+Duplicate, extra or missing pairs fail scoring. Grade the full packet
+without showing reviewers the system verdicts or project-level grades.
+
+The additional `steps` section uses the same metrics with a project and
+target as the unit of coverage. A record accepted for a different need
+does not count. Only reviewed pairs are in this pool, so it cannot measure
+retrieval misses. `by_grade` separates repeat acceptances, changes and
+repeat exclusions. Keep these results separate from project-level scores.
 
 ### Replaying independent structured extractions
 
