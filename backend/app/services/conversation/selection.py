@@ -1,0 +1,105 @@
+"""Rank vetted records per source need before spending the shared review budget."""
+
+import asyncio
+import logging
+import os
+import re
+from collections import defaultdict
+from itertools import zip_longest
+
+from . import enrichment, geography, inspection
+
+log = logging.getLogger(__name__)
+
+
+def merge(groups, limit):
+    return list(dict.fromkeys(rid for row in zip_longest(*groups) for rid in row if rid))[:limit]
+
+
+def similarity(texts):
+    vectors = enrichment.vectors(texts)
+    return [sum(a * b for a, b in zip(v, vectors[0], strict=True)) for v in vectors[1:]]
+
+
+def tokens(text):
+    return inspection.terms(text) - {
+        "dataset",
+        "layer",
+        "record",
+        "year",
+        "source",
+        "location",
+        "area",
+    }
+
+
+def relevance(row, need, area):
+    # A match on the place alone cannot establish topical relevance.
+    location = tokens(" ".join([area.name, area.parent])) if area else set()
+    title = tokens(row.get("dct_title_s", "")) - location
+    content = tokens(" ".join(row.values())) - location
+    wanted = tokens(need.label + " " + need.term) - location
+    score = 0
+    if wanted:
+        score = (len(wanted & title) + len(wanted & content)) / len(wanted)
+    if area and geography.contains(row.get("dct_title_s", ""), area.name):
+        score += 0.25
+    if need.first or need.last:
+        years = [
+            int(y)
+            for y in re.findall(
+                r"\b\d{4}\b", row.get("dct_temporal_sm", "") + " " + row.get("dct_title_s", "")
+            )
+        ]
+        if any((need.first or 1) <= y <= (need.last or 9999) for y in years):
+            score += 0.45
+    return score
+
+
+async def rank(attempts, need, area):
+    rows = {}
+    scores = defaultdict(float)
+    for part in attempts:
+        for i, rid in enumerate(part.ids):
+            if rid not in part.records:
+                continue
+            scores[rid] += 1 / (4 + i)
+            rows.setdefault(rid, {}).update(part.records[rid])
+    for rid, row in rows.items():
+        scores[rid] += relevance(row, need, area)
+    # Bound CPU work independently of the number of alternate terms.
+    ids = sorted(rows, key=scores.get, reverse=True)[:30]
+    if ids and os.getenv("CONVERSATION_MODEL_DIR"):
+        texts = [need.label + " " + need.term]
+        texts.extend(
+            " ".join(
+                rows[rid].get(k, "")[:240]
+                for k in ("dct_title_s", "dct_subject_sm", "dct_description_sm", "dct_temporal_sm")
+            )[:520]
+            for rid in ids
+        )
+        try:
+            similarities = await asyncio.to_thread(similarity, texts)
+            for rid, value in zip(ids, similarities, strict=True):
+                scores[rid] += value * 2
+        except Exception as exc:
+            log.warning("Local evidence ranking unavailable: %s", type(exc).__name__)
+    ids.sort(key=lambda rid: ("coverage_note" in rows[rid], -scores[rid]))
+    return ids, rows
+
+
+async def select(result, attempts, jobs):
+    rankings = []
+    records = {}
+    for parts, (need, area) in zip(attempts, jobs, strict=True):
+        ids, rows = await rank(parts, need, area)
+        rankings.append(ids)
+        records.update(rows)
+    # A record found in a different branch cannot stand in for a missing component.
+    result.ids = merge(rankings, 30)
+    result.records = {rid: records[rid] for rid in result.ids[:8]}
+    result.candidates = [[rid for rid in group if rid in result.records] for group in rankings]
+    result.images = [image for image in result.images if image.id in result.ids]
+    result.fields = [field for field in result.fields if field.id in result.ids]
+    if result.filtered:
+        result.total = len(result.ids)

@@ -81,7 +81,14 @@ class VisualMatch(BaseModel):
     description: str
 
 
+class RetrievalTrace(BaseModel):
+    retrieved: list[str]
+    reviewed: list[str]
+    selected: list[str]
+
+
 class Reply(BaseModel):
+    retrieval: RetrievalTrace | None = None
     compatibility: list[str] = Field(default_factory=list)
     steps: list[research.Step] = Field(default_factory=list)
     method: str = ""
@@ -372,6 +379,7 @@ async def respond(
     method = ""
     result = None
     review = None
+    trace = None
     broader = ""
     total_count = None
     related_url = None
@@ -402,6 +410,7 @@ async def respond(
         return Reply(
             steps=steps,
             compatibility=checks,
+            retrieval=trace,
             method=method if status != "clarify" else "",
             research=research.state(
                 pairs,
@@ -686,9 +695,18 @@ async def respond(
         scope = pairs + theme
         if await inspection.expand(result.records, goal + " " + turn.message) is False:
             result.warnings.append("record details")
+        reviewed = list(result.records)
         review = await assessment.assess(
-            provider, goal or turn.message, research.state(pairs), steps, result
+            provider,
+            turn.message if not turn.history else goal or turn.message,
+            research.state(pairs),
+            steps,
+            result,
         )
+        if os.getenv("CONVERSATION_EVALUATION_ENABLED") == "true":
+            trace = RetrievalTrace(
+                retrieved=result.ids, reviewed=reviewed, selected=list(result.records)
+            )
         checks = assessment.compatibility(steps, review, getattr(proposal, "method", ""))
         if areas or len(steps) > 1 or research.required_kind(turn.message) or result.inspected:
             broader = ""

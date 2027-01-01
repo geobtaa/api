@@ -449,7 +449,9 @@ def required_kind(message):
     return next((pattern for pattern in KINDS if re.search(pattern, message, re.I)), "")
 
 
-async def retrieve(scope, visual, provider, emit, *, experiment=True, kind=""):
+async def retrieve(
+    scope, visual, provider, emit, *, experiment=True, kind="", area=None, full_pool=False
+):
     q = dict(scope).get("q", "")
     warnings = []
 
@@ -495,6 +497,8 @@ async def retrieve(scope, visual, provider, emit, *, experiment=True, kind=""):
         pool = {
             rid: row for rid, row in pool.items() if re.search(kind, " ".join(row.values()), re.I)
         }
+    if area:
+        pool = geography.validate_area(pool, area)
     if emit:
         await emit(
             "local",
@@ -541,7 +545,7 @@ async def retrieve(scope, visual, provider, emit, *, experiment=True, kind=""):
     filtered = bool(set(base) - set(ids)) or bool(
         extra and extra - set(await catalog.eligible_ids(scope, list(extra), match_keywords=True))
     )
-    selected = ids[:8]
+    selected = ids if full_pool else ids[:8]
     records = {i: pool[i] for i in selected}
     attach(records, docs)
     return Results(

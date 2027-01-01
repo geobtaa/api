@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from . import catalog, geography, research, sets
+from . import catalog, geography, research, selection, sets
 from .provider import BudgetExceeded
 
 logger = logging.getLogger(__name__)
@@ -194,36 +194,6 @@ def area_scope(pairs, area):
     return pairs + [(catalog.SPATIAL, state)] if state in geography.STATES else pairs
 
 
-def narrow(part, area):
-    """A parent match is not proof that a local feature occurs in a record."""
-    if not area or (area.kind == "state" and area.name in geography.STATES):
-        return part
-    kept = []
-    for rid, row in part.records.items():
-        text = " ".join(
-            row.get(k, "")
-            for k in ("dct_title_s", "dct_spatial_sm", "dct_description_sm", "dct_subject_sm")
-        )
-        if geography.contains(text, area.name):
-            kept.append(rid)
-        elif "coverage_note" in row or (
-            area.parent
-            and geography.contains(text, area.parent)
-            and geography.contains(text, "statewide")
-        ):
-            row["coverage_note"] = "Regional lead only. Local coverage needs verification."
-            kept.append(rid)
-    if set(kept) != set(part.ids):
-        part.filtered = True
-        part.ids = kept
-        part.total = len(kept)
-        part.records = {rid: part.records[rid] for rid in kept}
-        part.direct = [rid for rid in part.direct if rid in kept]
-        part.images = [r for r in part.images if r.id in kept]
-        part.fields = [r for r in part.fields if r.id in kept]
-    return part
-
-
 def task_list(p, q):
     needs = p.needs or [
         research.Target(label=q, term=q, retries=p.alternatives, first=None, last=None)
@@ -286,9 +256,9 @@ async def investigate(pairs, theme, p, visual, provider, visitor, emit):
                 emit if primary else None,
                 experiment=primary and not (visual and getattr(provider, "calls", 0) >= 2),
                 kind=research.required_kind(n.term),
+                area=a if not p.relation else None,
+                full_pool=True,
             )
-        if not p.relation:
-            part = narrow(part, a)
         if scope != research.replace_query(pairs, q) + theme:
             part.filtered = True
             part.total = len(part.ids)
@@ -328,6 +298,15 @@ async def investigate(pairs, theme, p, visual, provider, visitor, emit):
                 await run(i, "subject", t)
 
     await asyncio.gather(*(challenge(i, n) for i, (n, _) in enumerate(jobs)))
+    # A feature can be the subject even when descriptions use unexpected terminology.
+    # Search the proper name alone if the compound terms failed, retaining scope checks.
+    await asyncio.gather(
+        *(
+            run(i, "feature", a.name)
+            for i, (_, a) in enumerate(jobs)
+            if a and a.kind in {"feature", "region"} and not any(r.ids for r in attempts[i])
+        )
+    )
     observations = []
     for i, step in enumerate(steps):
         observations.append(
@@ -390,7 +369,7 @@ async def investigate(pairs, theme, p, visual, provider, visitor, emit):
         part = research.combine(rows) if len(rows) > 1 else rows[0]
         parts.append(part)
     result = research.combine(parts) if len(parts) > 1 else parts[0]
-    result.candidates = [list(part.records) for part in parts]
+    await selection.select(result, attempts, jobs)
     if p.needs and decisions is None:
         result.warnings.append("search refinement")
     if result.filtered and visitor:

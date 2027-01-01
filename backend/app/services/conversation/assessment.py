@@ -1,10 +1,12 @@
 """Check each requested source against retrieved evidence before drafting an answer."""
 
 import logging
+import re
 from typing import Literal
 
 from pydantic import BaseModel
 
+from . import inspection
 from .provider import BudgetExceeded
 
 logger = logging.getLogger(__name__)
@@ -22,21 +24,31 @@ class Review(BaseModel, extra="forbid"):
     findings: list[Finding]
 
 
+Limitation = Literal[
+    "none",
+    "place",
+    "vintage",
+    "measure",
+    "units",
+    "geometry",
+    "resolution",
+    "access",
+    "definition",
+    "scope",
+    "documentation",
+    "identifier",
+]
+
+
 class Evidence(Finding):
-    limitation: Literal[
-        "none",
-        "place",
-        "vintage",
-        "measure",
-        "units",
-        "geometry",
-        "resolution",
-        "access",
-        "definition",
-        "scope",
-        "documentation",
-        "identifier",
-    ]
+    limitation: Limitation
+
+
+class Pick(BaseModel, extra="forbid"):
+    target: int
+    passage: int
+    fit: Literal["supported", "partial"]
+    limitation: Limitation
 
 
 class Audit(Review):
@@ -56,6 +68,52 @@ class Audit(Review):
             "identifier",
         ]
     ]
+
+
+class Selection(Audit):
+    findings: list[Pick]
+
+
+def packet(records):
+    """Bind each choice to a verbatim excerpt and its parent."""
+    passages = {}
+    data = []
+    for number, row in enumerate(records.values(), 1):
+        snippets = []
+        for field, value in row.items():
+            if field.startswith(("coverage_note", "ocr ·")):
+                continue
+            for fragment in re.split(r"(?<=[.!?])\s+", value):
+                for offset in range(0, len(fragment), 300):
+                    text = fragment[offset : offset + 300].strip()
+                    if not text:
+                        continue
+                    key = len(passages) + 1
+                    passages[key] = (number, field, text)
+                    snippets.append((key, field, text))
+        data.append(dict(number=number, coverage=row.get("coverage_note", ""), passages=snippets))
+    return data, passages
+
+
+def resolve(selection, passages):
+    if not isinstance(selection, Selection):
+        return selection
+    findings = []
+    for item in selection.findings[:6]:
+        if item.passage not in passages:
+            continue
+        number, field, quote = passages[item.passage]
+        findings.append(
+            Evidence(
+                target=item.target,
+                record=number,
+                field=field,
+                quote=quote,
+                fit=item.fit,
+                limitation=item.limitation,
+            )
+        )
+    return Audit(findings=findings, combination=selection.combination, verify=selection.verify)
 
 
 CHECKS = {
@@ -113,7 +171,14 @@ An event year describes the subject and does not constrain the publication date.
 similar name, catalog year, preview or overlapping bounding box alone is insufficient.
 Use partial only for a usable lead on the specific material with a remaining limitation.
 Reject unrelated, conflicting or merely contextual records. If a target has no lead,
-omit it. Copy a short exact continuous quote from the most probative metadata field.
+omit it. Each record contains [passage number, field, verbatim text] triples.
+Choose the passage NUMBER that best proves the subject, beyond location and format.
+This is not the record number.
+Evaluate each requested source independently before checking the combination.
+Retain a good individual source even if another component is missing or incompatible.
+Use the original patron question to resolve over-specific or redundant planner labels.
+A partial lead needs positive evidence of a useful part. Do not infer absence from
+a different field and do not accept records matching only a place name.
 Never use a coverage note, OCR alone or an inferred fact as evidence.
 Classify combination as alternatives only if the sources are interchangeable.
 For tasks involving layers used together or separate time periods, never choose alternatives.
@@ -131,7 +196,39 @@ A required variable or unit must be explicit in the description or dictionary.
 Do not treat one edition as two dates without separate documented observations."""
 
 
-def accepted(review, records, candidates):
+def topic_terms(text):
+    return inspection.terms(re.sub(r"([a-z]{3,})ies\b", r"\1y", text.lower()))
+
+
+# Generic catalog terms are not evidence of subject matter. Derive the
+# subject from the requested target, never from a broadened retry.
+CONTEXT = topic_terms(
+    "dataset layer record source historical historic public location area county state "
+    "city town district unit inventory survey table coverage dataset service catalog "
+    "download downloadable file gis format point polygon geometry vector raster "
+    "year period time observation date vintage older newer before after between "
+    "showing shown include including containing scale series across both only"
+)
+
+
+def topic_match(step, row, quote):
+    """Require a subject signal beyond geography, dates and format for both fit levels."""
+    area = step.probes[0].area if step.probes else ""
+    query = step.topic + " " + (step.tried[0] if step.tried else "")
+    specific = topic_terms(query) - topic_terms(area) - CONTEXT
+    specific = {word for word in specific if not word.isdecimal()}
+    if not specific:
+        return True
+    text = " ".join([row.get("dct_title_s", ""), row.get("dct_subject_sm", ""), quote])
+    evidence = topic_terms(text)
+    if specific & evidence:
+        return True
+    # A compound noun can also be cataloged as two adjacent words.
+    words = re.findall(r"\w+", text.lower())
+    return any((a + b).rstrip("s") in specific for a, b in zip(words, words[1:], strict=False))
+
+
+def accepted(review, records, candidates, steps=()):
     ids = list(records)
     found = {}
     for item in review.findings[:6]:
@@ -150,6 +247,8 @@ def accepted(review, records, candidates):
             continue
         gap = getattr(item, "limitation", "none")
         fit = "partial" if "coverage_note" in row or gap != "none" else item.fit
+        if steps and steps[index].probes and not topic_match(steps[index], row, quote):
+            continue
         group = found.setdefault(index, {})
         if len(group) < 2:
             group[rid] = (fit, item.field, quote)
@@ -173,6 +272,7 @@ async def assess(provider, goal, scope, steps, result):
         for i, s in enumerate(steps)
     ]
     try:
+        data, passages = packet(records)
         review = await provider.generate(
             VERIFY,
             {
@@ -180,13 +280,12 @@ async def assess(provider, goal, scope, steps, result):
                 "area": scope.place,
                 "years": scope.years,
                 "targets": targets,
-                "records": [
-                    dict(number=j + 1, metadata=row) for j, row in enumerate(records.values())
-                ],
+                "records": data,
             },
-            Audit,
+            Selection,
         )
-        found = accepted(review, records, candidates)
+        review = resolve(review, passages)
+        found = accepted(review, records, candidates, steps)
     except BudgetExceeded:
         raise
     except Exception as exc:

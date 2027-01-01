@@ -10,10 +10,12 @@ from app.services.conversation import (
     catalog,
     external,
     geography,
+    guidance,
     inspection,
     investigation,
     provider,
     research,
+    selection,
     service,
 )
 
@@ -297,9 +299,7 @@ async def test_wrong_parent_does_not_create_a_geocoder_filter(monkeypatch):
 def test_named_feature_requires_evidence_beyond_region():
     area = research.Area(name="Pebble Bay", parent="California", kind="feature")
     rows = {"a": {"dct_title_s": "Pebble Bay chart"}, "b": {"dct_title_s": "Bay chart, California"}}
-    result = research.Results(list(rows), 2, rows, 2, 2, {}, [], [], "", list(rows), [])
-    narrowed = investigation.narrow(result, area)
-    assert narrowed.ids == narrowed.direct == ["a"] and narrowed.filtered
+    assert list(geography.validate_area(rows, area)) == ["a"]
 
 
 def test_area_context_does_not_survive_explicit_manual_change():
@@ -614,3 +614,241 @@ async def test_change_of_topic_goes_to_planner_without_old_selection(monkeypatch
     reply = await service.respond(followup(message="Start over with a study of a harbor"), [], p)
     assert reply.status == "clarify" and reply.research.goal == "Study a harbor"
     eligible.assert_not_awaited()
+
+
+def test_geographic_qualification_and_nested_states():
+    a = research.Area(name="Richmond", parent="Virginia", kind="settlement")
+    rows = {
+        "a": {"dct_title_s": "Richmond contours", "dct_spatial_sm": "West Virginia"},
+        "b": {"dct_title_s": "Richmond contours", "dct_spatial_sm": "California"},
+        "c": {"dct_title_s": "Richmond contours", "dct_spatial_sm": "Virginia"},
+        "d": {"dct_title_s": "Statewide contours of Virginia"},
+    }
+    kept = geography.validate_area(rows, a)
+    assert set(kept) == {"c", "d"}
+    assert "coverage_note" in kept["d"] and "coverage_note" not in kept["c"]
+    assert geography.state_match("West Virginia and Virginia", "Virginia")
+    assert not geography.state_match("West Virginia", "Virginia")
+
+
+@pytest.mark.asyncio
+async def test_rank_late_evidence_and_interleave_independent_targets(monkeypatch):
+    monkeypatch.delenv("CONVERSATION_MODEL_DIR", raising=False)
+    rows = {str(i): {"dct_title_s": "Port atlas"} for i in range(15)}
+    rows["late"] = {"dct_title_s": "Port erosion estimates", "dct_temporal_sm": "1981"}
+
+    def group(data):
+        return research.Results(
+            list(data), len(data), data, len(data), None, {}, [], [], "", [], []
+        )
+
+    first = group(rows)
+    second = group({"coast": {"dct_title_s": "Shoreline vectors"}})
+    result = group({})
+    await selection.select(
+        result,
+        [[first], [second]],
+        [(target("erosion", 1980, 1990), None), (target("shoreline"), None)],
+    )
+    assert result.ids[:2] == ["late", "coast"]
+    assert len(result.records) == 8
+    assert "coast" not in result.candidates[0] and result.candidates[1] == ["coast"]
+    assert set(result.records) == set(result.ids[:8])
+
+
+def test_passage_selection_is_bound_to_source_and_target():
+    rows = {
+        "a": {"dct_title_s": "Port", "ocr · scan": "invented"},
+        "b": {"dct_description_sm": "Map of Port. Contours every ten meters."},
+    }
+    data, index = assessment.packet(rows)
+    assert data[1]["passages"][-1] == (3, "dct_description_sm", "Contours every ten meters.")
+
+    def pick(target, passage):
+        return assessment.Pick(target=target, passage=passage, limitation="none", fit="supported")
+
+    picked = assessment.Selection(
+        findings=[pick(1, 3), pick(2, 3), pick(1, 0), pick(2, 10)],
+        combination="incomplete",
+        verify=[],
+    )
+    audit = assessment.resolve(picked, index)
+    assert len(audit.findings) == 2
+    assert assessment.accepted(audit, rows, [["a"], ["b"]]) == {
+        1: {"b": ("supported", "dct_description_sm", "Contours every ten meters.")}
+    }
+
+
+@pytest.mark.asyncio
+async def test_external_record_requires_topic_and_original_area_even_without_geo_filter(
+    monkeypatch,
+):
+    monkeypatch.setenv("CONVERSATION_EXTERNAL_ENABLED", "true")
+    a = research.Area(name="Cedar Cove", parent="Oregon", kind="feature")
+    scope = [("q", "water")]
+    reply = service.Reply(
+        status="empty",
+        answer="None",
+        search_params=scope,
+        search_url="/search",
+        usage=provider.Usage(),
+        research=research.state(scope, areas=[a], needs=[target("water quality")]),
+    )
+    titles = [
+        "Water quality, Oregon",
+        "Water quality at Cedar Cove, Florida",
+        "Water supply at Cedar Cove, Oregon",
+        "Water quality at Cedar Cove, Oregon",
+    ]
+    rows = [
+        guidance.Destination(
+            title=f"Provider · {t}", url=f"https://example.org/{i}", retrieved=True, detail=""
+        )
+        for i, t in enumerate(titles)
+    ]
+    monkeypatch.setattr(external, "lookup", AsyncMock(return_value=rows))
+    await external.supplement(
+        reply,
+        service.Turn(message="Find water quality observations", mode="ask", allow_external=True),
+        None,
+    )
+    assert reply.external_sources == [rows[-1]]
+    assert external.terms(scope) == ("water", "")
+
+
+@pytest.mark.asyncio
+async def test_foreign_area_gets_no_automatic_us_guides():
+    a = research.Area(name="France", parent="", kind="country")
+    scope = [("q", "wetlands")]
+    reply = service.Reply(
+        status="empty",
+        answer="None",
+        search_params=scope,
+        search_url="/search",
+        usage=provider.Usage(),
+        research=research.state(scope, areas=[a]),
+    )
+    await external.supplement(reply, service.Turn(message="Find wetlands", mode="ask"), None)
+    assert not reply.external_sources
+
+
+def test_retrieval_scoring_uses_only_known_positives_and_separates_losses():
+    from scripts.benchmark_retrieval import compare, score
+
+    plans = [dict(project=n) for n in ("one", "two", "three")]
+    judgments = [
+        dict(project="one", records=[dict(id="x", grade=2), dict(id="y", grade=3)]),
+        dict(project="two", records=[dict(id="z", grade=1)]),
+    ]
+    rows = [
+        dict(project="one", retrieved=["other", "y"], reviewed=["other"]),
+        dict(project="two", retrieved=["z"], reviewed=["z"]),
+        dict(project="three", retrieved=[], reviewed=[], skipped=True),
+    ]
+    base = score(rows, plans, judgments)
+    assert base["known_projects"] == 1 and base["known_records"] == 2
+    assert base["stages"]["retrieved"]["recall"] == 0.5
+    assert base["stages"]["retrieved"]["mrr"] == 0.5
+    assert base["stages"]["retrieved"]["unjudged"] == 1
+    assert base["stages"]["reviewed"]["projects_hit"] == 0
+    rows[0]["reviewed"] = ["y"]
+    assert compare(score(rows, plans, judgments), base)["changes"]["reviewed"]["gained"] == ["one"]
+    for bad in (rows[:2], rows + rows[:1], [dict(rows[0], reviewed=["x"]), *rows[1:]]):
+        with pytest.raises(ValueError):
+            score(bad, plans, judgments)
+
+
+def test_locality_and_record_type_do_not_establish_partial_relevance():
+    step = research.Step(
+        topic="Harbor City ferry route layer",
+        tried=["ferry routes", "Harbor City"],
+        count=0,
+        probes=[
+            research.Probe(
+                operation="initial",
+                term="ferry routes",
+                hits=2,
+                candidates=2,
+                area="Harbor City, Maine",
+                years=[],
+                filters=[],
+            )
+        ],
+    )
+    record = {"a": {"dct_title_s": "City sewer layer", "dct_description_sm": "Harbor City, Maine"}}
+    review = assessment.Review(
+        findings=[
+            assessment.Finding(
+                target=1, record=1, field="dct_description_sm", quote="Harbor City", fit="partial"
+            )
+        ]
+    )
+    assert not assessment.accepted(review, record, [["a"]], [step])
+    review.findings[0].fit = "supported"
+    assert not assessment.accepted(review, record, [["a"]], [step])
+    review.findings[0].fit = "partial"
+    record["a"]["dct_title_s"] = "Passenger ferry terminals"
+    assert assessment.accepted(review, record, [["a"]], [step])[0]["a"][0] == "partial"
+
+
+def test_live_rows_preserve_clarification_and_separate_image_leads():
+    from scripts.benchmark_retrieval import live_row
+
+    reply = dict(steps=[], citations=[], visual_matches=[])
+    assert live_row("a", reply)["skipped"]
+    reply.update(steps=[{}])
+    with pytest.raises(ValueError):
+        live_row("a", reply)
+    reply.update(
+        retrieval=dict(retrieved=["a", "b"], reviewed=["a"], selected=["a"]),
+        citations=[dict(id="a")],
+        visual_matches=[dict(id="a"), dict(id="b")],
+    )
+    row = live_row("a", reply)
+    assert row["selected"] == ["a"] and row["presented"] == ["a", "b"]
+
+
+def test_topic_tokens_account_for_plural_and_compound_forms():
+    assert assessment.topic_terms("river valleys and water bodies") == assessment.topic_terms(
+        "river valley and water body"
+    )
+    step = research.Step(topic="Coastal breakwaters", tried=[], count=0)
+    assert assessment.topic_match(step, {}, "Built a break water along the harbor.")
+
+
+@pytest.mark.asyncio
+async def test_original_feature_is_checked_before_review_limit(monkeypatch):
+    area = research.Area(name="Coral Inlet", parent="Florida", kind="feature")
+    records = {
+        str(i): {"dct_title_s": f"Harbor chart {i}", "dct_spatial_sm": "Florida"} for i in range(12)
+    }
+    records["11"]["dct_title_s"] = "Coral Inlet chart"
+    monkeypatch.setattr(catalog, "search_ids", AsyncMock(return_value=(list(records), 12)))
+    monkeypatch.setattr(catalog, "evidence", AsyncMock(return_value=records))
+    monkeypatch.setattr(research, "passages", AsyncMock(return_value=({}, [])))
+    result = await research.retrieve([("q", "chart")], "", None, None, experiment=False, area=area)
+    assert result.ids == result.direct == list(result.records) == ["11"]
+    assert result.filtered and result.total == 1
+
+
+@pytest.mark.asyncio
+async def test_unknown_date_is_not_evidence_of_requested_period(monkeypatch):
+    rows = [dict(title="Forests of Vermont", url="https://www.loc.gov/item/test/")]
+    monkeypatch.setattr(external, "read", AsyncMock(return_value={"results": rows}))
+    assert not await external.search("LOC", "forests", "Vermont", "1920", "1940")
+    rows[0]["date"] = "1935"
+    assert len(await external.search("LOC", "forests", "Vermont", "1920", "1940")) == 1
+
+
+@pytest.mark.asyncio
+async def test_missing_encoder_keeps_the_lexical_ranking(monkeypatch):
+    monkeypatch.setenv("CONVERSATION_MODEL_DIR", "unavailable")
+
+    def fail(texts):
+        raise OSError
+
+    monkeypatch.setattr(selection, "similarity", fail)
+    rows = {"a": {"dct_title_s": "Bridge"}, "b": {"dct_title_s": "Quarries"}}
+    pool = research.Results(list(rows), 2, rows, 2, None, {}, [], [], "", [], [])
+    ids, _ = await selection.rank([pool], target("Quarries"), None)
+    assert ids == ["b", "a"]

@@ -1,0 +1,2784 @@
+[
+  {
+    "project": "Railroads and town growth",
+    "pairs": [
+      [
+        "q",
+        "railroad maps"
+      ],
+      [
+        "include_filters[year_range][start]",
+        "1870"
+      ],
+      [
+        "include_filters[year_range][end]",
+        "1900"
+      ],
+      [
+        "include_filters[dct_spatial_sm][]",
+        "Wisconsin"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Wisconsin",
+        "parent": "United States",
+        "kind": "state"
+      }
+    ],
+    "needs": [
+      {
+        "term": "railroad maps",
+        "retries": [
+          "railway map",
+          "transportation map"
+        ],
+        "label": "Wisconsin railroad maps showing town connections, 1870-1900",
+        "first": 1870,
+        "last": 1900
+      },
+      {
+        "term": "railroads",
+        "retries": [
+          "railway",
+          "transportation"
+        ],
+        "label": "Wisconsin railroad datasets or maps with town links, 1870-1900",
+        "first": 1870,
+        "last": 1900
+      }
+    ],
+    "time_role": "publication",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Campus expansion",
+    "pairs": [
+      [
+        "q",
+        "aerial photos"
+      ],
+      [
+        "geo_label",
+        "Minneapolis, Hennepin County, Minnesota, United States"
+      ],
+      [
+        "include_filters[geo][type]",
+        "bbox"
+      ],
+      [
+        "include_filters[geo][field]",
+        "dcat_bbox"
+      ],
+      [
+        "include_filters[geo][top_left][lat]",
+        "45.0512576"
+      ],
+      [
+        "include_filters[geo][top_left][lon]",
+        "-93.329125"
+      ],
+      [
+        "include_filters[geo][bottom_right][lat]",
+        "44.8906175"
+      ],
+      [
+        "include_filters[geo][bottom_right][lon]",
+        "-93.193859"
+      ],
+      [
+        "include_filters[geo][relation]",
+        "intersects"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Minneapolis",
+        "parent": "Minnesota",
+        "kind": "settlement"
+      }
+    ],
+    "needs": [
+      {
+        "term": "aerial photos",
+        "retries": [
+          "aerial",
+          "campus views"
+        ],
+        "label": "1940s aerial photos of the University of Minnesota Minneapolis campus showing postwar expansion evidence",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "aerial photos",
+        "retries": [
+          "aerial",
+          "campus views"
+        ],
+        "label": "1970s aerial photos of the University of Minnesota Minneapolis campus showing postwar expansion evidence",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "observation",
+    "visual": "University of Minnesota Minneapolis campus expansion after World War II; aerial views from the 1940s and 1970s",
+    "skip": false
+  },
+  {
+    "project": "Selling Chicago",
+    "pairs": [
+      [
+        "q",
+        "Chicago bird's-eye view"
+      ],
+      [
+        "geo_label",
+        "Chicago, South Chicago Township, Cook County, Illinois, United States"
+      ],
+      [
+        "include_filters[geo][type]",
+        "bbox"
+      ],
+      [
+        "include_filters[geo][field]",
+        "dcat_bbox"
+      ],
+      [
+        "include_filters[geo][top_left][lat]",
+        "42.0230529"
+      ],
+      [
+        "include_filters[geo][top_left][lon]",
+        "-87.9400876"
+      ],
+      [
+        "include_filters[geo][bottom_right][lat]",
+        "41.644531"
+      ],
+      [
+        "include_filters[geo][bottom_right][lon]",
+        "-87.5241243"
+      ],
+      [
+        "include_filters[geo][relation]",
+        "intersects"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Chicago",
+        "parent": "Illinois",
+        "kind": "settlement"
+      }
+    ],
+    "needs": [
+      {
+        "term": "Chicago bird's-eye view",
+        "retries": [
+          "bird's-eye",
+          "Chicago panorama"
+        ],
+        "label": "Bird’s-eye views of Chicago showing industrial scenery",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "Chicago industry maps",
+        "retries": [
+          "industry map",
+          "manufacturing map"
+        ],
+        "label": "Maps or atlases promoting industry in Chicago",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "unspecified",
+    "visual": "Chicago with factories or smokestacks visible",
+    "skip": false
+  },
+  {
+    "project": "Farming and soil",
+    "pairs": [
+      [
+        "q",
+        "soil survey"
+      ],
+      [
+        "geo_label",
+        "Story County, Iowa, United States"
+      ],
+      [
+        "include_filters[geo][type]",
+        "bbox"
+      ],
+      [
+        "include_filters[geo][field]",
+        "dcat_bbox"
+      ],
+      [
+        "include_filters[geo][top_left][lat]",
+        "42.2093575"
+      ],
+      [
+        "include_filters[geo][top_left][lon]",
+        "-93.6987322"
+      ],
+      [
+        "include_filters[geo][bottom_right][lat]",
+        "41.8627934"
+      ],
+      [
+        "include_filters[geo][bottom_right][lon]",
+        "-93.2315516"
+      ],
+      [
+        "include_filters[geo][relation]",
+        "intersects"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Story County",
+        "parent": "Iowa",
+        "kind": "settlement"
+      }
+    ],
+    "needs": [
+      {
+        "term": "soil survey",
+        "retries": [
+          "soils",
+          "soil map"
+        ],
+        "label": "Story County, Iowa soil survey map showing mapped soil units and land capability for crop location context",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "land use",
+        "retries": [
+          "cropland",
+          "agriculture"
+        ],
+        "label": "Story County, Iowa map or dataset linking soil units to likely crop use or agricultural patterns",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "unspecified",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Waterfront history",
+    "pairs": [
+      [
+        "q",
+        "Sanborn fire insurance maps"
+      ],
+      [
+        "include_filters[year_range][end]",
+        "1919"
+      ],
+      [
+        "geo_label",
+        "Milwaukee, Milwaukee County, Wisconsin, United States"
+      ],
+      [
+        "include_filters[geo][type]",
+        "bbox"
+      ],
+      [
+        "include_filters[geo][field]",
+        "dcat_bbox"
+      ],
+      [
+        "include_filters[geo][top_left][lat]",
+        "43.1949437"
+      ],
+      [
+        "include_filters[geo][top_left][lon]",
+        "-88.0710611"
+      ],
+      [
+        "include_filters[geo][bottom_right][lat]",
+        "42.920816"
+      ],
+      [
+        "include_filters[geo][bottom_right][lon]",
+        "-87.8627124"
+      ],
+      [
+        "include_filters[geo][relation]",
+        "intersects"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Milwaukee",
+        "parent": "Wisconsin",
+        "kind": "settlement"
+      }
+    ],
+    "needs": [
+      {
+        "term": "Sanborn fire insurance maps",
+        "retries": [
+          "fire insurance maps",
+          "Sanborn Milwaukee"
+        ],
+        "label": "Milwaukee Sanborn maps with waterfront coverage published before 1920",
+        "first": null,
+        "last": 1919
+      },
+      {
+        "term": "Milwaukee maps",
+        "retries": [
+          "city maps",
+          "historical maps"
+        ],
+        "label": "Milwaukee map collections that include pre-1920 waterfront detail",
+        "first": null,
+        "last": 1919
+      }
+    ],
+    "time_role": "publication",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Housing burden",
+    "pairs": [
+      [
+        "q",
+        "renter burden"
+      ],
+      [
+        "geo_label",
+        "Detroit, Wayne County, Michigan, United States"
+      ],
+      [
+        "include_filters[geo][type]",
+        "bbox"
+      ],
+      [
+        "include_filters[geo][field]",
+        "dcat_bbox"
+      ],
+      [
+        "include_filters[geo][top_left][lat]",
+        "42.4503959"
+      ],
+      [
+        "include_filters[geo][top_left][lon]",
+        "-83.287959"
+      ],
+      [
+        "include_filters[geo][bottom_right][lat]",
+        "42.255192"
+      ],
+      [
+        "include_filters[geo][bottom_right][lon]",
+        "-82.9104391"
+      ],
+      [
+        "include_filters[geo][relation]",
+        "intersects"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Detroit",
+        "parent": "Michigan",
+        "kind": "settlement"
+      }
+    ],
+    "needs": [
+      {
+        "term": "renter burden",
+        "retries": [
+          "rent burden",
+          "housing cost"
+        ],
+        "label": "Census tract estimates for renters spending 30%+ of income on rent in Detroit; include tract geography and cou",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "income rent",
+        "retries": [
+          "housing income",
+          "gross rent"
+        ],
+        "label": "Supporting tract dataset with renter household income and gross rent variables for Detroit; include tract geog",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "attribute",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Wetland loss",
+    "pairs": [
+      [
+        "q",
+        "wetland inventory"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Dane County",
+        "parent": "Wisconsin",
+        "kind": "region"
+      }
+    ],
+    "needs": [
+      {
+        "term": "wetland inventory",
+        "retries": [
+          "wetlands",
+          "wetland dataset"
+        ],
+        "label": "Historic wetland inventory for Dane County, Wisconsin, downloadable for GIS comparison",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "wetland inventory",
+        "retries": [
+          "wetlands",
+          "wetland dataset"
+        ],
+        "label": "Recent wetland inventory for Dane County, Wisconsin, downloadable for GIS comparison",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "attribute",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Environmental justice",
+    "pairs": [
+      [
+        "q",
+        "redlining"
+      ],
+      [
+        "geo_label",
+        "Minneapolis, Hennepin County, Minnesota, United States"
+      ],
+      [
+        "include_filters[geo][type]",
+        "bbox"
+      ],
+      [
+        "include_filters[geo][field]",
+        "dcat_bbox"
+      ],
+      [
+        "include_filters[geo][top_left][lat]",
+        "45.0512576"
+      ],
+      [
+        "include_filters[geo][top_left][lon]",
+        "-93.329125"
+      ],
+      [
+        "include_filters[geo][bottom_right][lat]",
+        "44.8906175"
+      ],
+      [
+        "include_filters[geo][bottom_right][lon]",
+        "-93.193859"
+      ],
+      [
+        "include_filters[geo][relation]",
+        "intersects"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Minneapolis",
+        "parent": "Minnesota",
+        "kind": "settlement"
+      }
+    ],
+    "needs": [
+      {
+        "term": "redlining",
+        "retries": [
+          "HOLC maps",
+          "residential security maps"
+        ],
+        "label": "Historical redlining polygons for Minneapolis with neighborhood grades",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "tree canopy",
+        "retries": [
+          "urban tree cover",
+          "canopy cover"
+        ],
+        "label": "Current Minneapolis tree canopy dataset with spatial coverage by area",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "attribute",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Dairy consolidation",
+    "pairs": [
+      [
+        "q",
+        "dairy farms"
+      ],
+      [
+        "include_filters[dct_spatial_sm][]",
+        "Wisconsin"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Wisconsin",
+        "parent": "United States",
+        "kind": "state"
+      }
+    ],
+    "needs": [
+      {
+        "term": "dairy farms",
+        "retries": [
+          "farms",
+          "agriculture"
+        ],
+        "label": "County-level dairy farm counts in Wisconsin for 2017 and 2022",
+        "first": 2017,
+        "last": 2022
+      },
+      {
+        "term": "milk cows",
+        "retries": [
+          "cows",
+          "livestock"
+        ],
+        "label": "County-level milk cow counts in Wisconsin for 2017 and 2022",
+        "first": 2017,
+        "last": 2022
+      }
+    ],
+    "time_role": "observation",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Flood exposure",
+    "pairs": [
+      [
+        "q",
+        "building footprints"
+      ],
+      [
+        "geo_label",
+        "Johnson County, Iowa, United States"
+      ],
+      [
+        "include_filters[geo][type]",
+        "bbox"
+      ],
+      [
+        "include_filters[geo][field]",
+        "dcat_bbox"
+      ],
+      [
+        "include_filters[geo][top_left][lat]",
+        "41.8620363"
+      ],
+      [
+        "include_filters[geo][top_left][lon]",
+        "-91.834181"
+      ],
+      [
+        "include_filters[geo][bottom_right][lat]",
+        "41.4233015"
+      ],
+      [
+        "include_filters[geo][bottom_right][lon]",
+        "-91.3658861"
+      ],
+      [
+        "include_filters[geo][relation]",
+        "intersects"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Johnson County",
+        "parent": "Iowa",
+        "kind": "district"
+      }
+    ],
+    "needs": [
+      {
+        "term": "building footprints",
+        "retries": [
+          "footprints",
+          "buildings"
+        ],
+        "label": "Johnson County, Iowa building footprints; downloadable vector data with building outlines",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "fema flood hazards",
+        "retries": [
+          "flood zones",
+          "floodplain"
+        ],
+        "label": "Johnson County, Iowa FEMA flood hazard polygons; downloadable flood zone polygons",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "unspecified",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Copper mining on the Keweenaw Peninsula",
+    "pairs": [
+      [
+        "q",
+        "copper mines"
+      ],
+      [
+        "include_filters[year_range][end]",
+        "1919"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Keweenaw Peninsula",
+        "parent": "Michigan",
+        "kind": "feature"
+      }
+    ],
+    "needs": [
+      {
+        "term": "copper mines",
+        "retries": [
+          "copper",
+          "mines"
+        ],
+        "label": "Map showing copper mines on the Keweenaw Peninsula, pre-1920",
+        "first": null,
+        "last": 1920
+      },
+      {
+        "term": "mining map",
+        "retries": [
+          "mining",
+          "mines"
+        ],
+        "label": "Broader map of mining features on the Keweenaw Peninsula, pre-1920",
+        "first": null,
+        "last": 1920
+      }
+    ],
+    "time_role": "publication",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Battlefield cartography at Gettysburg",
+    "pairs": [
+      [
+        "q",
+        "Gettysburg"
+      ],
+      [
+        "geo_label",
+        "Gettysburg, Adams County, Pennsylvania, United States"
+      ],
+      [
+        "include_filters[geo][type]",
+        "bbox"
+      ],
+      [
+        "include_filters[geo][field]",
+        "dcat_bbox"
+      ],
+      [
+        "include_filters[geo][top_left][lat]",
+        "39.84384"
+      ],
+      [
+        "include_filters[geo][top_left][lon]",
+        "-77.2466417"
+      ],
+      [
+        "include_filters[geo][bottom_right][lat]",
+        "39.8158078"
+      ],
+      [
+        "include_filters[geo][bottom_right][lon]",
+        "-77.217621"
+      ],
+      [
+        "include_filters[geo][relation]",
+        "intersects"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Gettysburg",
+        "parent": "Pennsylvania",
+        "kind": "settlement"
+      }
+    ],
+    "needs": [
+      {
+        "term": "Gettysburg",
+        "retries": [
+          "Gettysburg maps",
+          "battle maps"
+        ],
+        "label": "Battle map showing Union and Confederate troop positions at Gettysburg",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "troop positions",
+        "retries": [
+          "troop map",
+          "order of battle"
+        ],
+        "label": "Source showing Union and Confederate deployment positions",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "event",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Promoting national parks",
+    "pairs": [
+      [
+        "q",
+        "Yellowstone map"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Yellowstone National Park",
+        "parent": "United States",
+        "kind": "feature"
+      }
+    ],
+    "needs": [
+      {
+        "term": "Yellowstone map",
+        "retries": [
+          "park map",
+          "tourist map"
+        ],
+        "label": "Illustrated map of Yellowstone National Park with wildlife drawings",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "wildlife illustrations",
+        "retries": [
+          "animal drawings",
+          "nature illustrations"
+        ],
+        "label": "Wildlife drawings shown on Yellowstone map",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "unspecified",
+    "visual": "Yellowstone National Park map with wildlife drawings",
+    "skip": false
+  },
+  {
+    "project": "Public libraries in Indiana",
+    "pairs": [
+      [
+        "q",
+        "public libraries"
+      ],
+      [
+        "include_filters[dct_spatial_sm][]",
+        "Indiana"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Indiana",
+        "parent": "United States",
+        "kind": "state"
+      }
+    ],
+    "needs": [
+      {
+        "term": "public libraries",
+        "retries": [
+          "libraries",
+          "library points"
+        ],
+        "label": "Public library point locations in Indiana with coordinates",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "library locations",
+        "retries": [
+          "facility locations",
+          "point dataset"
+        ],
+        "label": "General location dataset with a public library variable for Indiana",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "unspecified",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "A volcano before and after eruption",
+    "pairs": [
+      [
+        "q",
+        "Mount St. Helens topographic map"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Mount St. Helens",
+        "parent": "Washington",
+        "kind": "feature"
+      }
+    ],
+    "needs": [
+      {
+        "term": "Mount St. Helens topographic map",
+        "retries": [
+          "topographic map",
+          "USGS map"
+        ],
+        "label": "Pre-eruption summit topographic map of Mount St. Helens, Washington, before 1980 eruption",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "Mount St. Helens topographic map",
+        "retries": [
+          "topographic map",
+          "USGS map"
+        ],
+        "label": "Post-eruption summit topographic map of Mount St. Helens, Washington, after 1980 eruption",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "event",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Bicycle safety in Madison",
+    "pairs": [
+      [
+        "q",
+        "bicycle crashes"
+      ],
+      [
+        "geo_label",
+        "Madison, Dane County, Wisconsin, United States"
+      ],
+      [
+        "include_filters[geo][type]",
+        "bbox"
+      ],
+      [
+        "include_filters[geo][field]",
+        "dcat_bbox"
+      ],
+      [
+        "include_filters[geo][top_left][lat]",
+        "43.171916"
+      ],
+      [
+        "include_filters[geo][top_left][lon]",
+        "-89.571661"
+      ],
+      [
+        "include_filters[geo][bottom_right][lat]",
+        "42.9981494"
+      ],
+      [
+        "include_filters[geo][bottom_right][lon]",
+        "-89.2320848"
+      ],
+      [
+        "include_filters[geo][relation]",
+        "intersects"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Madison",
+        "parent": "Wisconsin",
+        "kind": "settlement"
+      }
+    ],
+    "needs": [
+      {
+        "term": "bicycle crashes",
+        "retries": [
+          "crash dataset",
+          "traffic crashes"
+        ],
+        "label": "Crash locations in Madison with bicycle involvement and coordinates",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "bike lanes",
+        "retries": [
+          "bike network",
+          "bicycle facilities"
+        ],
+        "label": "Bike lane network for Madison for spatial comparison",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "unspecified",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Groundwater in Minnesota",
+    "pairs": [
+      [
+        "q",
+        "wells"
+      ],
+      [
+        "geo_label",
+        "Olmsted County, Minnesota, United States"
+      ],
+      [
+        "include_filters[geo][type]",
+        "bbox"
+      ],
+      [
+        "include_filters[geo][field]",
+        "dcat_bbox"
+      ],
+      [
+        "include_filters[geo][top_left][lat]",
+        "44.1955011"
+      ],
+      [
+        "include_filters[geo][top_left][lon]",
+        "-92.6893891"
+      ],
+      [
+        "include_filters[geo][bottom_right][lat]",
+        "43.8338592"
+      ],
+      [
+        "include_filters[geo][bottom_right][lon]",
+        "-92.0789369"
+      ],
+      [
+        "include_filters[geo][relation]",
+        "intersects"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Olmsted County",
+        "parent": "Minnesota",
+        "kind": "district"
+      }
+    ],
+    "needs": [
+      {
+        "term": "wells",
+        "retries": [
+          "domestic wells",
+          "well depth"
+        ],
+        "label": "Olmsted County well locations and total depth field",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "drilling logs",
+        "retries": [
+          "well logs",
+          "construction records"
+        ],
+        "label": "Olmsted County records with location and total well depth",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "unspecified",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Digital exclusion in Ohio",
+    "pairs": [
+      [
+        "q",
+        "internet access"
+      ],
+      [
+        "geo_label",
+        "Cleveland, Cuyahoga County, Ohio, United States"
+      ],
+      [
+        "include_filters[geo][type]",
+        "bbox"
+      ],
+      [
+        "include_filters[geo][field]",
+        "dcat_bbox"
+      ],
+      [
+        "include_filters[geo][top_left][lat]",
+        "41.604436"
+      ],
+      [
+        "include_filters[geo][top_left][lon]",
+        "-81.8790937"
+      ],
+      [
+        "include_filters[geo][bottom_right][lat]",
+        "41.390628"
+      ],
+      [
+        "include_filters[geo][bottom_right][lon]",
+        "-81.532744"
+      ],
+      [
+        "include_filters[geo][relation]",
+        "intersects"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Cleveland",
+        "parent": "Ohio",
+        "kind": "settlement"
+      }
+    ],
+    "needs": [
+      {
+        "term": "internet access",
+        "retries": [
+          "internet",
+          "broadband"
+        ],
+        "label": "ACS tract-level table for internet access in households, Cleveland Ohio, share with no internet access",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "household internet",
+        "retries": [
+          "household connectivity",
+          "internet subscription"
+        ],
+        "label": "ACS tract-level dataset with household internet subscription status, Cleveland Ohio, usable for no-access shar",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "unspecified",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "School district consolidation in Iowa",
+    "pairs": [
+      [
+        "q",
+        "school district boundaries"
+      ],
+      [
+        "include_filters[dct_spatial_sm][]",
+        "Iowa"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Iowa",
+        "parent": "United States",
+        "kind": "state"
+      }
+    ],
+    "needs": [
+      {
+        "term": "school district boundaries",
+        "retries": [
+          "school district",
+          "education districts"
+        ],
+        "label": "Iowa school district boundary dataset with statewide coverage near 2000",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "school district boundaries",
+        "retries": [
+          "school district",
+          "education districts"
+        ],
+        "label": "Iowa school district boundary dataset with statewide coverage near 2020",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "publication",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Wind power and bird conservation",
+    "pairs": [
+      [
+        "q",
+        "wind turbines"
+      ],
+      [
+        "include_filters[dct_spatial_sm][]",
+        "Nebraska"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Nebraska",
+        "parent": "United States",
+        "kind": "state"
+      }
+    ],
+    "needs": [
+      {
+        "term": "wind turbines",
+        "retries": [
+          "wind",
+          "energy"
+        ],
+        "label": "Nebraska turbine locations with coordinates and source details",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "sandhill crane corridor",
+        "retries": [
+          "crane corridor",
+          "migration"
+        ],
+        "label": "Sandhill crane migration corridor layer for Nebraska with source and geometry",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "unspecified",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Logging on the Saginaw River",
+    "pairs": [
+      [
+        "q",
+        "sawmills"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Saginaw River",
+        "parent": "Michigan",
+        "kind": "feature"
+      }
+    ],
+    "needs": [
+      {
+        "term": "sawmills",
+        "retries": [
+          "mills",
+          "industrial sites"
+        ],
+        "label": "Late-1800s map showing sawmills along the Saginaw River, Michigan",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "Saginaw River",
+        "retries": [
+          "Saginaw Bay",
+          "Saginaw County"
+        ],
+        "label": "Map coverage for the Saginaw River corridor in Michigan",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "observation",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "The Oregon Trail",
+    "pairs": [
+      [
+        "q",
+        "Oregon Trail"
+      ],
+      [
+        "include_filters[dct_spatial_sm][]",
+        "Nebraska"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Nebraska",
+        "parent": "United States",
+        "kind": "state"
+      }
+    ],
+    "needs": [
+      {
+        "term": "Oregon Trail",
+        "retries": [
+          "trail",
+          "migration"
+        ],
+        "label": "Historical map evidence for the Oregon Trail across Nebraska",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "Nebraska history map",
+        "retries": [
+          "Nebraska",
+          "state map"
+        ],
+        "label": "Map source covering Nebraska with historic route context",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "unspecified",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Art and transit in London",
+    "pairs": [
+      [
+        "q",
+        "London Underground map"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "London",
+        "parent": "England",
+        "kind": "settlement"
+      }
+    ],
+    "needs": [
+      {
+        "term": "London Underground map",
+        "retries": [
+          "tube map",
+          "underground map"
+        ],
+        "label": "Schematic London Underground map from the 1930s, London, visual evidence",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "public transit graphic design",
+        "retries": [
+          "transport design",
+          "transit map"
+        ],
+        "label": "Related public transit graphic design maps, London, for comparison",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "publication",
+    "visual": "1930s schematic London Underground map",
+    "skip": false
+  },
+  {
+    "project": "Food access in Baltimore",
+    "pairs": [
+      [
+        "q",
+        "farmers markets"
+      ],
+      [
+        "geo_label",
+        "Baltimore, Maryland, United States"
+      ],
+      [
+        "include_filters[geo][type]",
+        "bbox"
+      ],
+      [
+        "include_filters[geo][field]",
+        "dcat_bbox"
+      ],
+      [
+        "include_filters[geo][top_left][lat]",
+        "39.3719992"
+      ],
+      [
+        "include_filters[geo][top_left][lon]",
+        "-76.7112977"
+      ],
+      [
+        "include_filters[geo][bottom_right][lat]",
+        "39.1972328"
+      ],
+      [
+        "include_filters[geo][bottom_right][lon]",
+        "-76.5296757"
+      ],
+      [
+        "include_filters[geo][relation]",
+        "intersects"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Baltimore",
+        "parent": "Maryland",
+        "kind": "settlement"
+      }
+    ],
+    "needs": [
+      {
+        "term": "farmers markets",
+        "retries": [
+          "market locations",
+          "food markets"
+        ],
+        "label": "Baltimore farmers market location dataset with names and coordinates",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "business licenses",
+        "retries": [
+          "registered markets",
+          "market permits"
+        ],
+        "label": "Baltimore market registry or permit dataset for locating farmers markets",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "unspecified",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Hawaiian volcanism",
+    "pairs": [
+      [
+        "q",
+        "lava flows"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Hawaii",
+        "parent": "United States",
+        "kind": "country"
+      }
+    ],
+    "needs": [
+      {
+        "term": "lava flows",
+        "retries": [
+          "flows",
+          "volcanic deposits"
+        ],
+        "label": "Mauna Loa eruptions and lava flows map, Hawaii, showing flows from different eruptions",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "geologic map",
+        "retries": [
+          "geology",
+          "geologic survey"
+        ],
+        "label": "Hawaii geologic map with Mauna Loa eruption flows and units",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "unspecified",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Lead exposure and older housing",
+    "pairs": [
+      [
+        "q",
+        "lead screening"
+      ],
+      [
+        "geo_label",
+        "Philadelphia, Philadelphia County, Pennsylvania, United States"
+      ],
+      [
+        "include_filters[geo][type]",
+        "bbox"
+      ],
+      [
+        "include_filters[geo][field]",
+        "dcat_bbox"
+      ],
+      [
+        "include_filters[geo][top_left][lat]",
+        "40.1379593"
+      ],
+      [
+        "include_filters[geo][top_left][lon]",
+        "-75.280266"
+      ],
+      [
+        "include_filters[geo][bottom_right][lat]",
+        "39.867005"
+      ],
+      [
+        "include_filters[geo][bottom_right][lon]",
+        "-74.9558314"
+      ],
+      [
+        "include_filters[geo][relation]",
+        "intersects"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Philadelphia",
+        "parent": "Pennsylvania",
+        "kind": "settlement"
+      }
+    ],
+    "needs": [
+      {
+        "term": "lead screening",
+        "retries": [
+          "blood lead",
+          "childhood lead"
+        ],
+        "label": "Tract-level childhood blood lead screening results in Philadelphia, with counts or rates by census tract",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "housing age",
+        "retries": [
+          "older housing",
+          "year built"
+        ],
+        "label": "Tract-level share of homes built before 1950 in Philadelphia, by census tract",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "unspecified",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Coastal retreat",
+    "pairs": [
+      [
+        "q",
+        "shoreline"
+      ],
+      [
+        "include_filters[gbl_resourceClass_sm][]",
+        "Datasets"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Racine County",
+        "parent": "Wisconsin",
+        "kind": "region"
+      }
+    ],
+    "needs": [
+      {
+        "term": "shoreline",
+        "retries": [
+          "coastline",
+          "shoreline change"
+        ],
+        "label": "Lake Michigan shoreline dataset for Racine County, Wisconsin; earliest available dated shoreline observation o",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "shoreline",
+        "retries": [
+          "coastline",
+          "shoreline change"
+        ],
+        "label": "Lake Michigan shoreline dataset for Racine County, Wisconsin; a second shoreline dataset at least 30 years apa",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "observation",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Wildfire and forest management",
+    "pairs": [
+      [
+        "q",
+        "fire perimeter"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Northern California",
+        "parent": "California",
+        "kind": "region"
+      }
+    ],
+    "needs": [
+      {
+        "term": "fire perimeter",
+        "retries": [
+          "perimeter",
+          "wildfire"
+        ],
+        "label": "Fire perimeter polygons for northern California study area with download access and GIS-ready geometry",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "federal land ownership",
+        "retries": [
+          "ownership",
+          "public lands"
+        ],
+        "label": "Federal land ownership boundaries in northern California for GIS overlay",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "unspecified",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Rural commuting",
+    "pairs": [
+      [
+        "q",
+        "commuting patterns"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Kansas",
+        "parent": "United States",
+        "kind": "state"
+      },
+      {
+        "name": "Missouri",
+        "parent": "United States",
+        "kind": "state"
+      }
+    ],
+    "needs": [
+      {
+        "term": "commuting patterns",
+        "retries": [
+          "commuting",
+          "journey to work"
+        ],
+        "label": "County-to-county commute flows for Kansas and Missouri; cross-state workers",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "origin destination",
+        "retries": [
+          "flow data",
+          "commuter flows"
+        ],
+        "label": "Census origin-destination dataset with county origin and county destination; counts of workers crossing state ",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "unspecified",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Language access in schools",
+    "pairs": [
+      [
+        "q",
+        "school boundaries"
+      ],
+      [
+        "geo_label",
+        "Portland, Multnomah County, Oregon, United States"
+      ],
+      [
+        "include_filters[geo][type]",
+        "bbox"
+      ],
+      [
+        "include_filters[geo][field]",
+        "dcat_bbox"
+      ],
+      [
+        "include_filters[geo][top_left][lat]",
+        "45.6528812"
+      ],
+      [
+        "include_filters[geo][top_left][lon]",
+        "-122.8367489"
+      ],
+      [
+        "include_filters[geo][bottom_right][lat]",
+        "45.432536"
+      ],
+      [
+        "include_filters[geo][bottom_right][lon]",
+        "-122.4720252"
+      ],
+      [
+        "include_filters[geo][relation]",
+        "intersects"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Portland",
+        "parent": "Oregon",
+        "kind": "settlement"
+      }
+    ],
+    "needs": [
+      {
+        "term": "school boundaries",
+        "retries": [
+          "attendance zones",
+          "school districts"
+        ],
+        "label": "School attendance boundaries for Portland, Oregon",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "limited English",
+        "retries": [
+          "language access",
+          "census language"
+        ],
+        "label": "Small-area estimates of people who speak limited English in Portland, Oregon",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "unspecified",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Immigration through New York",
+    "pairs": [],
+    "areas": [],
+    "needs": [
+      {
+        "term": "Harbor map",
+        "retries": [
+          "harbor map",
+          "map"
+        ],
+        "label": "New York Harbor map showing Ellis Island, around 1900",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "Immigration map",
+        "retries": [
+          "immigration map",
+          "history map"
+        ],
+        "label": "Related map or atlas plate on immigration and Ellis Island context",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "unspecified",
+    "visual": "",
+    "skip": true
+  },
+  {
+    "project": "Recreation on Minnesota lakes",
+    "pairs": [
+      [
+        "q",
+        "Lake Minnetonka bathymetry"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Lake Minnetonka",
+        "parent": "Minnesota",
+        "kind": "feature"
+      }
+    ],
+    "needs": [
+      {
+        "term": "bathymetry",
+        "retries": [
+          "depth map",
+          "lake depths"
+        ],
+        "label": "Lake Minnetonka water depths and contour evidence",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "Lake Minnetonka",
+        "retries": [
+          "Minnetonka lake map",
+          "Minnesota lake"
+        ],
+        "label": "Lake Minnetonka map source with depth detail",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "unspecified",
+    "visual": "underwater terrain water depths depth contours Lake Minnetonka",
+    "skip": false
+  },
+  {
+    "project": "History of the printing press",
+    "pairs": [
+      [
+        "q",
+        "Africa"
+      ],
+      [
+        "include_filters[gbl_resourceClass_sm][]",
+        "Maps"
+      ],
+      [
+        "include_filters[year_range][end]",
+        "1749"
+      ]
+    ],
+    "areas": [],
+    "needs": [
+      {
+        "term": "Africa",
+        "retries": [
+          "Africa map"
+        ],
+        "label": "Printed map of Africa published before 1750",
+        "first": null,
+        "last": 1750
+      },
+      {
+        "term": "cartography",
+        "retries": [
+          "map history",
+          "historical geography"
+        ],
+        "label": "Context on European mapping of Africa before 1750",
+        "first": null,
+        "last": 1750
+      }
+    ],
+    "time_role": "publication",
+    "visual": "Africa map printed",
+    "skip": false
+  },
+  {
+    "project": "Local government in Ohio",
+    "pairs": [
+      [
+        "q",
+        "county boundaries"
+      ],
+      [
+        "include_filters[dct_spatial_sm][]",
+        "Ohio"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Ohio",
+        "parent": "United States",
+        "kind": "state"
+      }
+    ],
+    "needs": [
+      {
+        "term": "county boundaries",
+        "retries": [
+          "counties",
+          "administrative boundaries"
+        ],
+        "label": "Ohio county boundary dataset with county polygons",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "county statistics",
+        "retries": [
+          "county data",
+          "tabular county values"
+        ],
+        "label": "Ohio county dataset with joinable county IDs for choropleth",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "unspecified",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Public space in a city",
+    "pairs": [
+      [
+        "q",
+        "parks"
+      ],
+      [
+        "include_filters[gbl_resourceClass_sm][]",
+        "Maps"
+      ],
+      [
+        "geo_label",
+        "Pittsburgh, Allegheny County, Pennsylvania, United States"
+      ],
+      [
+        "include_filters[geo][type]",
+        "bbox"
+      ],
+      [
+        "include_filters[geo][field]",
+        "dcat_bbox"
+      ],
+      [
+        "include_filters[geo][top_left][lat]",
+        "40.5012021"
+      ],
+      [
+        "include_filters[geo][top_left][lon]",
+        "-80.095517"
+      ],
+      [
+        "include_filters[geo][bottom_right][lat]",
+        "40.36152"
+      ],
+      [
+        "include_filters[geo][bottom_right][lon]",
+        "-79.865728"
+      ],
+      [
+        "include_filters[geo][relation]",
+        "intersects"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Pittsburgh",
+        "parent": "Pennsylvania",
+        "kind": "settlement"
+      }
+    ],
+    "needs": [
+      {
+        "term": "parks",
+        "retries": [
+          "park layer",
+          "public lands"
+        ],
+        "label": "Pittsburgh public parks layer with park boundaries and names",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "recreation",
+        "retries": [
+          "open space",
+          "green space"
+        ],
+        "label": "Pittsburgh outdoor recreation areas GIS layer or map",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "unspecified",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Transit access and aging",
+    "pairs": [
+      [
+        "q",
+        "bus stops"
+      ],
+      [
+        "geo_label",
+        "Columbus, Franklin County, Ohio, United States"
+      ],
+      [
+        "include_filters[geo][type]",
+        "bbox"
+      ],
+      [
+        "include_filters[geo][field]",
+        "dcat_bbox"
+      ],
+      [
+        "include_filters[geo][top_left][lat]",
+        "40.1573082"
+      ],
+      [
+        "include_filters[geo][top_left][lon]",
+        "-83.2101797"
+      ],
+      [
+        "include_filters[geo][bottom_right][lat]",
+        "39.8086936"
+      ],
+      [
+        "include_filters[geo][bottom_right][lon]",
+        "-82.7713119"
+      ],
+      [
+        "include_filters[geo][relation]",
+        "intersects"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Columbus",
+        "parent": "Ohio",
+        "kind": "settlement"
+      }
+    ],
+    "needs": [
+      {
+        "term": "bus stops",
+        "retries": [
+          "transit stops"
+        ],
+        "label": "Bus stop locations in Columbus, Ohio",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "age 65",
+        "retries": [
+          "population age 65"
+        ],
+        "label": "Estimated residents age 65+ by census tract in Columbus, Ohio",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "attribute",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Reconstructing historical vegetation",
+    "pairs": [
+      [
+        "q",
+        "vegetation"
+      ],
+      [
+        "include_filters[dct_spatial_sm][]",
+        "Illinois"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Illinois",
+        "parent": "United States",
+        "kind": "state"
+      }
+    ],
+    "needs": [
+      {
+        "term": "vegetation",
+        "retries": [
+          "prairie",
+          "land cover"
+        ],
+        "label": "Reconstructed pre-settlement vegetation for Illinois with spatial coverage",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "crops",
+        "retries": [
+          "cropland",
+          "crop cover"
+        ],
+        "label": "Modern crop cover layer for Illinois with GIS format",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "unspecified",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Industrial cleanup across state lines",
+    "pairs": [
+      [
+        "q",
+        "hazardous waste cleanup sites"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "New Jersey",
+        "parent": "United States",
+        "kind": "state"
+      },
+      {
+        "name": "Pennsylvania",
+        "parent": "United States",
+        "kind": "state"
+      }
+    ],
+    "needs": [
+      {
+        "term": "hazardous waste cleanup sites",
+        "retries": [
+          "cleanup sites",
+          "contaminated sites"
+        ],
+        "label": "site locations in New Jersey with coordinates and site identifiers",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "hazardous waste cleanup sites",
+        "retries": [
+          "cleanup sites",
+          "contaminated sites"
+        ],
+        "label": "site locations in Pennsylvania with coordinates and site identifiers",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "unspecified",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Housing vacancy after recession",
+    "pairs": [
+      [
+        "q",
+        "housing vacancy"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "St. Louis",
+        "parent": "Missouri",
+        "kind": "settlement"
+      }
+    ],
+    "needs": [
+      {
+        "term": "housing vacancy",
+        "retries": [
+          "vacancy",
+          "occupancy"
+        ],
+        "label": "Housing vacancy rates for St. Louis tract geography with comparable 2010 and 2020 census measures",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "census tract boundaries",
+        "retries": [
+          "tracts",
+          "tract boundaries"
+        ],
+        "label": "Tract boundary file for St. Louis to match 2010 and 2020 geography",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "observation",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Archaeology of transportation",
+    "pairs": [
+      [
+        "q",
+        "Erie Canal"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Buffalo",
+        "parent": "New York",
+        "kind": "settlement"
+      },
+      {
+        "name": "Albany",
+        "parent": "New York",
+        "kind": "settlement"
+      }
+    ],
+    "needs": [
+      {
+        "term": "Erie Canal",
+        "retries": [
+          "canal map",
+          "transport map"
+        ],
+        "label": "Historical maps of the Erie Canal between Buffalo and Albany before enlargement",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "Erie Canal",
+        "retries": [
+          "canal atlas",
+          "state map"
+        ],
+        "label": "Historical maps of the Erie Canal between Buffalo and Albany after enlargement",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "publication",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "The Mississippi at the Twin Cities",
+    "pairs": [
+      [
+        "q",
+        "falls"
+      ],
+      [
+        "include_filters[year_range][start]",
+        "1800"
+      ],
+      [
+        "include_filters[year_range][end]",
+        "1899"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Minneapolis",
+        "parent": "Minnesota",
+        "kind": "settlement"
+      },
+      {
+        "name": "St. Anthony Falls",
+        "parent": "Minneapolis",
+        "kind": "feature"
+      }
+    ],
+    "needs": [
+      {
+        "term": "falls",
+        "retries": [
+          "waterfalls",
+          "river falls"
+        ],
+        "label": "Evidence for St. Anthony Falls on a nineteenth-century Minneapolis map",
+        "first": 1800,
+        "last": 1899
+      },
+      {
+        "term": "mills",
+        "retries": [
+          "mill sites",
+          "flour mills"
+        ],
+        "label": "Evidence for flour mills near St. Anthony Falls on a nineteenth-century Minneapolis map",
+        "first": 1800,
+        "last": 1899
+      }
+    ],
+    "time_role": "publication",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "The Black Death in historical atlases",
+    "pairs": [
+      [
+        "q",
+        "Black Death"
+      ],
+      [
+        "include_filters[gbl_resourceClass_sm][]",
+        "Maps"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Europe",
+        "parent": "",
+        "kind": "region"
+      }
+    ],
+    "needs": [
+      {
+        "term": "Black Death",
+        "retries": [
+          "plague",
+          "epidemic"
+        ],
+        "label": "Map of plague spread across Europe, 1300s, modern reconstruction",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "medieval Europe",
+        "retries": [
+          "Europe history",
+          "historical atlas"
+        ],
+        "label": "Atlas map of Europe in the 1300s, showing plague spread",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "event",
+    "visual": "spread of the Black Death across Europe",
+    "skip": false
+  },
+  {
+    "project": "The American Civil Rights movement",
+    "pairs": [
+      [
+        "q",
+        "residential security"
+      ],
+      [
+        "include_filters[gbl_resourceClass_sm][]",
+        "Maps"
+      ],
+      [
+        "geo_label",
+        "Detroit, Wayne County, Michigan, United States"
+      ],
+      [
+        "include_filters[geo][type]",
+        "bbox"
+      ],
+      [
+        "include_filters[geo][field]",
+        "dcat_bbox"
+      ],
+      [
+        "include_filters[geo][top_left][lat]",
+        "42.4503959"
+      ],
+      [
+        "include_filters[geo][top_left][lon]",
+        "-83.287959"
+      ],
+      [
+        "include_filters[geo][bottom_right][lat]",
+        "42.255192"
+      ],
+      [
+        "include_filters[geo][bottom_right][lon]",
+        "-82.9104391"
+      ],
+      [
+        "include_filters[geo][relation]",
+        "intersects"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Detroit",
+        "parent": "Michigan",
+        "kind": "settlement"
+      }
+    ],
+    "needs": [
+      {
+        "term": "residential security map",
+        "retries": [
+          "redlining map",
+          "security map"
+        ],
+        "label": "1930s Detroit residential security map showing neighborhood grades and boundaries for exhibit use",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "housing map",
+        "retries": [
+          "housing",
+          "map"
+        ],
+        "label": "Detroit housing map with segregation or lending-related neighborhood information in the 1930s",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "publication",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Camping in Michigan",
+    "pairs": [
+      [
+        "q",
+        "campgrounds"
+      ],
+      [
+        "include_filters[dct_spatial_sm][]",
+        "Michigan"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Michigan",
+        "parent": "United States",
+        "kind": "state"
+      }
+    ],
+    "needs": [
+      {
+        "term": "campgrounds",
+        "retries": [
+          "campground locations",
+          "parks"
+        ],
+        "label": "Michigan state park campground locations with coordinates or map points",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "state parks",
+        "retries": [
+          "park locations",
+          "recreation areas"
+        ],
+        "label": "Michigan state parks source that includes campground locations",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "unspecified",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Road trips on Route 66",
+    "pairs": [
+      [
+        "q",
+        "road map"
+      ],
+      [
+        "include_filters[year_range][start]",
+        "1950"
+      ],
+      [
+        "include_filters[year_range][end]",
+        "1959"
+      ],
+      [
+        "include_filters[dct_spatial_sm][]",
+        "Arizona"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Arizona",
+        "parent": "United States",
+        "kind": "state"
+      }
+    ],
+    "needs": [
+      {
+        "term": "road map",
+        "retries": [
+          "map",
+          "highway map"
+        ],
+        "label": "Arizona road map with Route 66, 1950s, illustrated",
+        "first": 1950,
+        "last": 1959
+      },
+      {
+        "term": "brochure",
+        "retries": [
+          "tourism brochure",
+          "travel brochure"
+        ],
+        "label": "Arizona tourism brochure with illustrated map, 1950s",
+        "first": 1950,
+        "last": 1959
+      }
+    ],
+    "time_role": "publication",
+    "visual": "illustrated road map of Arizona featuring Route 66",
+    "skip": false
+  },
+  {
+    "project": "Riparian forest in Vermont",
+    "pairs": [
+      [
+        "q",
+        "stream centerlines"
+      ],
+      [
+        "geo_label",
+        "Vermont, United States"
+      ],
+      [
+        "include_filters[geo][type]",
+        "bbox"
+      ],
+      [
+        "include_filters[geo][field]",
+        "dcat_bbox"
+      ],
+      [
+        "include_filters[geo][top_left][lat]",
+        "45.016665"
+      ],
+      [
+        "include_filters[geo][top_left][lon]",
+        "-73.43774"
+      ],
+      [
+        "include_filters[geo][bottom_right][lat]",
+        "42.72696"
+      ],
+      [
+        "include_filters[geo][bottom_right][lon]",
+        "-71.465386"
+      ],
+      [
+        "include_filters[geo][relation]",
+        "within"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Vermont",
+        "parent": "United States",
+        "kind": "state"
+      }
+    ],
+    "needs": [
+      {
+        "term": "stream centerlines",
+        "retries": [
+          "hydrography",
+          "streams"
+        ],
+        "label": "Vermont stream centerlines for watershed analysis",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "land cover",
+        "retries": [
+          "forest cover",
+          "land use"
+        ],
+        "label": "Vermont land cover with forest and agriculture classes",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "buffer zone",
+        "retries": [
+          "riparian buffer",
+          "proximity analysis"
+        ],
+        "label": "Data or layer to estimate forest cover within 100 meters of streams",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "unspecified",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Comparing air monitoring coverage",
+    "pairs": [
+      [
+        "q",
+        "ozone stations"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Wisconsin",
+        "parent": "United States",
+        "kind": "state"
+      },
+      {
+        "name": "Illinois",
+        "parent": "United States",
+        "kind": "state"
+      }
+    ],
+    "needs": [
+      {
+        "term": "ozone stations",
+        "retries": [
+          "monitoring sites",
+          "air stations"
+        ],
+        "label": "Wisconsin and Illinois ozone station coordinates with observation dates from one program",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "ozone data",
+        "retries": [
+          "air quality data",
+          "pollutant records"
+        ],
+        "label": "Observation dates for Wisconsin and Illinois ozone stations from one monitoring network",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "observation",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Historical segregation in Chicago",
+    "pairs": [
+      [
+        "q",
+        "population counts"
+      ],
+      [
+        "geo_label",
+        "Chicago, South Chicago Township, Cook County, Illinois, United States"
+      ],
+      [
+        "include_filters[geo][type]",
+        "bbox"
+      ],
+      [
+        "include_filters[geo][field]",
+        "dcat_bbox"
+      ],
+      [
+        "include_filters[geo][top_left][lat]",
+        "42.0230529"
+      ],
+      [
+        "include_filters[geo][top_left][lon]",
+        "-87.9400876"
+      ],
+      [
+        "include_filters[geo][bottom_right][lat]",
+        "41.644531"
+      ],
+      [
+        "include_filters[geo][bottom_right][lon]",
+        "-87.5241243"
+      ],
+      [
+        "include_filters[geo][relation]",
+        "intersects"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Chicago",
+        "parent": "Illinois",
+        "kind": "settlement"
+      }
+    ],
+    "needs": [
+      {
+        "term": "population counts",
+        "retries": [
+          "demographics",
+          "census"
+        ],
+        "label": "Chicago neighborhood-scale race counts for 1940 and 1970, by census tract",
+        "first": 1940,
+        "last": 1970
+      },
+      {
+        "term": "census tracts",
+        "retries": [
+          "tract boundaries",
+          "tracts"
+        ],
+        "label": "Chicago census tract boundary files matching 1940 and 1970 geography",
+        "first": 1940,
+        "last": 1970
+      }
+    ],
+    "time_role": "observation",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Irrigation and groundwater depletion",
+    "pairs": [
+      [
+        "q",
+        "irrigated cropland"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Texas High Plains",
+        "parent": "Texas",
+        "kind": "region"
+      },
+      {
+        "name": "Ogallala aquifer",
+        "parent": "Texas High Plains",
+        "kind": "feature"
+      }
+    ],
+    "needs": [
+      {
+        "term": "irrigated cropland",
+        "retries": [
+          "irrigation",
+          "cropland"
+        ],
+        "label": "Texas High Plains irrigated cropland extent and area since 2000",
+        "first": null,
+        "last": null
+      },
+      {
+        "term": "groundwater level",
+        "retries": [
+          "water levels",
+          "aquifer"
+        ],
+        "label": "Ogallala aquifer groundwater-level change since 2000",
+        "first": null,
+        "last": null
+      }
+    ],
+    "time_role": "attribute",
+    "visual": "",
+    "skip": false
+  },
+  {
+    "project": "Detecting tidal marsh loss",
+    "pairs": [
+      [
+        "q",
+        "tidal marsh"
+      ],
+      [
+        "include_filters[gbl_resourceClass_sm][]",
+        "Maps"
+      ],
+      [
+        "include_filters[dct_spatial_sm][]",
+        "Maryland"
+      ]
+    ],
+    "areas": [
+      {
+        "name": "Maryland",
+        "parent": "United States",
+        "kind": "state"
+      }
+    ],
+    "needs": [
+      {
+        "term": "tidal marsh",
+        "retries": [
+          "marsh",
+          "wetlands"
+        ],
+        "label": "Early 1990s land-cover map showing tidal marsh in Maryland side of Chesapeake Bay",
+        "first": 1990,
+        "last": 1994
+      },
+      {
+        "term": "land cover",
+        "retries": [
+          "land use",
+          "cover"
+        ],
+        "label": "About 2020 land-cover map for tidal marsh comparison in Maryland side of Chesapeake Bay",
+        "first": 2018,
+        "last": 2022
+      }
+    ],
+    "time_role": "observation",
+    "visual": "",
+    "skip": false
+  }
+]

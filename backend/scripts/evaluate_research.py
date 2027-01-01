@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 import json
 import math
+import os
 import random
 import statistics
 import time
@@ -36,17 +37,19 @@ async def collect(folder, *, projects=False, allow_external=False, cohort="v3"):
     folder.mkdir(exist_ok=False, parents=True)
     threads = [[q] for q in CASES["questions"]] + CASES["conversations"]
     if projects:
-        threads = [[p["question"], p["follow_up"]] for p in project_prompts(cohort)]
+        prompts = project_prompts(cohort)
+        threads = [[p["question"], p["follow_up"]] for p in prompts]
         (folder / "manifest.json").write_text(
             json.dumps(
                 dict(
                     cohort=cohort,
-                    signature=signature(project_prompts(cohort)),
+                    signature=signature(prompts),
                     allow_external=allow_external,
                 ),
                 indent=2,
             )
         )
+    rankings = []
     for number, thread in enumerate(threads):
         history = []
         params = ""
@@ -73,6 +76,11 @@ async def collect(folder, *, projects=False, allow_external=False, cohort="v3"):
             )
             if projects:
                 await external.supplement(answer, turn, emit)
+                if step == 0 and os.getenv("CONVERSATION_EVALUATION_ENABLED") == "true":
+                    from scripts.benchmark_retrieval import live_row
+
+                    name = prompts[number]["project"]
+                    rankings.append(live_row(name, answer.model_dump(exclude={"usage"})))
             elapsed = time.monotonic() - started
             pairs = [(k, v) for k, v in answer.search_params if k != "research_set"]
             key = dict(answer.search_params).get("research_set")
@@ -137,6 +145,8 @@ async def collect(folder, *, projects=False, allow_external=False, cohort="v3"):
                     related_topic=answer.related_topic,
                 )
             )
+    if rankings:
+        (folder / "rankings.json").write_text(json.dumps(rankings, indent=2))
 
 
 def dcg(grades):

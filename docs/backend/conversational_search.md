@@ -215,6 +215,15 @@ retains the theme and limits the combined list to 30 records with eight sent for
 review. A failed refinement leaves the initial evidence available and marks
 the missed stage in `unavailable`. A budget rejection still stops the turn.
 
+The original study area is checked before reducing each candidate pool.
+When a named feature or region has no candidates, the retriever can try the
+name on its own while retaining geographic and user filters. The explicit
+spatial relation path continues to use the requested geometry. Within each
+target, retrieval rank, title and metadata terms, dates and an optional local
+encoder score determine order. The service interleaves the target lists so a
+large result set for one component cannot consume the entire review budget.
+With nine distinct components and eight slots one may still go unreviewed.
+
 Only the first search can invoke the optional paid dictionary experiment.
 An explicit correction can drop words from a follow-up. A comparison can refer
 back through the six exchanges supplied by the client. The API checks access
@@ -250,8 +259,13 @@ Aerial photos and building footprints require evidence of the requested type.
 After retrieval, one separate structured model call reviews the project and
 candidate metadata for all targets, within the existing per-turn and daily
 limits. This is a second pass by the same provider. Each proposed match must
-reference the correct candidate group and supply an exact excerpt from a field
-other than OCR or the internal coverage note. Regional sources are limited to
+choose a numbered passage belonging to its own candidate group. The server
+recovers the field, record and verbatim excerpt from that number. OCR and
+internal coverage notes cannot be selected. For a search with recorded probes
+and specific subject terms, at least one must occur in the title, subject
+headings or chosen excerpt after excluding the area, dates and generic words.
+This check can miss synonyms and cannot validate a measurement by itself.
+Regional sources are limited to
 partial credit. Only accepted records go to the discovery summary. The
 shortlist can still contain candidates the reviewer did not select. Image
 suggestions are separate leads. The source review can overstate relevance or
@@ -377,7 +391,14 @@ credentials. Data.gov and USDA Quick Stats are optional and require their own
 server credentials. See the [Data.gov catalog API](https://resources.data.gov/catalog-api/)
 and [Library of Congress API](https://www.loc.gov/apis/json-and-yaml/requests/).
 Adapters time out independently. Retrieved links carry `retrieved=true`.
-Curated referrals remain available offline. Neither contributes to local totals.
+The server checks retrieved titles against both the applied location and
+the original areas, plus the controlled search terms and project vocabulary.
+Local place names stay on the server. A provider record can be excluded when
+its title omits an area, uses different terminology or covers only one of
+several requested places. Static topical guides remain separate offline
+referrals. The service avoids automatic generic catalog referrals on empty
+searches and suppresses US guides for identified foreign regions.
+Neither kind of recommendation contributes to local totals.
 
 `CONVERSATION_BACKFILL_USD` defaults to zero and is a cumulative limit separate
 from the daily chat ledger. Review dry-run estimates and obtain approval before
@@ -397,6 +418,51 @@ have ten initial questions and ten fixed follow-ups apiece. The first developmen
 set is v3, followed by v4, v5, v6 and v7. Future
 generalization tests should use unseen prompts frozen before implementation.
 The planner and reviewer never load these fixtures.
+
+#### Independent retrieval benchmark
+
+Run the first command from the backend with the local catalog, search indexes
+and the same optional local models for each run. Use a new output name each
+time. The other commands score saved rankings without services.
+
+```sh
+python -m scripts.benchmark_retrieval --collect /tmp/current.json
+python -m scripts.benchmark_retrieval --score /tmp/current.json
+python -m scripts.benchmark_retrieval --score /tmp/current.json --baseline /tmp/previous.json
+```
+
+The 50 cases in `research_replay.json` freeze previously planned needs, areas,
+date roles and applied filters. One unresolved clarification has no plan and
+is marked skipped. Replay uses no planner, model refinement, remote embedding,
+review or answer call. It measures the retriever with fixed inputs, including
+deterministic retries. It does not reconstruct the original live conversation.
+Compare runs against the same catalog snapshot and check degraded counts.
+
+`research_relevance.json` contains provisional record judgments pooled from
+prior runs. Grades 0 through 3 mean irrelevant, contextual, useful component
+and direct evidence. Grades 2 and 3 count as known positives. The original
+pool has 87 judgments and 46 positives on 25 projects. New records are
+unjudged. Missing positives for a project cannot establish a catalog gap.
+Have staff assess new candidates blind before revising the pool and rescore
+both runs against the same version. These are regression cases, not a holdout.
+
+Each saved row names the project and lists ordered, unique IDs per stage.
+The scorer reports the number of projects with a positive, first-place hits,
+mean reciprocal rank (zero for misses), and the fraction of all known positive
+records found. Counts of returned and unjudged records include all projects.
+Retrieval has up to 30 slots, review up to eight. Per-project first ranks and
+paired gains and losses identify where useful evidence disappeared.
+
+For the separate paid project evaluation below, set
+`CONVERSATION_EVALUATION_ENABLED=true` only in the local evaluation process
+and use the full cohort. This adds eligible ID lists to the reply and writes
+`rankings.json` for the opening questions. Score it with the same command.
+It includes IDs retained by the reviewer and IDs shown as citations or image
+leads. An image can appear independently of text review. A displayed ID
+does not establish that the generated answer is accurate. Use the separate
+answer rubric below. Leave tracing off in normal use.
+
+#### Grading answers
 
 From the backend directory the optional paid
 `python -m scripts.evaluate_research --projects /tmp/project-review --cohort all`

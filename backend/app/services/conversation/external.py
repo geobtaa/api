@@ -90,7 +90,9 @@ async def search(source, subject, place, start, end):
         if not all(t.rstrip("s") in tokens for t in q.casefold().split()):
             return False
         date = str(row.get("date", ""))[:4]
-        return not date.isdecimal() or int(start) <= int(date) <= int(end)
+        if not date.isdecimal():
+            return (start, end) == ("1900", "2100")
+        return int(start) <= int(date) <= int(end)
 
     if source == "LOC":
         data = await read("https://www.loc.gov/maps/", {"fo": "json", "q": q, "c": "3"})
@@ -214,8 +216,117 @@ async def lookup(pairs):
     return results
 
 
+def locations(reply):
+    """Keep location names local. An area absent from the result URL is still mandatory."""
+    names = []
+    local, state = geography.region(reply.search_params)
+    names.extend(n for n in (local, state) if n)
+    for area in reply.research.areas if reply.research else ():
+        names.append(area.name)
+        if area.parent and area.parent.casefold() not in {
+            "us",
+            "usa",
+            "united states",
+            "united states of america",
+        }:
+            names.append(area.parent)
+    return list(dict.fromkeys(names))
+
+
+def matches_place(title, names):
+    return all(
+        geography.state_match(title, n) if n in geography.STATES else geography.contains(title, n)
+        for n in names
+    )
+
+
+def related(hit, reply, scope):
+    # Only curated, fixed destinations are exempt from a record-level title check.
+    title = hit.title.partition(" · ")[2] or hit.title
+    if hit.url == guidance.USDA.url:
+        title = hit.detail
+    names = locations(reply)
+    if not matches_place(title, names):
+        return False
+    if not names and any(k.startswith(catalog.GEO) for k, _ in reply.search_params):
+        return False
+    subject, _ = terms(scope)
+    if not subject:
+        return False
+    tokens = {w.rstrip("s") for w in re.findall(r"\w+", title.casefold())}
+    if not all(w.rstrip("s") in tokens for w in subject.split()):
+        return False
+    # A tool may have reduced a specific request to a generic feature name.
+    # Require evidence of the requested topic in the returned title as well.
+    if reply.research and reply.research.needs:
+        generic = {
+            "map",
+            "data",
+            "dataset",
+            "layer",
+            "location",
+            "boundary",
+            "point",
+            "polygon",
+            "record",
+            "county",
+            "state",
+            "city",
+            "feature",
+            "historical",
+            "public",
+            "file",
+            "area",
+            "and",
+            "the",
+            "for",
+            "from",
+            "with",
+        }
+        geographic = {w.rstrip("s") for n in names for w in re.findall(r"\w+", n.casefold())}
+
+        def distinctive(term):
+            return (
+                {w.rstrip("s") for w in re.findall(r"\w+", term.casefold()) if len(w) > 2}
+                - generic
+                - geographic
+            )
+
+        topics = [
+            distinctive(t) for need in reply.research.needs for t in (need.term, *need.retries)
+        ]
+        if not any(t and t <= tokens for t in topics):
+            return False
+    return True
+
+
+def domestic(reply):
+    if not reply.research:
+        return True
+    for area in reply.research.areas:
+        if area.kind == "country" and area.name.casefold() not in {
+            "usa",
+            "us",
+            "united states",
+            "united states of america",
+        }:
+            return False
+        if (
+            area.parent
+            and area.parent not in geography.STATES
+            and area.parent.casefold()
+            not in {"usa", "us", "united states", "united states of america"}
+        ):
+            return False
+    return True
+
+
 async def supplement(reply, turn, emit):
-    guides = guidance.guides(turn.message, reply.search_params)
+    guides = guidance.guides(turn.message, reply.search_params) if domestic(reply) else []
+    if not domestic(reply):
+        reply.external_sources = []
+        if reply.status == "guidance":
+            reply.answer = "I couldn’t verify an outside source for that area."
     if reply.status in {"keyword", "clarify"}:
         return
     if guides:
@@ -243,7 +354,11 @@ async def supplement(reply, turn, emit):
         )
     ):
         return
-    if not reply.external_sources:
+    if (
+        not reply.external_sources
+        and domestic(reply)
+        and (reply.status == "guidance" or guidance.OUTSIDE.search(turn.message))
+    ):
         _, reply.external_sources = guidance.recommend(
             turn.message, reply.search_params, [t.question for t in turn.history]
         )
@@ -268,7 +383,14 @@ async def supplement(reply, turn, emit):
                 break
     scopes = list(queries.values())[:3] or [reply.search_params]
     groups = await asyncio.gather(*(lookup(scope) for scope in scopes))
-    hits = list({hit.url: hit for group in groups for hit in group}.values())[:5]
+    hits = list(
+        {
+            hit.url: hit
+            for scope, group in zip(scopes, groups, strict=True)
+            for hit in group
+            if hit.retrieved and related(hit, reply, scope)
+        }.values()
+    )[:5]
     if hits and reply.status in {"empty", "guidance"} and not reply.citations:
         reply.answer = "I found an outside source to check. " + hits[0].title + "."
         reply.suggestions = []
