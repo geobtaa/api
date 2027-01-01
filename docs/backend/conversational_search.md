@@ -381,6 +381,27 @@ the existing dollar limit. This can increase per-turn latency and cost.
    extraction, the original target is used. All calls respect the shared
    budget. Compatibility remains unverified for multi-source results.
 
+### Experimental component reviewer
+
+Set `CONVERSATION_COMPONENT_REVIEW=true` with hybrid research enabled to
+try a single finding per record and source need. The default hybrid reviewer
+remains available with the switch off. Both use the same expanded retrieval,
+passage validation, call ceiling and spending limits.
+
+The server assigns the original research need. The reviewer identifies a
+requested input, a usable component, or a reason to exclude the record.
+A component must support a concrete research step without assuming undocumented
+properties. If the only use depends on an unverified feature, the reviewer
+can reject it with reason `assumption`. A component remains a partial lead.
+The server computes fit from the finding, the limitation and the scope checks.
+
+For a recommendation, one title, subject, verified variable or attribute
+must also contain the substantive words of the original term or an explicitly
+accepted alternative. This check ignores place and generic context words.
+It can use the same passage as the reviewer. It never upgrades a result.
+A possible synonym without matching catalog terminology stays a lead.
+Missing cached facts can affect this distinction.
+
 ### Recommendations and research leads
 
 In hybrid discovery, `evidence_groups.recommendations` contains each record
@@ -418,6 +439,7 @@ are excluded from judged precision and cannot increase known-item recall.
 python -m scripts.benchmark_hybrid /tmp/cases /tmp/extractions /tmp/reviews /tmp/judgments.json /tmp/hybrid-scores.json
 ```
 
+Use `--components` for captures from the experimental component reviewer.
 Append `--tiers` to score recommendations, leads and their union with the same
 relevance pool and project denominators. The combined score includes the original
 record–need decisions. The transition table counts each reviewed project–record

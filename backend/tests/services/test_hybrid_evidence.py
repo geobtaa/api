@@ -7,6 +7,7 @@ import pytest
 
 from app.services.conversation import (
     assessment,
+    component_review,
     hybrid,
     investigation,
     provider,
@@ -344,3 +345,118 @@ async def test_supplement_is_bounded_preserves_scope_and_keeps_original_slots(
     assert result.candidates == [list(result.records)]
     if enabled:
         assert result.filtered and result.total == 9
+
+
+def finding_for_test(**updates):
+    d = outcome()
+    return component_review.Verdict(
+        **(
+            dict(
+                target=d.target,
+                finding="input",
+                limitation="none",
+                passage=d.passage,
+                material=d.material,
+                use=d.use,
+            )
+            | updates
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "finding,limitation,gap,expected",
+    [
+        ("input", "none", "none", ("supported", "none")),
+        ("input", "none", "vintage", ("partial", "vintage")),
+        ("input", "measure", "none", ("partial", "measure")),
+        ("component", "none", "none", ("partial", "scope")),
+        ("component", "units", "none", ("partial", "units")),
+        ("component", "scope", "geometry", ("partial", "geometry")),
+        ("conflict", "place", "none", ("rejected", "place")),
+        ("assumption", "measure", "vintage", ("rejected", "assumption")),
+    ],
+)
+def test_single_finding_determines_fit(finding, limitation, gap, expected):
+    d = finding_for_test(finding=finding, limitation=limitation)
+    check = hybrid.validate("x", ROW, hybrid.target(0, need()), structured.packet(ROW), [d], gap)
+    assert (check.fit, check.reason) == expected
+    if check.fit == "rejected":
+        assert not check.use and not check.material
+    else:
+        assert check.requirement == need().topic and check.material in check.excerpt
+
+
+def test_reviewer_cannot_supply_an_independent_fit():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        finding_for_test(finding="assumption", fit="supported")
+
+
+def test_contribution_is_bound_to_the_supplied_need_not_model_text():
+    req = hybrid.target(0, need()) | {"need": "Port facilities for small craft"}
+    check = hybrid.validate("x", ROW, req, structured.packet(ROW), [finding_for_test()], "none")
+    assert check.requirement == req["need"] and check.material == "Harbor moorings"
+
+
+@pytest.mark.asyncio
+async def test_invalid_passage_retry_never_overrides_a_speculative_rejection():
+    m = model(
+        hybrid.Requirements(needs=[]),
+        component_review.Review(
+            decisions=[
+                finding_for_test(finding="assumption"),
+                finding_for_test(target=2, material="absent phrase"),
+            ]
+        ),
+        component_review.Review(decisions=[finding_for_test(target=2, finding="component")]),
+    )
+    loader = AsyncMock(return_value=structured.Extraction(facts=[]))
+    (checks,) = await hybrid.review(
+        m, GOAL, [need(), need()], data(), loader=loader, components=True
+    )
+    assert checks[0].reason == "assumption" and not checks[0].rechecked_from
+    assert checks[1].fit == "partial" and checks[1].rechecked_from == "invalid_passage"
+    assert [entry["target"] for entry in m.generate.await_args.args[1]["targets"]] == [2]
+
+
+@pytest.mark.parametrize(
+    "headings,alternatives,expected",
+    [
+        (["Harbor moorings"], [], "supported"),
+        (["Boat slips"], ["Boat slips"], "supported"),
+        (["Harbor", "Moorings"], [], "partial"),
+        (["Harbor; Moorings"], [], "partial"),
+        (["Harbor moorings excluded"], [], "partial"),
+        (["Boat slips"], [], "partial"),
+    ],
+)
+def test_corroboration_requires_one_matching_fact(headings, alternatives, expected):
+    req = hybrid.target(0, need()) | {"term": "harbor moorings", "alternatives": alternatives}
+    check = hybrid.validate("r", ROW, req, structured.packet(ROW), [finding_for_test()], "none")
+    facts = [
+        research.EvidenceFact(kind="subject", field="dct_subject_sm", value=h, excerpt=h)
+        for h in headings
+    ]
+    actual = component_review.corroborate(check, req, facts)
+    assert actual.fit == expected
+    assert actual.excerpt == check.excerpt
+    if expected == "partial":
+        assert actual.limitation == "documentation" and actual.origin == "validation"
+    for fit in ("partial", "unchecked", "rejected"):
+        prior = check.model_copy(update={"fit": fit})
+        assert component_review.corroborate(prior, req, facts) is prior
+
+
+@pytest.mark.asyncio
+async def test_component_review_is_opt_in_and_uses_one_record_call(monkeypatch):
+    monkeypatch.setenv("CONVERSATION_COMPONENT_REVIEW", "true")
+    m = model(
+        hybrid.Requirements(needs=[]),
+        component_review.Review(decisions=[finding_for_test(finding="assumption")]),
+    )
+    loader = AsyncMock(return_value=structured.Extraction(facts=[]))
+    (group,) = await hybrid.review(m, GOAL, [need()], data(), loader=loader)
+    assert group[0].reason == "assumption" and group[0].fit == "rejected"
+    assert m.generate.await_count == 2 and m.generate.await_args.args[2] is component_review.Review

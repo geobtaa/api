@@ -39,7 +39,7 @@ class RecordedModel:
             raise ValueError("Request or response manifest changed")
 
 
-async def replay(case, capture, folder):
+async def replay(case, capture, folder, *, components=False):
     model = RecordedModel(capture["trace"])
     ids = case.get("ids", [])
     records = case.get("records", {})
@@ -62,7 +62,9 @@ async def replay(case, capture, folder):
     async def load(rid, passages):
         return read_capture(folder, rid, passages)
 
-    groups = await hybrid.review(model, case.get("question", ""), steps, result, loader=load)
+    groups = await hybrid.review(
+        model, case.get("question", ""), steps, result, loader=load, components=components
+    )
     model.verify()
     assessment.apply_reviews(steps, result, groups)
     row = dict(
@@ -124,14 +126,14 @@ def compare_tiers(runs, plans, labels):
     )
 
 
-async def evaluate(cases, extractions, reviews, plans, labels, *, tiers=False):
+async def evaluate(cases, extractions, reviews, plans, labels, *, tiers=False, components=False):
     runs = []
     for label in ("a", "b"):
         rows = []
         for path in sorted(cases.glob("case*.json")):
             case = json.loads(path.read_text())
             saved = json.loads((reviews / label / path.name).read_text())
-            rows.append(await replay(case, saved, extractions / label))
+            rows.append(await replay(case, saved, extractions / label, components=components))
         runs.append(rows)
     if tiers:
         return compare_tiers(runs, plans, labels)
@@ -145,6 +147,9 @@ def main():
     parser.add_argument(
         "--tiers", action="store_true", help="Also score recommendations and leads separately"
     )
+    parser.add_argument(
+        "--components", action="store_true", help="Replay component reviewer captures"
+    )
     args = parser.parse_args()
     data = asyncio.run(
         evaluate(
@@ -154,6 +159,7 @@ def main():
             read("research_replay"),
             json.loads(args.judgments.read_text()),
             tiers=args.tiers,
+            components=args.components,
         )
     )
     with args.output.open("x") as stream:

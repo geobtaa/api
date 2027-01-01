@@ -2,12 +2,13 @@
 
 import asyncio
 import logging
+import os
 import re
 from typing import Literal
 
 from pydantic import BaseModel
 
-from . import assessment, geography, provider, structured
+from . import assessment, component_review, geography, provider, structured
 
 logger = logging.getLogger(__name__)
 
@@ -225,6 +226,24 @@ def validate(rid, row, req, passages, checks, gap):
         )
     d = checks[0]
     field, quote = passages.get(d.passage, (None, None))
+    if isinstance(d, component_review.Verdict):
+        if not quote and (d.finding in {"input", "component"} or d.passage != 0):
+            return outcome("unchecked", "invalid_passage", origin="validation")
+        if d.finding not in {"input", "component"}:
+            reason = d.finding
+            if reason == "conflict":
+                reason = d.limitation if d.limitation != "none" else "wrong_material"
+            return outcome("rejected", reason, field=field, quote=quote)
+        # Reuse passage validation and hard constraints with a server-derived fit.
+        d = Verdict(
+            target=d.target,
+            contribution=d.finding,
+            fit="supported" if d.limitation == "none" else "partial",
+            reason=d.limitation,
+            passage=d.passage,
+            material=d.material,
+            use=d.use,
+        )
     if not quote and (d.fit != "rejected" or d.passage != 0):
         return outcome("unchecked", "invalid_passage", origin="validation")
     if d.fit == "rejected" or d.reason in {
@@ -276,7 +295,9 @@ def validate(rid, row, req, passages, checks, gap):
     )
 
 
-async def record(model, goal, rid, row, steps, bound, indices, output, *, retry=False):
+async def record(
+    model, goal, rid, row, steps, bound, indices, output, *, retry=False, components=False
+):
     passages = structured.packet(row)
     facts = structured.assemble(passages, output)
     answers = {}
@@ -305,18 +326,23 @@ async def record(model, goal, rid, row, steps, bound, indices, output, *, retry=
         )
         try:
             result = await model.generate(
-                REVIEW
+                (component_review.REVIEW if components else REVIEW)
                 + (
                     assessment.RECHECK
                     + """
 Recheck the passage number and source text. For a positive decision copy a single
 continuous phrase including a specific subject from a listed material passage.
-If no eligible passage documents the input, reject with no_evidence."""
+"""
+                    + (
+                        "If no passage documents the input, use no_evidence."
+                        if components
+                        else "If no eligible passage documents the input, reject with no_evidence."
+                    )
                     if retry
                     else ""
                 ),
                 context,
-                Review,
+                component_review.Review if components else Review,
                 record_review=not retry,
             )
         except provider.BudgetExceeded:
@@ -330,14 +356,19 @@ If no eligible passage documents the input, reject with no_evidence."""
         else:
             for i, gap in pending.items():
                 checks = [d for d in result.decisions if d.target == i + 1]
-                answers[i] = validate(rid, row, bound[i], passages, checks, gap)
+                check = validate(rid, row, bound[i], passages, checks, gap)
+                answers[i] = (
+                    component_review.corroborate(check, bound[i], facts) if components else check
+                )
     return {i: a.model_copy(update={"evidence": facts}) for i, a in answers.items()}
 
 
-async def review(model, goal, steps, result, *, loader=None):
+async def review(model, goal, steps, result, *, loader=None, components=None):
     """Never spend two record calls on one source. Cold packets retain native evidence."""
     if not result.records:
         return []
+    if components is None:
+        components = os.getenv("CONVERSATION_COMPONENT_REVIEW") == "true"
     bound = await requirements(model, goal, steps)
     for i, step in enumerate(steps):
         step.indispensable = bound[i].get("indispensable", [])
@@ -364,7 +395,17 @@ async def review(model, goal, steps, result, *, loader=None):
                 outputs[n] = output
                 try:
                     async with asyncio.timeout(15):
-                        return await record(model, goal, rid, row, steps, bound, indices, output)
+                        return await record(
+                            model,
+                            goal,
+                            rid,
+                            row,
+                            steps,
+                            bound,
+                            indices,
+                            output,
+                            components=components,
+                        )
                 except TimeoutError:
                     error = "timeout"
         return {
@@ -385,7 +426,16 @@ async def review(model, goal, steps, result, *, loader=None):
         try:
             async with asyncio.timeout(5):
                 retry = await record(
-                    model, goal, rid, row, steps, bound, indices, outputs[n], retry=True
+                    model,
+                    goal,
+                    rid,
+                    row,
+                    steps,
+                    bound,
+                    indices,
+                    outputs[n],
+                    retry=True,
+                    components=components,
                 )
         except TimeoutError:
             retry = {}

@@ -346,6 +346,7 @@ def suggest(targets, passages, steps):
 
 REASONS = {
     "none": "The metadata supports this source need.",
+    "assumption": "Using this source would require assuming content the record does not document.",
     "component_unverified": "We could not verify the proposed research input.",
     "background": "Related context only. A usable part of the requested evidence was not verified.",
     "off_topic": "The subject differs from the requested topic.",
