@@ -8,7 +8,7 @@ from collections import defaultdict
 from itertools import zip_longest
 
 from . import enrichment, geography, inspection
-from .provider import MAX_RECORD_REVIEWS
+from .provider import MAX_RECORD_REVIEWS, review_limit
 
 log = logging.getLogger(__name__)
 
@@ -179,7 +179,37 @@ def review_order(ids, rankings, records, jobs):
     return picked + [rid for rid in ids if rid not in picked]
 
 
-async def select(result, attempts, jobs):
+def extend_reviews(ids, rankings, records, jobs, direct, limit):
+    """Spend extra slots on distinct editions with topical evidence, across needs."""
+    picked = ids[:MAX_RECORD_REVIEWS]
+    seen = {edition(records[rid]) for rid in picked}
+    queues = []
+    for i, (need, area) in enumerate(jobs):
+        strength = {}
+        for rank_no, rid in enumerate(rankings[i]):
+            row = records[rid]
+            if rid in picked or "coverage_note" in row:
+                continue
+            score = evidence_score(row, need, area)
+            if score or rid in direct[i]:
+                strength[rid] = score + (rid in direct[i]) + 1 / (rank_no + 1)
+        queues.append(sorted(strength, key=strength.get, reverse=True))
+
+    # Serve the least represented targets first, preserving plan order on ties.
+    for _ in range(limit - MAX_RECORD_REVIEWS):
+        order = sorted(range(len(jobs)), key=lambda i: len(set(picked) & set(rankings[i])))
+        for i in order:
+            rid = next((r for r in queues[i] if edition(records[r]) not in seen), None)
+            if rid:
+                picked.append(rid)
+                seen.add(edition(records[rid]))
+                break
+        else:
+            break
+    return picked
+
+
+async def select(result, attempts, jobs, *, supplements=()):
     rankings = []
     records = {}
     for parts, (need, area) in zip(attempts, jobs, strict=True):
@@ -188,7 +218,23 @@ async def select(result, attempts, jobs):
         records.update(rows)
     # A record found in a different branch cannot stand in for a missing component.
     result.ids = review_order(merge(rankings, 30), rankings, records, jobs)
-    result.records = {rid: records[rid] for rid in result.ids[:MAX_RECORD_REVIEWS]}
+    review = result.ids[:MAX_RECORD_REVIEWS]
+    if review_limit() > MAX_RECORD_REVIEWS:
+        direct = [{rid for part in parts for rid in part.direct} for parts in attempts]
+        for i, extra in enumerate(supplements):
+            if extra is None:
+                continue
+            result.warnings.extend(w for w in extra.warnings if w not in result.warnings)
+            # Only add vetted records from the same search branch.
+            direct[i].update(extra.direct)
+            rankings[i] = list(dict.fromkeys(rankings[i] + extra.ids[:30]))
+            for rid in extra.ids[:30]:
+                records.setdefault(rid, extra.records[rid])
+        review = extend_reviews(result.ids, rankings, records, jobs, direct, review_limit())
+        if any(rid not in result.ids for rid in review):
+            result.filtered = True
+        result.ids = list(dict.fromkeys(review + result.ids))[:30]
+    result.records = {rid: records[rid] for rid in review}
     result.candidates = [[rid for rid in group if rid in result.records] for group in rankings]
     result.images = [image for image in result.images if image.id in result.ids]
     result.fields = [field for field in result.fields if field.id in result.ids]

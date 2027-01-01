@@ -89,8 +89,8 @@ Import-scoped and nonpublic searches are ineligible.
 
 Each discovery reply includes `total_count` from the catalog query that produced
 its results. This counts matching catalog records across all pages. Chat uses
-up to eight records for evidence and typically highlights up to three. Visual
-matches come from a separate index. Clarifications, comparisons and discussions
+up to eight records for evidence (twelve with hybrid review) and typically
+highlights up to three. Visual matches come from a separate index. Clarifications, comparisons and discussions
 of previous records have no new catalog total and return `null`.
 
 The JSON response contains `status`, `answer`, `citations`, `suggestions`,
@@ -164,10 +164,10 @@ Chat requests `Accept: text/event-stream`. The API emits `progress`, preliminary
 `final` or `error`. Non-streaming requests get a single JSON reply.
 Stopping a stream cancels pending server work. Uncertain paid calls retain
 their original reservation. An interactive turn permits up to six general
-provider calls and up to eight isolated record reviews. All calls reserve
-against the same daily interactive dollar limit. Independent reviews increase
+provider calls and up to eight isolated record reviews (twelve in hybrid mode).
+All calls reserve against the same daily interactive dollar limit. Independent reviews increase
 the possible cost per turn. At most three reviews run concurrently within a
-turn, with a 15-second deadline including queue time. Spending limit errors
+turn. Hybrid reviews have a 15-second deadline after leaving the queue. Spending limit errors
 stop the review and cancel outstanding checks.
 
 Before sending a record for review the server checks each need for a
@@ -245,7 +245,7 @@ samples per attempt. It can stop or choose one additional action per target.
 The available actions search by subject, series, place plus text or broader
 index-year coverage. The server constructs the actual queries, drops duplicates,
 retains the theme and limits the combined list to 30 records with eight sent for
-review. A failed refinement leaves the initial evidence available and marks
+review by default. A failed refinement leaves the initial evidence available and marks
 the missed stage in `unavailable`. A budget rejection still stops the turn.
 
 The original study area is checked before reducing each candidate pool.
@@ -338,8 +338,14 @@ Planning and answer generation still use the provider.
 
 Enable `CONVERSATION_HYBRID_EVIDENCE=true` alongside research mode to try
 the hybrid reviewer. This opt-in switch takes precedence over structured
-selection. It leaves retrieval, source visibility and the eight-record limit
-unchanged.
+selection. The first eight review slots keep their original ranking. The hybrid
+path tries at most one unused alternate subject per need and area under the same
+scope rules as the existing subject retries. It reserves up to four extra slots
+for distinct editions with a direct match or topical passage evidence. It skips
+uncertain geographic coverage in these slots and prioritizes needs with fewer
+candidates already under review. An unavailable extra probe leaves the original
+pool intact. The combined shortlist remains capped at 30 and all reviews share
+the existing dollar limit. This can increase per-turn latency and cost.
 
 1. A separate planning call extracts indispensable phrases, explicitly
    permitted alternatives, geometry and required attributes before seeing
@@ -357,10 +363,18 @@ unchanged.
    geometry or field that could not be confirmed limit an otherwise
    acceptable record to partial. Only remaining targets go to the
    record-level model. It evaluates contribution and suitability in the
-   original research context. Source IDs are assigned by the server.
+   original research context. Input can satisfy a need directly. A component
+   can be at most partial. Context, unauthorized proxies and missing evidence
+   are excluded even if accompanied by a plausible use. Source IDs are
+   assigned by the server.
 4. Each accepted decision needs a specific phrase copied from an eligible
    passage and a plain-text explanation of its use. The server validates
-   the span and format. It cannot prove the proposed use is sound.
+   the span and format. Eligible passage numbers are provided explicitly.
+   Within the cited passage, case and spacing can be corrected from the
+   original text. A misplaced citation can be rebound to a unique eligible
+   passage with the exact wording in the same packet. Repairs use the source
+   text, preserve existing limitations and carry the wording repair flag.
+   The server cannot prove the proposed use is sound.
    Invalid contributions count as unchecked under `invalid_passage`.
    At most two spare general calls can revisit malformed outcomes while
    reserving one call for the answer. If that reserve prevents requirement
@@ -374,7 +388,11 @@ structured captures in `extractions/a` and `extractions/b`, and corresponding
 hybrid captures in `reviews/a` and `reviews/b`. Each review file has the same
 name as its case file. The trace binds each saved model response to a digest
 of the instructions, input, schema name and options. Do not include credentials
-in review captures.
+in review captures. Replay with the code revision that produced the trace.
+To isolate retrieval changes, score frozen prior selections separately from
+a control that runs the previous reviewer over the extended pool with the same
+review limit. Report how many newly selected records have no judgment. They
+are excluded from judged precision and cannot increase known-item recall.
 
 ```sh
 python -m scripts.benchmark_hybrid /tmp/cases /tmp/extractions /tmp/reviews /tmp/judgments.json /tmp/hybrid-scores.json
@@ -517,7 +535,8 @@ visitor-bound shortlist, and publication checks still apply. An unavailable
 selection cannot be replaced by another record from the conversation.
 
 Before the independent source review, the service reads up to eight candidates
-in more detail. For selected records it considers up to five. Allowed fields
+in more detail, or twelve for hybrid review. For selected records it considers
+up to five. Allowed fields
 include descriptions, alternate titles, attribution, resource type, dates,
 rights and licenses. A long description contributes the opening and a contiguous
 passage chosen by word overlap. The size per description passage is 1,400
@@ -668,7 +687,7 @@ Each saved row names the project and lists ordered, unique IDs per stage.
 The scorer reports the number of projects with a positive, first-place hits,
 mean reciprocal rank (zero for misses), and the fraction of all known positive
 records found. Counts of returned and unjudged records include all projects.
-Retrieval has up to 30 slots, review up to eight. Per-project first ranks and
+Retrieval has up to 30 slots, review up to eight or twelve in hybrid mode. Per-project first ranks and
 paired gains and losses identify where useful evidence disappeared.
 
 ### Comparing component checks offline

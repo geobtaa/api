@@ -5,7 +5,15 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.services.conversation import assessment, hybrid, provider, research, structured
+from app.services.conversation import (
+    assessment,
+    hybrid,
+    investigation,
+    provider,
+    research,
+    selection,
+    structured,
+)
 from scripts.benchmark_hybrid import RecordedModel
 
 ROW = dict(
@@ -58,6 +66,7 @@ def outcome(**fields):
             dict(
                 target=1,
                 fit="supported",
+                contribution="input",
                 reason="none",
                 passage=number,
                 material="Harbor moorings",
@@ -222,3 +231,116 @@ async def test_budget_errors_propagate_and_changed_replays_fail():
     await hybrid.requirements(capture, GOAL, [need()])
     with pytest.raises(ValueError, match="manifest"):
         capture.verify()
+
+
+@pytest.mark.parametrize("value", ["harbor MOORINGS", "Harbor    moorings"])
+def test_repair_preserves_original_text_and_source(value):
+    result = hybrid.validate(
+        "x",
+        ROW,
+        hybrid.target(0, need()),
+        structured.packet(ROW),
+        [outcome(material=value)],
+        "access",
+    )
+    assert result.fit == "partial" and result.reason == "access"
+    assert result.material == "Harbor moorings" and result.repair == "wording"
+    assert result.excerpt == ROW["dct_description_sm"] and result.origin == "validation"
+
+
+def test_wrong_field_can_only_be_repaired_from_unique_wording():
+    passages = {1: ("dct_spatial_sm", "Cedar"), 2: ("dct_title_s", "Marina berths")}
+    d = outcome(passage=1, material="Marina berths")
+
+    def check():
+        return hybrid.validate("x", ROW, hybrid.target(0, need()), passages, [d], "none")
+
+    assert check().field == "dct_title_s" and check().repair == "wording"
+    passages[3] = ("dct_description_sm", "Marina berths in detail.")
+    assert check().fit == "unchecked"
+    del passages[2]
+    passages[3] = ("dct_description_sm", "Marina berths excluded.")
+    assert check().fit == "unchecked"
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    ["Cedar", "moor", "Harbor points", "points. Harbor", "Harbor ... points", "Harbor\nmoorings"],
+)
+def test_repair_never_guesses_unverified_subjects(phrase):
+    assert hybrid.locate(structured.packet(ROW), outcome().passage, phrase, "Cedar") is None
+
+
+@pytest.mark.parametrize(
+    "role,reason", [("context", "background"), ("proxy", "wrong_material"), ("none", "no_evidence")]
+)
+@pytest.mark.parametrize("fit", ["supported", "partial"])
+def test_context_cannot_be_promoted_by_a_plausible_use(role, reason, fit):
+    d = outcome(fit=fit, contribution=role)
+    a = hybrid.validate("x", ROW, hybrid.target(0, need()), structured.packet(ROW), [d], "none")
+    assert (a.fit, a.reason, a.use) == ("rejected", reason, None)
+
+
+def test_component_is_at_most_partial():
+    d = outcome(contribution="component")
+    a = hybrid.validate("x", ROW, hybrid.target(0, need()), structured.packet(ROW), [d], "none")
+    assert (a.fit, a.reason, a.material) == ("partial", "scope", d.material)
+
+
+def test_balanced_extra_reviews_skip_duplicates_and_weak_coverage():
+    records = {str(i): dict(dct_title_s=f"Quay berths number {i}") for i in range(15)}
+    records["8"] = records["0"].copy()
+    records["9"]["coverage_note"] = "regional"
+    records["10"]["dct_title_s"] = "Unrelated chapter"
+    ids = list(records)
+    jobs = [(SimpleNamespace(term="berths"), None)] * 2
+    ranks = [ids[:13], ids[13:]]
+    picked = selection.extend_reviews(ids, ranks, records, jobs, [set(), set()], 12)
+    assert picked[:8] == ids[:8] and picked[8:] == ["13", "14", "11", "12"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled,fail", [(True, False), (False, False), (True, True)])
+async def test_supplement_is_bounded_preserves_scope_and_keeps_original_slots(
+    monkeypatch, enabled, fail
+):
+    monkeypatch.setenv("CONVERSATION_HYBRID_EVIDENCE", str(enabled).lower())
+    monkeypatch.delenv("CONVERSATION_MODEL_DIR", raising=False)
+    assert provider.review_limit() == (12 if enabled else 8)
+    seen = []
+
+    async def fetch(scope, *args, **kwargs):
+        assert ("theme", "blue") in scope and ("access", "public") in scope
+        q = dict(scope)["q"]
+        seen.append(q)
+        if q == "slips" and fail:
+            raise TimeoutError
+        ids = [str(i) for i in range(8)] if q == "berths" else ["alternate"]
+        rows = {i: dict(dct_title_s=f"{q} {i}") for i in ids}
+        return research.Results(ids, len(ids), rows, len(ids), len(ids), {}, [], [], "", ids, [])
+
+    monkeypatch.setattr(research, "retrieve", fetch)
+    target = research.Target(
+        term="berths", label="berths", first=None, last=None, retries=["slips", "moorings"]
+    )
+    plan = SimpleNamespace(
+        needs=[target], areas=[], time_role="unspecified", preferred=[], relation=None, goal=""
+    )
+    result, _, steps = await investigation.investigate(
+        [("q", "berths"), ("access", "public")],
+        [("theme", "blue")],
+        plan,
+        "",
+        model(investigation.Decisions(calls=[])),
+        "",
+        None,
+    )
+    if fail:
+        assert seen == ["berths", "slips"] and steps[0].tried == ["berths"]
+        assert result.warnings == ["extra subject search"] and len(result.records) == 8
+        return
+    assert seen == steps[0].tried == (["berths", "slips"] if enabled else ["berths"])
+    assert list(result.records) == [str(i) for i in range(8)] + (["alternate"] if enabled else [])
+    assert result.candidates == [list(result.records)]
+    if enabled:
+        assert result.filtered and result.total == 9

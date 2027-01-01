@@ -26,6 +26,7 @@ class Requirements(BaseModel, extra="forbid"):
 
 class Verdict(BaseModel, extra="forbid"):
     target: int
+    contribution: Literal["input", "component", "context", "proxy", "none"]
     fit: Literal["supported", "partial", "rejected"]
     reason: (
         assessment.Limitation
@@ -57,6 +58,15 @@ on its own, using the original question to understand the research task. A targe
 source need, not the whole project. The parsed requirements are hints subordinate to the
 question and target. Use structured facts to locate evidence. Read the numbered catalog
 passages to check their meaning. Tags may be incomplete or mistaken.
+Classify contribution before fit. Input supplies the target itself, including an
+explicitly accepted alternative. Component supplies a concrete part of that same
+input. Context explains circumstances but does not supply the requested evidence.
+Proxy substitutes a different entity, population or measure without permission.
+Use none for unrelated or undocumented material. Reject context, proxy and none.
+For each partial, name what can be used immediately and what is missing. If the
+researcher must first assume a specific variable, local subset or feature exists
+to make ANY use of it for this target, reject. A narrower documented subset can
+still be a component. Assess equivalent needs consistently.
 Supported means the record directly provides the requested source for this target.
 Partial requires an identifiable usable input to an actual research step, with a specific
 limitation. Ask what the researcher can actually observe, locate, measure or compare
@@ -67,7 +77,9 @@ coverage area alone does not establish local content. Recognize equivalent termi
 Assess historical documents for the evidence they can supply; distinguish event,
 observation and publication years. A title alone does not prove individual attributes.
 Never infer contents solely from a format, a suggested use or the research question.
-For each acceptance select the strongest passage documenting the contribution, copy a
+For each acceptance choose only from material_passages (eligible passage numbers).
+Do not quote a place, year or format alone. Prefer a descriptive phrase naming the
+specific input, even if a structured field is relevant to the limitation. Copy a
 specific material phrase verbatim from its text (at most 100 characters), and give one
 short plain-text sentence in use explaining how that input contributes to the research.
 Name the actual input. No links. Use none only for supported. For rejection give the main
@@ -173,6 +185,36 @@ def constraints(row, step, req, facts):
     return "none", None
 
 
+def material_passages(passages):
+    return {
+        n: (field, text)
+        for n, (field, text) in passages.items()
+        if structured.source_kind(field) in {"title", "subject", "description", "attribute"}
+    }
+
+
+def locate(passages, number, material, area):
+    """Return original wording only. Never join fragments or infer a missing word."""
+    if not assessment.phrase_terms(material, area) or re.search(
+        r"https?://|www\.|[<>\n]", material, re.I
+    ):
+        return None
+    pattern = re.compile(
+        r"(?<!\w)" + r"\s+".join(map(re.escape, material.split())) + r"(?!\w)", re.I
+    )
+    matches = []
+    for n, (field, text) in material_passages(passages).items():
+        match = pattern.search(text)
+        if not match or len(match[0]) > 100 or "\n" in match[0]:
+            continue
+        if n == number:
+            return field, text, match[0], match[0] != material
+        # Rebind only an unambiguous verbatim span from the same packet.
+        if match[0] == material and not structured.DENIAL.search(text):
+            matches.append((field, text, match[0], True))
+    return matches[0] if len(matches) == 1 else None
+
+
 def validate(rid, row, req, passages, checks, gap):
     def outcome(fit, reason, **kwargs):
         return assessment.outcome(rid, row, fit, reason, **kwargs)
@@ -195,19 +237,25 @@ def validate(rid, row, req, passages, checks, gap):
         if d.reason == "none":
             return outcome("unchecked", "missing_reason", origin="validation")
         return outcome("rejected", d.reason, field=field, quote=quote)
+    if d.contribution in {"context", "proxy", "none"}:
+        reason = {"context": "background", "proxy": "wrong_material", "none": "no_evidence"}[
+            d.contribution
+        ]
+        return outcome("rejected", reason, origin="validation", field=field, quote=quote)
     material = d.material.strip()
     use = d.use.strip()
+    span = locate(passages, d.passage, material, req["area"])
     if (
-        not quoted(material, [quote])
-        or material not in quote
-        or structured.source_kind(field) not in {"title", "subject", "description", "attribute"}
-        or not assessment.phrase_terms(material, req["area"])
+        not span
         or len(use.split()) < 3
         or len(use) > 280
         or re.search(r"https?://|www\.|[<>\n]", use, re.I)
     ):
         return outcome("unchecked", "invalid_passage", origin="validation")
+    field, quote, material, repaired = span
     reason = gap if gap != "none" else d.reason
+    if d.contribution == "component" and reason == "none":
+        reason = "scope"
     if d.fit == "partial" and reason == "none":
         reason = "documentation"
     fit = "supported" if reason == "none" else "partial"
@@ -216,9 +264,10 @@ def validate(rid, row, req, passages, checks, gap):
         reason,
         field=field,
         quote=quote,
-        origin="validation" if reason != d.reason else "reviewer",
+        origin="validation" if repaired or reason != d.reason else "reviewer",
     ).model_copy(
         update={
+            "repair": "wording" if repaired else None,
             "material": material,
             "requirement": req["need"],
             "use": use,
@@ -245,6 +294,7 @@ async def record(model, goal, rid, row, steps, bound, indices, output, *, retry=
         context = dict(
             question=goal,
             targets=[dict(bound[i], check=gap) for i, gap in pending.items()],
+            material_passages=list(material_passages(passages)),
             passages=[(n, f, t) for n, (f, t) in passages.items()],
             facts=[
                 (f.kind, numbers[f.field, f.excerpt], f.value)
@@ -255,7 +305,16 @@ async def record(model, goal, rid, row, steps, bound, indices, output, *, retry=
         )
         try:
             result = await model.generate(
-                REVIEW + (assessment.RECHECK if retry else ""),
+                REVIEW
+                + (
+                    assessment.RECHECK
+                    + """
+Recheck the passage number and source text. For a positive decision copy a single
+continuous phrase including a specific subject from a listed material passage.
+If no eligible passage documents the input, reject with no_evidence."""
+                    if retry
+                    else ""
+                ),
                 context,
                 Review,
                 record_review=not retry,
@@ -294,7 +353,7 @@ async def review(model, goal, steps, result, *, loader=None):
         if not indices:
             return {}
         error = "review_limit"
-        if n < provider.MAX_RECORD_REVIEWS:
+        if n < provider.HYBRID_RECORD_REVIEWS:
             async with limit:
                 if loader:
                     output = await loader(rid, structured.packet(row))

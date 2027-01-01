@@ -367,6 +367,10 @@ async def test_earlier_reference_reloads_authorized_evidence(monkeypatch):
             }
         ),
     )
+    # Keep the detailed public-row lookup consistent with the synthetic catalog.
+    monkeypatch.setattr(
+        service.inspection, "details", AsyncMock(return_value=({"b": {}}, {"b": []}))
+    )
     monkeypatch.setattr(research, "passages", AsyncMock(return_value=({}, [])))
     monkeypatch.setattr(service.catalog_previews, "for_records", lambda ids: {})
     turn = service.Turn(

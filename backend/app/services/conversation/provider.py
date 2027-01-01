@@ -21,6 +21,13 @@ INPUT, OUTPUT, EMBED = 750, 4500, 20
 BILLION = 10**9
 MAX_RECORD_REVIEWS = 8
 MAX_GENERAL_CALLS = 6
+HYBRID_RECORD_REVIEWS = MAX_RECORD_REVIEWS + 4
+
+
+def review_limit():
+    if os.getenv("CONVERSATION_HYBRID_EVIDENCE") == "true":
+        return HYBRID_RECORD_REVIEWS
+    return MAX_RECORD_REVIEWS
 
 
 class Unavailable(Exception):
@@ -94,7 +101,7 @@ class Provider:
         # Count before the first await, including timed-out reviews. Review
         # calls share this provider's usage, reservation and daily dollar cap.
         if record_review:
-            if self.record_calls >= MAX_RECORD_REVIEWS:
+            if self.record_calls >= review_limit():
                 raise BudgetExceeded
             self.record_calls += 1
         elif not self.backfill and self.calls - self.record_calls >= MAX_GENERAL_CALLS:

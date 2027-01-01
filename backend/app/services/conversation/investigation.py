@@ -8,7 +8,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from . import catalog, geography, research, selection, sets
-from .provider import BudgetExceeded
+from .provider import MAX_RECORD_REVIEWS, BudgetExceeded, review_limit
 
 logger = logging.getLogger(__name__)
 
@@ -372,13 +372,42 @@ async def investigate(pairs, theme, p, visual, provider, visitor, emit):
                     and research.substantive(term)
                 )
             )
+    # One unused formulation per job can find a different catalog vocabulary.
+    # Keep it out of the original rank fusion to protect the first review slots.
+    supplements = []
+    if review_limit() > MAX_RECORD_REVIEWS:
+
+        async def supplement(i, need):
+            if not attempts[i]:
+                return None
+            tried = {t.casefold() for t in steps[i].tried}
+            for term in need.retries:
+                if term.casefold() in tried or not research.substantive(term):
+                    continue
+                size = len(attempts[i])
+                try:
+                    await run(i, "subject", term)
+                except BudgetExceeded:
+                    raise
+                except Exception as exc:
+                    logger.warning("Extra subject probe unavailable: %s", type(exc).__name__)
+                    attempts[i][0].warnings.append("extra subject search")
+                    return None
+                if len(attempts[i]) > size:
+                    return attempts[i].pop()
+            return None
+
+        supplements = await asyncio.gather(*(supplement(i, n) for i, (n, _) in enumerate(jobs)))
     parts = []
     for rows in attempts:
         rows = rows or [research.Results([], 0, {}, 0, 0, {}, [], [], "", [], [], True)]
         part = research.combine(rows) if len(rows) > 1 else rows[0]
         parts.append(part)
     result = research.combine(parts) if len(parts) > 1 else parts[0]
-    await selection.select(result, attempts, jobs)
+    if supplements:
+        await selection.select(result, attempts, jobs, supplements=supplements)
+    else:
+        await selection.select(result, attempts, jobs)
     if p.needs and decisions is None:
         result.warnings.append("search refinement")
     if result.filtered and visitor:
