@@ -923,3 +923,11 @@ gin_blog_posts = Table(
     Column("updated_at", TIMESTAMP, nullable=False, server_default=func.now()),
     UniqueConstraint("slug", name="uq_gin_blog_posts_slug"),
 )
+
+# Aggregate spend only. No patron identifiers, prompts or answers.
+conversation_spend = Table(
+    "conversation_spend",
+    metadata,
+    Column("day", Date, primary_key=True),
+    Column("nanodollars", BigInteger, nullable=False),
+)

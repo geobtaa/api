@@ -35,12 +35,16 @@ services:
       - AWS_SECRET_ACCESS_KEY
       - AWS_SESSION_TOKEN
       - DATABASE_URL=postgresql+asyncpg://postgres:${POSTGRES_PASSWORD}@paradedb:5432/btaa_geospatial_api
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - CONVERSATION_DAILY_USD=${CONVERSATION_DAILY_USD:-5}
       - DB_POOL_MIN=${DB_POOL_MIN:-1}
       - DB_POOL_MAX=${DB_POOL_MAX:-10}
       - ELASTICSEARCH_URL=http://elasticsearch:9200
       - ELASTICSEARCH_INDEX=btaa_geospatial_api
       - LOG_PATH=/app/logs
       - APPLICATION_URL=http://localhost:8000
+      - CONVERSATION_ENABLED=${CONVERSATION_ENABLED:-false}
+      - CONVERSATION_PILOT_TOKEN=${CONVERSATION_PILOT_TOKEN:-}
       - BTAA_GEOSPATIAL_API_KEY=${BTAA_GEOSPATIAL_API_KEY:-}
       - ANALYTICS_PASSWORD=${ANALYTICS_PASSWORD:-}
       - ANALYTICS_BASE_URL=${ANALYTICS_BASE_URL:-http://localhost:${FRONTEND_PORT:-5173}}

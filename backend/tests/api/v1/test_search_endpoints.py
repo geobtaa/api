@@ -45,6 +45,39 @@ def _build_request(query_string: bytes) -> Request:
     )
 
 
+@pytest.mark.parametrize("setting", [None, "false"])
+def test_disabled_conversation_preserves_ordinary_search(monkeypatch, setting):
+    if setting is None:
+        monkeypatch.delenv("CONVERSATION_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("CONVERSATION_ENABLED", setting)
+    monkeypatch.setattr("app.services.cache_service.ENDPOINT_CACHE", False)
+    query = "Where are the ferry routes?"
+    field = "include_filters[gbl_resourceClass_sm][]"
+    search = AsyncMock(
+        return_value={"data": [], "meta": {"pages": {"total_count": 0, "total_pages": 0}}}
+    )
+    with (
+        patch("app.api.v1.endpoint_modules.search.SearchService.search", search),
+        patch(
+            "app.services.conversation.provider.Provider.generate", new_callable=AsyncMock
+        ) as plan,
+    ):
+        response = client.get(
+            "/api/v1/search", params=[("q", query), (field, "Maps"), (field, "Datasets")]
+        )
+        assert (
+            client.post("/api/v1/search/conversation", json={"message": query}).status_code == 404
+        )
+        plan.assert_not_awaited()
+    assert response.status_code == 200
+    search.assert_awaited_once()
+    assert search.await_args.kwargs["q"] == query
+    assert search.await_args.kwargs["include_filters"] == {
+        "gbl_resourceClass_sm": ["Maps", "Datasets"]
+    }
+
+
 def test_search_get_preserves_reserved_characters_in_filter_values(monkeypatch):
     monkeypatch.setattr("app.services.cache_service.ENDPOINT_CACHE", False)
     local_collection = "University of Maryland: U.S. Government Information, Maps, & GIS Services"
