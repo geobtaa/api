@@ -232,6 +232,42 @@ def related_queries(message: str, proposal: Proposal, query: str) -> list[str]:
     return result[:3]
 
 
+def resolve_settlement(places: list[dict], current: Pairs) -> list[dict]:
+    """Prefer an existing region or a clearly dominant city among exact namesakes."""
+    if len(places) < 2 or not all(
+        p.get("placetype") in {"city", "town", "village", "hamlet"} for p in places
+    ):
+        return places
+    # A patron's active geography takes priority over global prominence.
+    regions = {
+        value.strip().casefold()
+        for key, value in current
+        if key in {SPATIAL, "fq[dct_spatial_sm][]", "geo_label"}
+    }
+    if regions:
+        matches = []
+        for place in places:
+            label = place["display_name"].casefold()
+            parts = {part.strip() for part in label.split(",")}
+            if regions <= parts | {label}:
+                matches.append(place)
+        return matches or places
+    if any(k.startswith(GEO) for k, _ in current):
+        return places
+    # Importance measures prominence, not certainty. Require a substantial lead
+    # and decline to infer a winner if any candidate lacks a usable rank.
+    if not all(p.get("importance", 0) > 0 for p in places):
+        return places
+    first, second, *_ = sorted(places, key=lambda p: p["importance"], reverse=True)
+    if (
+        first["placetype"] == "city"
+        and first["importance"] >= 0.65
+        and first["importance"] - second["importance"] >= 0.15
+    ):
+        return [first]
+    return places
+
+
 async def translate(current: Pairs, p: Proposal) -> tuple[Pairs, list[str] | None]:
     pairs = current.copy()
     if p.keywords is not None:
@@ -278,12 +314,15 @@ async def translate(current: Pairs, p: Proposal) -> tuple[Pairs, list[str] | Non
     if p.place:
         if len(p.place) > 100 or not re.fullmatch(r"[\w ,.'’-]+", p.place):
             raise ValueError("Invalid place")
+        name = p.place.strip()
+        if name.casefold().rstrip(".") == "mpls":
+            name = "Minneapolis"
         places = await build_nominatim_search_response(
-            query=p.place, limit=5, accept_language="en", self_url=""
+            query=name, limit=5, accept_language="en", self_url=""
         )
         choices = [row["attributes"] for row in places["data"]]
         # A single exact label outranks prefix matches like Iowa County for Iowa.
-        label = p.place.casefold()
+        label = name.casefold()
         exact = [
             x
             for x in choices
@@ -301,12 +340,13 @@ async def translate(current: Pairs, p: Proposal) -> tuple[Pairs, list[str] | Non
             )
         ):
             topic = dict(pairs).get("q", "") if p.keywords is not None else ""
-            name = p.place.strip()
             if label not in topic.casefold():
                 topic = f"{name} {topic}".strip()
             return [(k, v) for k, v in pairs if k != "q"] + [("q", simple_keywords(topic))], []
         if exact:
             choices = exact
+            if "," not in label and not p.relation:
+                choices = resolve_settlement(exact, current)
         if len(choices) != 1:
             return current, [x["display_name"][:180] for x in choices] or None
         place = choices[0]

@@ -139,6 +139,82 @@ async def test_places_and_clarification(monkeypatch):
     assert retained == [("q", "old")] and len(choices) == 2
 
 
+def namesakes():
+    from app.services.nominatim_service import transform_nominatim_results
+
+    return transform_nominatim_results(
+        [
+            {
+                "name": "Minneapolis",
+                "display_name": f"Minneapolis, {region}, United States",
+                "class": "boundary",
+                "addresstype": kind,
+                "importance": score,
+                "boundingbox": bounds,
+            }
+            for region, kind, score, bounds in [
+                ("Ottawa County, Kansas", "town", 0.463, [39.11, 39.13, -97.72, -97.69]),
+                ("Hennepin County, Minnesota", "city", 0.695, [44.89, 45.05, -93.33, -93.19]),
+            ]
+        ],
+        query="Minneapolis",
+        limit=5,
+        self_url="",
+    )["data"]
+
+
+@pytest.mark.parametrize("name", ["Minneapolis", "MPLS"])
+async def test_streetcar_starter_searches_minnesota_without_blocking(monkeypatch, client, name):
+    rows = namesakes()
+    lookup = AsyncMock(return_value={"data": list(reversed(rows))})
+    monkeypatch.setattr(catalog, "build_nominatim_search_response", lookup)
+    monkeypatch.setattr(catalog, "search_ids", AsyncMock(return_value=(["track"], 14)))
+    monkeypatch.setattr(
+        catalog,
+        "evidence",
+        AsyncMock(return_value={"track": {"dct_title_s": "Minneapolis streetcar track map"}}),
+    )
+    client.generate.side_effect = [
+        plan(place=name, keywords="streetcar", resource_class="Maps"),
+        Summary(
+            visual_answer=None,
+            visual_ids=[],
+            claims=[Claim(statement="Streetcar track map", field="dct_title_s", record_id="track")],
+            suggestions=[],
+        ),
+    ]
+    result = await respond(
+        Turn(message=f"Show me streetcar maps of {name} before 1940"), [], client
+    )
+    assert result.status == "answered"
+    assert lookup.await_args.kwargs["query"] == "Minneapolis"
+    params = dict(result.search_params)
+    assert params["geo_label"] == "Minneapolis, Hennepin County, Minnesota, United States"
+    assert params[catalog.GEO + "[top_left][lat]"] == "45.05"
+    assert params[catalog.YEAR + "[end]"] == "1939"
+    assert params[catalog.CLASS_KEY] == "Maps"
+    assert params["q"] == "streetcar"
+
+
+async def test_namesakes_respect_region_and_keep_close_calls_ambiguous(monkeypatch):
+    rows = namesakes()
+    lookup = AsyncMock(return_value={"data": rows})
+    monkeypatch.setattr(catalog, "build_nominatim_search_response", lookup)
+    pairs, choices = await catalog.translate(
+        [(catalog.SPATIAL, "Kansas")], plan(place="Minneapolis")
+    )
+    assert not choices and "Kansas" in dict(pairs)["geo_label"]
+    lookup.return_value = {"data": [rows[1]]}
+    pairs, choices = await catalog.translate([], plan(place="Minneapolis, Kansas"))
+    assert not choices and "Kansas" in dict(pairs)["geo_label"]
+    assert lookup.await_args.kwargs["query"] == "Minneapolis, Kansas"
+    lookup.return_value = {"data": rows}
+    for rank in (0.66, 0):
+        rows[1]["attributes"]["importance"] = rank
+        _, choices = await catalog.translate([], plan(place="Minneapolis"))
+        assert len(choices) == 2
+
+
 async def test_citation_includes_supporting_description_once():
     claim = Claim(record_id="a", field="dct_format_s", statement="Black and white orthophotos")
     records = {

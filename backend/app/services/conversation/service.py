@@ -140,7 +140,10 @@ convert a style into a date range. A phrase like "major cities" is not a named p
 For example, a request for decorative hand-drawn rail maps could use "railroad"
 and "railway" as alternatives. Never treat visual characteristics as verified.
 Omit terms already expressed by filters. For streetcar maps use streetcar and class Maps.
-Preserve place qualifiers. Extract explicitly requested resource class,
+Preserve explicit city and state qualifiers together in place. For a bare city
+name, pass the name through without guessing the state or asking for one. The
+place resolver handles namesakes. In a place name, MPLS means Minneapolis.
+Extract explicitly requested resource class,
 format, access, dates and place separately. Place must be a geographic name, with region or
 country if supplied. For "maps of <place>" set place to that name and keywords to the
 remaining topic or an empty string. State names and countries are places even with dates.

@@ -212,6 +212,7 @@ def transform_nominatim_results(
                     "parent_id": 0,
                     "name": name,
                     "placetype": placetype,
+                    "importance": _as_float(result.get("importance")),
                     "country": "",
                     "repo": "nominatim",
                     "latitude": _as_float(result.get("lat")),

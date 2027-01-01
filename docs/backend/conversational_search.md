@@ -123,6 +123,13 @@ HTTP 403 and 404 indicate missing pilot access or a disabled pilot. HTTP 422
 indicates invalid input. On 429 or 503 offer standard search and a manual retry.
 Cancellation stops browser updates. Provider work already dispatched can incur cost.
 
+For same-name settlements, chat first checks the current region. With no
+geographic constraint, it can select a city if its Nominatim importance is
+at least 0.65 and exceeds the next exact name by at least 0.15. This lets
+the streetcar starter use Minneapolis, Minnesota and show the chosen area
+in the editable filters. Close calls still prompt for a place. A qualified
+request such as Minneapolis, Kansas goes directly to place lookup.
+
 For a named U.S. state, the default search uses the catalog Place facet.
 This can miss records without a state tag. Explicit intersection or containment
 requests still use geometry. A request for maps or datasets uses the catalog's
