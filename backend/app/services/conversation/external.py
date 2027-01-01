@@ -9,7 +9,7 @@ from urllib.parse import unquote, urlencode
 
 import httpx
 
-from . import catalog, guidance
+from . import catalog, geography, guidance
 
 TERMS = set(
     """aerial agriculture buildings census chicago cities climate corn drainage elevation farming
@@ -17,56 +17,6 @@ flood floods forests housing lake land landuse livestock maps mississippi parks 
 population railroad railroads river roads shoreline soils superior topographic traffic
 transportation water wetlands wheat zoning""".split()
 )
-STATES = """Alabama
-Alaska
-Arizona
-Arkansas
-California
-Colorado
-Connecticut
-Delaware
-Florida
-Georgia
-Hawaii
-Idaho
-Illinois
-Indiana
-Iowa
-Kansas
-Kentucky
-Louisiana
-Maine
-Maryland
-Massachusetts
-Michigan
-Minnesota
-Mississippi
-Missouri
-Montana
-Nebraska
-Nevada
-New Hampshire
-New Jersey
-New Mexico
-New York
-North Carolina
-North Dakota
-Ohio
-Oklahoma
-Oregon
-Pennsylvania
-Rhode Island
-South Carolina
-South Dakota
-Tennessee
-Texas
-Utah
-Vermont
-Virginia
-Washington
-West Virginia
-Wisconsin
-Wyoming""".splitlines()
 CACHE = {}
 
 
@@ -78,8 +28,10 @@ def terms(pairs):
         if catalog.SWINE.search(q)
         else " ".join(sorted(TERMS.intersection(q.lower().split()))[:4])
     )
-    place = p.get(catalog.SPATIAL, "")
-    return subject, place if place in STATES else ""
+    if re.search(r"\b(?:dairy|milk cows?|cattle)\b", q, re.I):
+        subject = "cattle"
+    _, place = geography.region(pairs)
+    return subject, place
 
 
 async def read(url, params, headers=None, *, html=False):
@@ -216,21 +168,42 @@ async def lookup(pairs):
     ]
     if not all(re.fullmatch("[0-9]{4}", y) for y in (start, end)):
         return []
-    key = subject, place, start, end
+    locality, _ = geography.region(pairs)
+    if locality and not place:
+        return []
+    key = subject, place, start, end, locality, params.get(catalog.CLASS_KEY)
     if key in CACHE and time.monotonic() - CACHE[key][0] < 600:
         return CACHE[key][1]
-    sources = ["LOC"]
-    if place and subject in {"hogs", "corn", "wheat", "livestock", "agriculture"}:
+    sources = [] if params.get(catalog.CLASS_KEY) == "Datasets" or subject == "cattle" else ["LOC"]
+    if (
+        not locality
+        and place
+        and subject in {"cattle", "hogs", "corn", "wheat", "livestock", "agriculture"}
+    ):
         sources.insert(0, "CENSUS")
     if os.getenv("DATA_GOV_API_KEY"):
         sources.append("DATA")
-    if os.getenv("NASS_API_KEY") and place and subject in {"hogs", "corn", "wheat"}:
+    if (
+        not locality
+        and os.getenv("NASS_API_KEY")
+        and place
+        and subject in {"hogs", "corn", "wheat"}
+    ):
         sources.append("NASS")
 
     async def attempt(source):
         try:
             async with asyncio.timeout(2.5):
-                return await search(source, *key)
+                rows = await search(source, subject, place, start, end)
+                if source in {"LOC", "DATA"}:
+                    return [
+                        r
+                        for r in rows
+                        if all(
+                            geography.contains(r.title, name) for name in (locality, place) if name
+                        )
+                    ]
+                return rows
         except Exception:
             return []
 
@@ -242,8 +215,28 @@ async def lookup(pairs):
 
 
 async def supplement(reply, turn, emit):
+    guides = guidance.guides(turn.message, reply.search_params)
+    if reply.status in {"keyword", "clarify"}:
+        return
+    if guides:
+        reply.external_sources = guides
+        if (
+            reply.status in {"empty", "results"}
+            and reply.steps
+            and not reply.citations
+            and not reply.visual_matches
+        ):
+            reply.answer = "I couldn’t verify a local match. " + (
+                f"I’d start with {guides[0].title}."
+                if len(guides) == 1
+                else "Here are sources to check separately for each part of your project."
+            )
+            reply.suggestions = []
     if (
-        reply.status not in {"guidance", "empty"}
+        not guidance.OUTSIDE.search(turn.message)
+        and not re.search(r"\b(?:USDA|NASS|Library of Congress|Data\.gov)\b", turn.message, re.I)
+        and not any(s.count == 0 for s in reply.steps)
+        and reply.status not in {"guidance", "empty"}
         and not reply.related_url
         and not (
             reply.total_count is not None and reply.inspected_count and not reply.supported_count
@@ -262,6 +255,9 @@ async def supplement(reply, turn, emit):
             {"answer": reply.answer, "citations": [c.model_dump() for c in reply.citations]},
         )
     hits = await lookup(reply.search_params)
+    if hits and reply.status in {"empty", "guidance"} and not reply.citations:
+        reply.answer = "I found an outside source to check. " + hits[0].title + "."
+        reply.suggestions = []
 
     def canonical(url):
         return unquote(url).casefold().rstrip("/")

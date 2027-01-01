@@ -512,7 +512,7 @@ EVIDENCE_FIELDS = (
 )
 
 
-async def evidence(ids: list[str]) -> dict[str, dict[str, str]]:
+async def evidence(ids: list[str], *, locality: str = "") -> dict[str, dict[str, str]]:
     stmt = select(resources.c.id, *(resources.c[key] for key in EVIDENCE_FIELDS)).where(
         resources.c.id.in_(ids), *public_rows()
     )
@@ -523,6 +523,9 @@ async def evidence(ids: list[str]) -> dict[str, dict[str, str]]:
         fields = {}
         for key in EVIDENCE_FIELDS:
             value = row[key]
+            if key == "dct_spatial_sm" and locality and isinstance(value, list):
+                # Retain evidence for a matching town in long collection-level lists.
+                value = sorted(value, key=lambda v: locality.casefold() not in str(v).casefold())
             if value:
                 fields[key] = (
                     ", ".join(map(str, value)) if isinstance(value, list) else str(value)

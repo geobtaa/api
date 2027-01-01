@@ -30,7 +30,7 @@ async def save(visitor, q, ids):
     token = secrets.token_urlsafe(24)
     async with client() as db:
         name = key(visitor, token, q)
-        await db.pipeline().rpush(name, *ids).expire(name, 1800).execute()
+        await db.pipeline().rpush(name, *(ids or ["empty-" + token])).expire(name, 1800).execute()
     return token
 
 

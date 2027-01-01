@@ -10,15 +10,22 @@ import time
 from pathlib import Path
 from urllib.parse import urlencode
 
-from app.services.conversation import catalog, service, sets
+from app.services.conversation import catalog, external, service, sets
 from app.services.conversation.provider import Provider
 
 CASES = json.loads((Path(__file__).parents[1] / "tests/fixtures/research_v2.json").read_text())
 
 
-async def collect(folder):
+PROJECTS = json.loads(
+    (Path(__file__).parents[1] / "tests/fixtures/research_projects_v3.json").read_text()
+)
+
+
+async def collect(folder, *, projects=False, allow_external=False):
     folder.mkdir(exist_ok=False, parents=True)
     threads = [[q] for q in CASES["questions"]] + CASES["conversations"]
+    if projects:
+        threads = [[p["question"], p["follow_up"]] for p in PROJECTS]
     for number, thread in enumerate(threads):
         history = []
         params = ""
@@ -29,15 +36,23 @@ async def collect(folder):
 
             async def emit(name, payload, started=started):
                 nonlocal first
-                if name == "local":
+                if name == "local" or (projects and name == "checking" and first is None):
                     first = time.monotonic() - started
 
             turn = service.Turn(
-                message=message, mode="ask", history=history, search_params=params, research=state
+                message=message,
+                mode="ask",
+                allow_external=allow_external,
+                history=history,
+                search_params=params,
+                research=state,
             )
             answer = await service.respond(
                 turn, [], Provider(backfill=True), visitor="evaluation", emit=emit
             )
+            if projects:
+                await external.supplement(answer, turn, emit)
+            elapsed = time.monotonic() - started
             pairs = [(k, v) for k, v in answer.search_params if k != "research_set"]
             key = dict(answer.search_params).get("research_set")
             base, count = await catalog.search_ids(pairs, 30)
@@ -58,6 +73,17 @@ async def collect(folder):
                 grounded=None,
                 linked_total=None,
             )
+            if projects:
+                review.update(
+                    method=answer.method,
+                    steps=[s.model_dump() for s in answer.steps],
+                    sources=[s.model_dump() for s in answer.external_sources],
+                    note=answer.search_note,
+                    visual=answer.visual_answer,
+                    previews=[s.model_dump(exclude={"preview"}) for s in answer.visual_matches],
+                    seconds=elapsed,
+                    usage=answer.usage.model_dump(),
+                )
             private = dict(
                 base=base[:10],
                 research=rank[:10],
@@ -137,10 +163,21 @@ if __name__ == "__main__":
     opt = parser.add_mutually_exclusive_group()
     opt.add_argument("--collect", type=Path)
     opt.add_argument("--score", type=Path)
+    opt.add_argument(
+        "--projects", type=Path, help="Collect the ten student projects for manual review"
+    )
+    parser.add_argument(
+        "--allow-external", action="store_true", help="Enable official lookups for --projects"
+    )
     args = parser.parse_args()
     assert len(set(CASES["questions"])) == 100
     assert len(CASES["conversations"]) == 30
     print("Validated 100 questions and 30 conversations")
+    assert len({p["question"] for p in PROJECTS if p["follow_up"]}) == 10
+    if args.allow_external and not args.projects:
+        parser.error("--allow-external requires --projects")
+    if args.projects:
+        asyncio.run(collect(args.projects, projects=True, allow_external=args.allow_external))
     if args.collect:
         asyncio.run(collect(args.collect))
     if args.score and not score(args.score):

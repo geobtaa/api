@@ -1,0 +1,52 @@
+[
+  {
+    "project": "Railroads and town growth",
+    "question": "I'm studying how railroads connected small towns in Wisconsin. Can you find railroad maps of Wisconsin from 1870 to 1900?",
+    "follow_up": "Which two of those would you compare to measure the change in rail mileage? Are the dates of the mileage figures the same as the map dates?"
+  },
+  {
+    "project": "Campus expansion",
+    "question": "How did the University of Minnesota's Minneapolis campus expand after World War II? I'd like aerial photos from the 1940s and the 1970s to compare.",
+    "follow_up": "Let's start with just aerial photos of Minneapolis in the 1940s. I'll check the campus area myself."
+  },
+  {
+    "project": "Selling Chicago",
+    "question": "I want to study how mapmakers promoted industry in Chicago. Can you show me a bird’s-eye view of Chicago with factories or smokestacks visible?",
+    "follow_up": "Those look like flat street plans. Can you find a panoramic view of Chicago drawn from above instead?"
+  },
+  {
+    "project": "Farming and soil",
+    "question": "For a geography paper, I need a soil survey map of Story County, Iowa, to see where different crops might have been planted. What should I start with?",
+    "follow_up": "Try just soil maps of Story County, Iowa. I can interpret the crops myself."
+  },
+  {
+    "project": "Waterfront history",
+    "question": "I'm tracing how the waterfront in Milwaukee changed. Can you find Sanborn fire insurance maps of Milwaukee from before 1920?",
+    "follow_up": "Try Sanborn maps for Milwaukee without requiring the word waterfront. Is there a collection I should search?"
+  },
+  {
+    "project": "Housing burden",
+    "question": "I need census tract data for Detroit to map renters spending at least 30% of household income on rent. Which dataset and variables should I use?",
+    "follow_up": "I'm looking for gross rent as a percentage of household income by census tract in Detroit. Which fields could I use?"
+  },
+  {
+    "project": "Wetland loss",
+    "question": "I'm measuring wetland loss in Dane County, Wisconsin. Can you find two downloadable wetland inventories at least 20 years apart that I could compare in GIS?",
+    "follow_up": "Could I clip a statewide Wisconsin inventory to Dane County? What years do you have statewide?"
+  },
+  {
+    "project": "Environmental justice",
+    "question": "I want to test whether historically redlined neighborhoods in Minneapolis have less tree canopy today. Which GIS layers could I overlay?",
+    "follow_up": "Let's start with just the historical redlining maps for Minneapolis. Can I get those?"
+  },
+  {
+    "project": "Dairy consolidation",
+    "question": "I'm studying dairy consolidation across Wisconsin counties. Where can I find county-level counts of dairy farms and milk cows for 2017 and 2022, including sources outside the Geoportal?",
+    "follow_up": "Can you point me to the specific USDA county table for milk cows in Wisconsin for those two years?"
+  },
+  {
+    "project": "Flood exposure",
+    "question": "For a flood exposure model, I need building footprints and FEMA flood hazard polygons for Johnson County, Iowa. Can you recommend downloadable data for both?",
+    "follow_up": "Those are in Pennsylvania. Can we start with just building footprints in Johnson County, Iowa?"
+  }
+]

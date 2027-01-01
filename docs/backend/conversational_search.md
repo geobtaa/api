@@ -187,6 +187,39 @@ The normal catalog sort controls display order. Returning to keyword results
 removes the shortlist. An expired or mismatched link returns HTTP 410.
 Partial retrieval is reported in `unavailable`.
 
+### Planning research projects
+
+The planner separates the requested materials from the purpose of the research.
+It can propose up to three independently searched sources. Each has an initial
+term and at most two local retries. Retries preserve the same filters and theme.
+Only the first search can invoke the optional paid dictionary experiment.
+An explicit correction can drop words from a follow-up. A comparison can refer
+back through the six exchanges supplied by the client. The API checks access
+and search eligibility again before reading evidence.
+
+For named localities the API checks titles and spatial labels in addition to
+bounding boxes. State-level leads require a local coverage check. This heuristic
+can miss relevant records with sparse descriptions or abbreviated place names.
+Aerial photos and building footprints require evidence of the requested type.
+The planner interleaves results from independent searches, deduplicates IDs
+and uses a shortlist for combined or filtered results. Counts have distinct meanings.
+
+- Each item in `steps` identifies the requested topic, the terms tried and the
+  number of direct term matches in the selected attempt. This number measures
+  subject evidence among reviewed records. A shorter retry may be less specific.
+- A combined shortlist has no single keyword total, so `catalog_total` is null.
+  Its inspected count sums reviews across components. A record can appear in
+  several reviews. The linked total counts unique records in the shortlist.
+- A zero-length filtered shortlist uses a random nonmatching ID in the existing
+  visitor-scoped store to distinguish an empty result from an expired link.
+
+The separate `method` is a suggested workflow. It does not establish coverage,
+compatibility, observation dates or the presence of particular variables. Reviewed
+guides can appear alongside citations, including when live lookup is disabled.
+Only results returned by an adapter carry the retrieved label. Outside searches
+use controlled terms and recognized state names. Local names are checked against
+returned titles on the server. No local place string is added to outbound queries.
+
 ### Local evidence build
 
 Install the backend visual extra and local Tesseract. For staged PDF guides
@@ -251,6 +284,21 @@ and research evaluation jobs use this counter. The interactive dictionary
 experiment is independently gated by `CONVERSATION_DICTIONARY_ENABLED`.
 
 ### Research evaluation
+
+The ten student projects in `backend/tests/fixtures/research_projects_v3.json`
+each have a fixed follow-up. From the backend directory, the optional paid
+`python -m scripts.evaluate_research --projects /tmp/project-review` collects
+manual review packets in a new folder using the offline budget. Add
+`--allow-external` to include enabled agency adapters. The collector calls the
+service directly. To measure end-to-end latency, replay the same questions
+through the pilot streaming endpoint and time the final event.
+
+Score the initial answer separately. Strong means enough suitable evidence
+to start, partial means a concrete lead with a major gap, and miss means no
+usable starting point. A generic portal link earns no credit. Check coverage,
+access, measurement dates and cited fields against the records. Keep corrections
+on the second turn separate. These are development examples and cannot estimate
+the success rate for unseen requests.
 
 Run `python -m scripts.evaluate_research` to validate 100 questions and 30
 multi-turn scenarios offline. After approval, enable research mode and use

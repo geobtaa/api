@@ -76,6 +76,8 @@ export interface VisualMatch {
 }
 
 export interface Answer {
+  method?: string;
+  steps?: Array<{ topic: string; tried: string[]; count: number }>;
   research?: {
     topic: string;
     broader: string;

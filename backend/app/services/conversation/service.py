@@ -3,12 +3,14 @@
 import asyncio
 import logging
 import os
+import re
+from datetime import date
 from typing import Annotated, Literal
 from urllib.parse import quote, urlencode
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from . import catalog, guidance, research, sets
+from . import catalog, geography, guidance, research, sets
 from . import previews as catalog_previews
 from .provider import Provider, Usage
 from .research import State
@@ -80,6 +82,8 @@ class VisualMatch(BaseModel):
 
 
 class Reply(BaseModel):
+    steps: list[research.Step] = Field(default_factory=list)
+    method: str = ""
     research: State | None = None
     catalog_total: int | None = None
     inspected_count: int | None = None
@@ -218,15 +222,18 @@ def cited(summary: Summary, records: dict) -> tuple[str, list[Citation]]:
     seen = set()
     for claim in summary.claims[:5]:
         record = records.get(claim.record_id)
-        if not record or not record.get(claim.field) or not claim.statement.strip():
+        if (
+            claim.field == "coverage_note"
+            or not record
+            or not record.get(claim.field)
+            or not claim.statement.strip()
+        ):
             continue
         if isinstance(claim, GroundedClaim):
             excerpt = claim.quote.strip()
             if not excerpt or excerpt not in record[claim.field]:
                 continue
             # Reject invented dates, quantities and scales even with a valid source.
-            import re
-
             if set(re.findall(r"\d+", claim.statement)) - set(
                 re.findall(r"\d+", " ".join(record.values()))
             ):
@@ -256,6 +263,21 @@ def cited(summary: Summary, records: dict) -> tuple[str, list[Citation]]:
         if isinstance(claim, GroundedClaim):
             sources[-1].excerpt = excerpt
         statement = " ".join(claim.statement.split())
+        if isinstance(claim, GroundedClaim) and re.search(
+            r"\b(?:present[- ]day|current|up[- ]to[- ]date|latest)\b", statement, re.I
+        ):
+            # A catalog year can disprove freshness, but cannot establish it.
+            years = re.findall(
+                r"\b(?:18|19|20)\d{2}\b",
+                record.get("gbl_indexYear_im", "") + " " + record["dct_title_s"],
+            )
+            if years and max(map(int, years)) < date.today().year:
+                statement = (
+                    f"{record['dct_title_s']} is an older source. "
+                    "Check the observation date before using it for current conditions."
+                )
+                sources[-1].field = "dct_title_s"
+                sources[-1].excerpt = record["dct_title_s"]
         if len(claim.record_id) > 6:
             statement = statement.replace(claim.record_id, record["dct_title_s"])
         statement = statement[:360]
@@ -263,17 +285,19 @@ def cited(summary: Summary, records: dict) -> tuple[str, list[Citation]]:
     return "\n".join(lines), sources
 
 
-def complete_examples(text, citations, records, direct, thumbnails, query):
+def complete_examples(text, citations, records, direct, thumbnails, query, components=()):
     """Use verbatim catalog entries if a model omits a match or its quote fails validation."""
     seen = {c.id for c in citations}
+    # A missing quote for one layer must not silently drop its catalog link.
+    required = {group[0] for group in components if group and seen.isdisjoint(group)}
     needs_preview = not any(c.preview for c in citations)
     minimum = 2 if not citations else len(citations) + int(needs_preview)
-    for rid in sorted(records, key=lambda key: key not in thumbnails):
-        if len(citations) >= min(3, minimum):
+    for rid in sorted(records, key=lambda key: (key not in required, key not in thumbnails)):
+        if len(citations) >= 5 or (rid not in required and len(citations) >= min(3, minimum)):
             break
         if rid not in direct or rid in seen or rid in {".", ".."}:
             continue
-        if citations and needs_preview and rid not in thumbnails:
+        if rid not in required and citations and needs_preview and rid not in thumbnails:
             continue
         row = records[rid]
         field = next(
@@ -332,6 +356,8 @@ async def respond(
     enhanced = os.getenv("CONVERSATION_RESEARCH_ENABLED") == "true"
     current_set = dict(pairs).get("research_set")
     pairs = [(k, v) for k, v in pairs if k != "research_set"]
+    steps = []
+    method = ""
     result = None
     broader = ""
     total_count = None
@@ -355,6 +381,8 @@ async def respond(
         params = pairs + ([("research_set", token)] if token else [])
         refs = [c.id for c in kwargs.get("citations", [])] + [v.id for v in visual_matches]
         return Reply(
+            steps=steps,
+            method=method,
             research=research.state(pairs, broader or related_topic, visual_query, refs)
             if enhanced
             else None,
@@ -398,7 +426,11 @@ async def respond(
         )
         return reply("guidance", answer, external_sources=destinations)
 
-    if guidance.OUTSIDE.search(turn.message):
+    outside_requested = guidance.OUTSIDE.search(turn.message)
+    if outside_requested and (
+        not enhanced
+        or (pairs and len(turn.message.split()) <= 12 and not re.search(r"\d{4}", turn.message))
+    ):
         return outside()
 
     context = {
@@ -423,11 +455,24 @@ async def respond(
             else:
                 proposal = await provider.generate(PLAN, context, catalog.Proposal)
         proposal = catalog.explicit_bounds(turn.message, proposal, pairs)
+        if enhanced:
+            method = research.workflow(getattr(proposal, "method", ""), turn.message)
+            if proposal.action == "guidance" and (proposal.place or proposal.keywords):
+                proposal = proposal.model_copy(update={"action": "discover"})
         if proposal.action == "guidance":
             return outside()
         if proposal.action == "clarify":
             return reply("clarify", QUESTIONS.get(proposal.clarification, QUESTIONS["subject"]))
         if previous and proposal.action in {"compare", "discuss_previews"}:
+            if enhanced:
+                offset = getattr(proposal, "reference_turn", 1)
+                if 1 <= offset <= len(turn.history):
+                    previous = turn.history[-offset]
+                if not previous.citation_ids and not previous.visual_ids:
+                    previous = next(
+                        (e for e in reversed(turn.history) if e.citation_ids or e.visual_ids),
+                        previous,
+                    )
             if (
                 previous.visual_ids
                 and visual_enabled
@@ -512,14 +557,31 @@ async def respond(
                 else ""
             )
         ).strip()[:280]
-        result = await research.retrieve(scope, visual_query, provider, visitor, emit)
+        result, pairs, steps = await research.orchestrate(
+            pairs, theme, proposal, visual_query, provider, visitor, emit
+        )
+        scope = pairs + theme
+        if len(steps) > 1 or research.required_kind(turn.message):
+            broader = ""
+        if any("coverage_note" in row for row in result.records.values()):
+            note = "Regional leads need a local coverage check."
+        if any(row.get("dct_accessRights_s") == "Restricted" for row in result.records.values()):
+            note += " Some records have restricted access."
+        note = note.strip()
         ids = result.ids
         total_count = result.total
         previews = result.images
     else:
         ids, total_count = await catalog.search_ids(scope)
-    records = result.records if result else (await catalog.evidence(ids) if ids else {})
-    if enhanced and selected and ids:
+    if result:
+        records = result.records
+    elif enhanced and selected and ids:
+        records = geography.verify(
+            await catalog.evidence(ids, locality=geography.region(scope)[0]), scope
+        )
+    else:
+        records = await catalog.evidence(ids) if ids else {}
+    if enhanced and selected and records:
         try:
             docs, _ = await research.passages(scope, feature or dict(pairs).get("q", ""), ids)
             research.attach(records, docs)
@@ -529,6 +591,12 @@ async def respond(
     if (
         records
         and feature
+        and (
+            not enhanced
+            or not re.search(
+                r"\b(?:dates?|figures?|measur\w+|fields?|variables?|mileage)\b", turn.message, re.I
+            )
+        )
         and len(feature) <= 100
         and feature.casefold() in turn.message.casefold()
     ):
@@ -600,6 +668,8 @@ async def respond(
             candidate = [(k, v) for k, v in pairs if k != "q"] + [("q", broader)]
             ids, count = await catalog.search_ids(candidate + theme)
             records = await catalog.evidence(ids) if ids else {}
+            if enhanced:
+                records = geography.verify(records, candidate + theme)
             if records:
                 related_topic = broader
                 related_count = count
@@ -629,6 +699,14 @@ async def respond(
             ANSWER
             + (
                 """
+Answer the research question directly. For multiple searches cover each available
+component. Give the dataset year for each dated layer, especially for current coverage.
+Never quote coverage_note as metadata. Label missing components, outdated data, restricted access
+and regional leads. Never claim a collection includes a particular sheet or year
+without evidence. For comparisons, prefer records with explicit observation dates.
+Contrast the measurement date with the map or publication date for each, quoting
+the exact description including the date. Never treat index years as observations.
+For a requested variable, quote its field definition if available.
 For unverified_leads, state what is uncertain about the requested subject.
 For each claim copy an exact continuous quote from the cited field into quote.
 Do not use OCR alone to confirm a detail. Treat it as a tentative reading. Cite the
@@ -641,6 +719,7 @@ Do not assert claims about the requested subject from a related topic.
             {
                 "message": turn.message,
                 "records": records,
+                "searches": [step.model_dump() for step in steps],
                 "unverified_leads": [rid for rid in records if result and rid not in result.direct],
                 "thumbnail_ids": list(thumbnails),
                 "broader_topic": related_topic,
@@ -666,8 +745,6 @@ Do not assert claims about the requested subject from a related topic.
         ):
             visual_answer = lead
         text, citations = cited(summary, records)
-        if enhanced and previews and not visual_matches:
-            visual_matches = previews[:3]
         if enhanced or not visual_matches:
             for citation in citations:
                 citation.preview = thumbnails.get(citation.id)
@@ -676,7 +753,13 @@ Do not assert claims about the requested subject from a related topic.
         visual_matches = previews[:3]
         if enhanced and result and result.direct and not previews:
             text, citations = complete_examples(
-                "", [], records, result.direct, thumbnails, dict(pairs).get("q", "")
+                "",
+                [],
+                records,
+                result.direct,
+                thumbnails,
+                dict(pairs).get("q", ""),
+                result.components,
             )
             if citations:
                 return reply("results", text, citations=citations, dictionary_matches=matches)
@@ -696,7 +779,13 @@ Do not assert claims about the requested subject from a related topic.
         suggestions = ["Where else can I search for this?"]
     if enhanced and result and not related_url and result.direct and not visual_matches:
         text, citations = complete_examples(
-            text, citations, records, result.direct, thumbnails, dict(pairs).get("q", "")
+            text,
+            citations,
+            records,
+            result.direct,
+            thumbnails,
+            dict(pairs).get("q", ""),
+            result.components,
         )
     if enhanced and related_url and not citations:
         citations = [

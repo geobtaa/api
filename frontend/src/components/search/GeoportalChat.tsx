@@ -246,6 +246,10 @@ function Reply({ turn }: { turn: Answer }) {
       turn.visual_answer,
       turn.search_note,
       turn.answer,
+      turn.method,
+      ...(turn.external_sources ?? []).map(
+        (s) => s.title + ' ' + s.url + ' ' + s.detail
+      ),
       ...[...turn.citations, ...previews].map(
         (c) => c.title + ' ' + new URL(c.url, window.location.origin)
       ),
@@ -300,6 +304,27 @@ function Reply({ turn }: { turn: Answer }) {
         </details>
       ) : (
         !turn.visual_answer && <CitedText turn={turn} />
+      )}
+      {turn.steps?.length &&
+      (turn.steps.length > 1 || turn.steps.some((s) => s.tried.length > 1)) ? (
+        <ul className="my-3 space-y-1 text-sm text-gray-700">
+          {turn.steps.map((step, i) => (
+            <li key={i}>
+              <strong>{step.topic}</strong> · {step.count} direct{' '}
+              {step.count === 1 ? 'match' : 'matches'} in records checked
+              {step.tried.length > 1 && (
+                <span> · Also tried {step.tried.slice(1).join(', ')}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {turn.method && (
+        <p className="my-3">
+          <strong className="text-brand">How to proceed</strong>
+          <br />
+          {turn.method}
+        </p>
       )}
       {turn.external_sources?.length ? (
         <ul className="mt-4 space-y-4" aria-label="Outside the Geoportal">
