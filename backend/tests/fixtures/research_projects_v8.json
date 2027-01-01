@@ -1,0 +1,72 @@
+[
+  {
+    "project": "Mail routes and settlement",
+    "question": "For a history seminar, can you find a map showing post offices and mail routes in Michigan before 1900?",
+    "follow_up": "Does the map distinguish the frequency of mail delivery, or just where the routes ran?",
+    "target": "A pre-1900 postal route map covering Michigan with named offices or stops.",
+    "level": "Undergraduate"
+  },
+  {
+    "project": "Landscape of border changes",
+    "question": "I’m writing about the partitions of Poland. Is there a historical map that shows how its territory was divided among neighboring powers?",
+    "follow_up": "Which of the partitions can I actually identify on it?",
+    "target": "A historical or retrospective map explicitly depicting partitions or territorial transfers.",
+    "level": "Undergraduate"
+  },
+  {
+    "project": "Finding burial grounds",
+    "question": "I want to map cemeteries across Wisconsin for a public history project. Can I get their locations as GIS data?",
+    "follow_up": "Can I separate active cemeteries from abandoned ones using the attributes?",
+    "target": "A Wisconsin-wide digital dataset identifying cemetery locations.",
+    "level": "Undergraduate"
+  },
+  {
+    "project": "Building a mountain trail guide",
+    "question": "Can you find a USGS topographic map of Mount Rainier in Washington made before 1950 for my outdoor recreation class?",
+    "follow_up": "What scale and contour interval does the catalog give?",
+    "target": "An identifiable USGS topographic sheet covering the mountain before 1950.",
+    "level": "Undergraduate"
+  },
+  {
+    "project": "Recreation on the canal",
+    "question": "I'm studying transportation history in New York. Can you show me a nineteenth-century map of the Erie Canal that locates locks or changes in elevation?",
+    "follow_up": "Can I tell the height that boats were lifted at each lock?",
+    "target": "A nineteenth-century canal map or profile with information about locks or heights.",
+    "level": "Undergraduate"
+  },
+  {
+    "project": "Heat risk near care facilities",
+    "question": "For a nursing geography project I need nursing home locations and summertime surface temperatures in Cook County, Illinois. What could I overlay?",
+    "follow_up": "Would these sources tell me about indoor heat exposure at individual facilities?",
+    "target": "Two spatially compatible sources for facilities and summer land surface temperature with coverage of the county.",
+    "level": "Graduate"
+  },
+  {
+    "project": "Measuring electoral participation",
+    "question": "I'm comparing turnout in the 2020 presidential election across precincts in Minnesota. Can I get precinct polygons and vote totals for that election?",
+    "follow_up": "Which field should I join on, and do I have a denominator for turnout?",
+    "target": "Minnesota 2020 election returns and voting precinct geometries, together or separately.",
+    "level": "Graduate"
+  },
+  {
+    "project": "Aquifer vulnerability",
+    "question": "For my geology thesis I want to compare sinkholes with shallow bedrock in southeastern Minnesota. Are there layers I can use for both?",
+    "follow_up": "Do the records tell me whether a missing sinkhole means the area was surveyed and none were found?",
+    "target": "Geolocated karst features and bedrock depth or equivalent mapping in the study area.",
+    "level": "Graduate"
+  },
+  {
+    "project": "Port access for freight",
+    "question": "I’m comparing how close marine freight terminals are to rail lines around Toledo, Ohio. Can you find downloadable locations and track centerlines?",
+    "follow_up": "Do the rail data distinguish tracks that still carry freight from abandoned lines?",
+    "target": "Usable marine terminal locations and rail geometry covering Toledo.",
+    "level": "Graduate"
+  },
+  {
+    "project": "Nighttime light change",
+    "question": "I'm trying to measure changes in light pollution around Phoenix, Arizona between 2014 and 2022. Where can I get comparable satellite images of the city at night?",
+    "follow_up": "Can I compare the pixel values directly, or do the sensors or units change?",
+    "target": "Nighttime satellite radiance observations for both years over Phoenix or a specific documented series with access guidance.",
+    "level": "Graduate"
+  }
+]
