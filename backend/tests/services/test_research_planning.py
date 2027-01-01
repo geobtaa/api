@@ -1,5 +1,6 @@
 """Project planning checks use synthetic sources independent of the evaluation prompts."""
 
+import asyncio
 from unittest.mock import AsyncMock
 
 import pytest
@@ -157,10 +158,14 @@ async def test_unscoped_discovery_is_blocked(monkeypatch):
     lookup.assert_not_awaited()
 
 
-def finding(number=1, record=1, quote="Estuary", field="dct_title_s"):
-    return assessment.Finding(
-        target=number, record=record, field=field, quote=quote, fit="supported"
+def decision(target=1, passage=1, fit="supported", reason="none", terminology=None):
+    return assessment.Decision(
+        target=target, passage=passage, fit=fit, reason=reason, terminology=terminology
     )
+
+
+def verdict(*decisions):
+    return assessment.RecordReview(decisions=list(decisions))
 
 
 @pytest.mark.asyncio
@@ -174,32 +179,39 @@ async def test_independent_review_rejects_cross_target_and_unquoted_evidence():
         ["a", "b"], 2, rows, 2, None, {}, [], [], "", ["a", "b"], [], candidates=parts
     )
     model = provider.Provider()
-    model.generate = AsyncMock(
-        return_value=assessment.Review(
-            findings=[
-                finding(),
-                finding(number=2),
-                finding(number=2, record=2, quote="Invented"),
-                finding(number=2, record=2, field="ocr · crop"),
-                finding(number=7),
-                finding(record=0),
-            ]
-        )
-    )
+
+    async def check(prompt, context, schema, *, record_review):
+        assert record_review and schema is assessment.RecordReview
+        (target,) = context["targets"]
+        title = "Estuary contours" if target["target"] == 1 else "Other"
+        assert context["record"]["passages"] == [(1, "dct_title_s", title)]
+        if target["target"] == 1:
+            return verdict(decision(), decision(2), decision(7))
+        return verdict(decision(2, 77))
+
+    model.generate = check
     steps = [research.Step(topic=t, tried=[t], count=1) for t in ("contours", "soundings")]
     await assessment.assess(model, "Find contours and soundings", research.State(), steps, result)
-    assert [s.fit for s in steps] == ["supported", "missing"]
+    assert [s.fit for s in steps] == ["supported", "unchecked"]
+    assert steps[1].assessments[0].reason == "invalid_passage"
     assert result.direct == ["a"] and list(result.records) == ["a"]
-    assert result.components == [["a"], []] and result.quotes["a"] == ("dct_title_s", "Estuary")
+    assert result.components == [["a"], []] and result.quotes["a"] == (
+        "dct_title_s",
+        "Estuary contours",
+    )
 
 
-def test_regional_source_cannot_be_promoted_to_local():
+@pytest.mark.asyncio
+async def test_regional_source_cannot_be_promoted_to_local():
     rows = geography.verify(
         {"a": {"dct_title_s": "Estuary", "dct_spatial_sm": "Oregon"}},
         [("geo_label", "Astoria, Oregon, United States")],
     )
-    review = assessment.Review(findings=[finding()])
-    assert assessment.accepted(review, rows, [["a"]])[0]["a"][0] == "partial"
+    step = research.Step(topic="Estuary", tried=[], count=0)
+    check = await assessment.validate(
+        "a", rows["a"], step, [decision()], assessment.packet(rows["a"])
+    )
+    assert (check.fit, check.reason) == ("partial", "place")
 
 
 @pytest.mark.asyncio
@@ -470,7 +482,7 @@ async def test_read_beyond_catalog_snippet_and_select_dictionary_definition(monk
 def test_missing_evidence_and_mismatched_measurements_are_distinct():
     a = research.Step(topic="spring", tried=[], count=1, fit="supported")
     b = research.Step(topic="fall", tried=[], count=0, fit="missing")
-    review = assessment.Audit(findings=[], combination="incomplete", verify=["units", "units"])
+    review = assessment.Audit(combination="incomplete", verify=["units", "units"])
     checks = assessment.compatibility([a, b], review)
     assert len(checks) == 2 and "1 of 2" in checks[0] and "units" in checks[1]
     b.fit = "partial"
@@ -485,20 +497,7 @@ def test_missing_evidence_and_mismatched_measurements_are_distinct():
 async def test_gap_downgrades_a_model_supported_source_even_with_a_verbatim_quote():
     record = {"a": {"dct_title_s": "Satellite observations"}}
     result = research.Results(["a"], 1, record, 1, 1, {}, [], [], "", ["a"], [])
-    review = assessment.Audit(
-        findings=[
-            assessment.Evidence(
-                target=1,
-                record=1,
-                field="dct_title_s",
-                quote="Satellite",
-                fit="supported",
-                limitation="resolution",
-            )
-        ],
-        combination="unverified",
-        verify=["resolution"],
-    )
+    review = verdict(decision(reason="resolution"))
     p = provider.Provider()
     p.generate = AsyncMock(return_value=review)
     steps = [research.Step(topic="observations", tried=[], count=0)]
@@ -656,33 +655,31 @@ async def test_rank_late_evidence_and_interleave_independent_targets(monkeypatch
     assert set(result.records) == set(result.ids[:8])
 
 
-def test_passage_selection_is_bound_to_source_and_target():
-    rows = {
-        "a": {"dct_title_s": "Port", "ocr · scan": "invented"},
-        "b": {"dct_description_sm": "Map of Port. Contours every ten meters."},
+@pytest.mark.asyncio
+async def test_passage_selection_is_bound_to_source_and_target():
+    row = {
+        "dct_description_sm": "Map of Port. Contours every ten meters.",
+        "ocr · scan": "invented",
     }
-    data, index = assessment.packet(rows)
-    assert data[1]["passages"][-1] == (3, "dct_description_sm", "Contours every ten meters.")
-
-    def pick(target, passage):
-        return assessment.Pick(
-            target=target,
-            passage=passage,
-            limitation="none",
-            fit="supported",
-            terminology=assessment.Terminology(relation="literal", requested="", catalog_term=""),
-        )
-
-    picked = assessment.Selection(
-        findings=[pick(1, 3), pick(2, 3), pick(1, 0), pick(2, 10)],
-        combination="incomplete",
-        verify=[],
+    index = assessment.packet(row)
+    assert index[2] == ("dct_description_sm", "Contours every ten meters.")
+    step = research.Step(topic="Contours", tried=[], count=0)
+    check = await assessment.validate("b", row, step, [decision(passage=2)], index)
+    assert check.fit == "supported" and check.excerpt == "Contours every ten meters."
+    for decisions, reason in [
+        ([decision(fit="rejected")], "missing_reason"),
+        ([decision(fit="rejected", passage=0, reason="place")], "invalid_passage"),
+        ([], "missing_decision"),
+        ([decision(), decision()], "duplicate_decision"),
+        ([decision(passage=3)], "invalid_passage"),
+        ([decision(passage=0)], "invalid_passage"),
+    ]:
+        check = await assessment.validate("b", row, step, decisions, index)
+        assert (check.fit, check.reason) == ("unchecked", reason)
+    check = await assessment.validate(
+        "b", row, step, [decision()], {1: ("dct_description_sm", "Map of another place.")}
     )
-    audit = assessment.resolve(picked, index)
-    assert len(audit.findings) == 2
-    assert assessment.accepted(audit, rows, [["a"], ["b"]]) == {
-        1: {"b": ("supported", "dct_description_sm", "Contours every ten meters.")}
-    }
+    assert check.reason == "invalid_passage"
 
 
 @pytest.mark.asyncio
@@ -764,7 +761,8 @@ def test_retrieval_scoring_uses_only_known_positives_and_separates_losses():
             score(bad, plans, judgments)
 
 
-def test_locality_and_record_type_do_not_establish_partial_relevance():
+@pytest.mark.asyncio
+async def test_locality_and_record_type_do_not_establish_partial_relevance():
     step = research.Step(
         topic="Harbor City ferry route layer",
         tried=["ferry routes", "Harbor City"],
@@ -782,19 +780,21 @@ def test_locality_and_record_type_do_not_establish_partial_relevance():
         ],
     )
     record = {"a": {"dct_title_s": "City sewer layer", "dct_description_sm": "Harbor City, Maine"}}
-    review = assessment.Review(
-        findings=[
-            assessment.Finding(
-                target=1, record=1, field="dct_description_sm", quote="Harbor City", fit="partial"
-            )
-        ]
-    )
-    assert not assessment.accepted(review, record, [["a"]], [step])
-    review.findings[0].fit = "supported"
-    assert not assessment.accepted(review, record, [["a"]], [step])
-    review.findings[0].fit = "partial"
+
+    async def validate(fit):
+        return await assessment.validate(
+            "a", record["a"], step, [decision(fit=fit, passage=2)], assessment.packet(record["a"])
+        )
+
+    for fit in ("supported", "partial"):
+        check = await validate(fit)
+        assert (check.fit, check.reason, check.origin) == (
+            "rejected",
+            "subject_unverified",
+            "validation",
+        )
     record["a"]["dct_title_s"] = "Passenger ferry terminals"
-    assert assessment.accepted(review, record, [["a"]], [step])[0]["a"][0] == "partial"
+    assert (await validate("partial")).fit == "partial"
 
 
 def test_live_rows_preserve_clarification_and_separate_image_leads():
@@ -810,7 +810,23 @@ def test_live_rows_preserve_clarification_and_separate_image_leads():
         citations=[dict(id="a")],
         visual_matches=[dict(id="a"), dict(id="b")],
     )
+    reply["steps"] = [
+        dict(
+            assessments=[
+                dict(
+                    id="a",
+                    fit="partial",
+                    reason="place",
+                    origin="validation",
+                    excerpt="Not exported",
+                )
+            ]
+        )
+    ]
     row = live_row("a", reply)
+    assert row["assessments"] == [
+        dict(target=1, id="a", fit="partial", reason="place", origin="validation")
+    ]
     assert row["selected"] == ["a"] and row["presented"] == ["a", "b"]
 
 
@@ -909,19 +925,11 @@ def synonym_pick(**changes):
     terms = dict(
         requested="motor vehicle collisions", catalog_term="car crashes", relation="equivalent"
     )
-    return assessment.Pick(
-        target=1,
-        passage=1,
-        fit="supported",
-        limitation="none",
-        terminology=assessment.Terminology(**{**terms, **changes}),
-    )
+    return decision(terminology=assessment.Terminology(**{**terms, **changes}))
 
 
 def synonym_review(**changes):
-    return assessment.Selection(
-        findings=[synonym_pick(**changes)], combination="alternatives", verify=[]
-    )
+    return verdict(synonym_pick(**changes))
 
 
 @pytest.mark.parametrize(
@@ -936,10 +944,12 @@ def synonym_review(**changes):
     ],
 )
 def test_equivalence_requires_two_grounded_subjects(changes):
-    review = assessment.resolve(
-        synonym_review(**changes), {1: (1, "dct_title_s", "Car crashes in Seaport")}
+    assert (
+        assessment.subject_pair(
+            synonym_pick(**changes).terminology, synonym_step(), "Car crashes in Seaport"
+        )
+        is None
     )
-    assert assessment.subject_pair(review.findings[0], synonym_step()) is None
 
 
 @pytest.mark.asyncio
@@ -954,13 +964,17 @@ async def test_terminology_check_changes_only_subject_gate(monkeypatch, score, e
     monkeypatch.setattr(assessment.enrichment, "vectors", vectors)
     rows = {"r": {"dct_title_s": "Car crashes in Seaport"}}
     steps = [synonym_step()]
-    review = assessment.resolve(synonym_review(), assessment.packet(rows)[1])
-    verified = await assessment.corroborate(review, steps)
-    assert not assessment.accepted(review, rows, [["r"]], steps)
-    assert bool(assessment.accepted(review, rows, [["r"]], steps, verified)) == expected
-    assert not assessment.accepted(review, rows, [[]], steps, verified)
+    passages = assessment.packet(rows["r"])
+
+    async def verify():
+        return await assessment.validate("r", rows["r"], steps[0], [synonym_pick()], passages)
+
+    check = await verify()
+    assert (check.fit == "supported") == expected and check.semantic == expected
+    if not expected:
+        assert check.reason == "terms_unverified"
     rows["r"]["dct_title_s"] = "A different title"
-    assert not assessment.accepted(review, rows, [["r"]], steps, verified)
+    assert (await verify()).reason == "invalid_passage"
 
 
 @pytest.mark.asyncio
@@ -985,23 +999,29 @@ async def test_semantic_evidence_still_respects_coverage_and_preserves_quote(mon
     assert model.generate.await_count == 1
 
 
-def test_component_cannot_supply_full_support_and_incidental_match_is_excluded():
-    passages = {1: (1, "dct_title_s", "Car crashes in Seaport")}
-    assert not assessment.resolve(synonym_review(relation="incidental"), passages).findings
-    component = assessment.resolve(synonym_review(relation="component"), passages)
-    assert component.findings[0].fit == "partial"
+@pytest.mark.asyncio
+async def test_component_cannot_supply_full_support_and_incidental_match_is_excluded():
+    row = {"dct_title_s": "Car crashes in Seaport"}
+    step = research.Step(topic="crashes", tried=[], count=0)
+
+    async def check(relation):
+        return await assessment.validate(
+            "r", row, step, [synonym_pick(relation=relation)], assessment.packet(row)
+        )
+
+    assert (await check("incidental")).fit == "rejected"
+    assert (await check("component")).fit == "partial"
 
 
-def test_passage_suggestions_are_target_scoped_and_diverse(monkeypatch):
+def test_passage_suggestions_are_record_local_and_bounded(monkeypatch):
     monkeypatch.setattr(assessment.enrichment, "vectors", lambda texts: [[1.0, 0.0] for t in texts])
-    records = {
-        str(i): dict(dct_title_s=f"Result {i}", dct_description_sm="Second passage.")
-        for i in range(6)
-    }
-    targets = [dict(candidates=[1, 2]), dict(candidates=[4, 5, 6])]
-    assessment.suggest(targets, assessment.packet(records)[1], [synonym_step(), synonym_step()])
-    assert set(targets[0]["suggested_passages"]) == {1, 3}
-    assert set(targets[1]["suggested_passages"]) == {7, 9, 11}
+    passages = assessment.packet(
+        dict(dct_title_s="Title", dct_description_sm="First. Second. Third. Fourth.")
+    )
+    target = {}
+    assessment.suggest([target], passages, [synonym_step()])
+    assert len(target["suggested_passages"]) == 3
+    assert set(target["suggested_passages"]) <= passages.keys()
 
 
 @pytest.mark.asyncio
@@ -1017,9 +1037,109 @@ async def test_semantic_outage_keeps_literal_evidence(monkeypatch):
         "b": {"dct_title_s": "Motor vehicle collisions"},
     }
     result = research.Results(list(rows), 2, rows, 2, 2, {}, [], [], "", [], [])
-    review = synonym_review()
-    review.findings.append(synonym_pick(relation="literal").model_copy(update={"passage": 2}))
     model = provider.Provider()
-    model.generate = AsyncMock(return_value=review)
+    model.generate = AsyncMock(side_effect=[synonym_review(), verdict(decision())])
     await assessment.assess(model, "Show me collisions", research.State(), [synonym_step()], result)
     assert list(result.records) == ["b"] and not result.semantic_ids
+
+
+def review_fixture(count):
+    rows = {str(n): {"dct_title_s": f"Observation {n}"} for n in range(count)}
+    return research.Results(list(rows), count, rows, count, count, {}, [], [], "", [], [])
+
+
+@pytest.mark.asyncio
+async def test_eight_isolated_reviews_keep_every_match_in_catalog_order():
+    result = review_fixture(8)
+    step = research.Step(topic="Observations", tried=[], count=0)
+    model = provider.Provider()
+    active = peak = 0
+    seen = []
+
+    async def generate(prompt, context, schema, **kwargs):
+        nonlocal active, peak
+        assert set(context) == {"goal", "area", "years", "targets", "record"}
+        ((number, field, title),) = context["record"]["passages"]
+        assert number == 1 and field == "dct_title_s"
+        seen.append(title)
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.01 if title == "Observation 0" else 0)
+        active -= 1
+        return verdict(decision())
+
+    model.generate = generate
+    await assessment.assess(model, "Find observations", research.State(), [step], result)
+    assert sorted(seen) == [f"Observation {n}" for n in range(8)]
+    assert 1 < peak <= 3 and step.count == 8
+    assert step.sources == result.direct == result.ids
+    assert [a.id for a in step.assessments] == result.ids
+
+
+@pytest.mark.asyncio
+async def test_rejections_are_target_specific_and_comparison_cannot_discard_sources():
+    result = review_fixture(4)
+    result.candidates = [["0", "1", "2", "3"], ["0", "1"]]
+    steps = [research.Step(topic=t, tried=[], count=0) for t in ("spring", "fall")]
+    model = provider.Provider()
+    model.generate = AsyncMock(
+        side_effect=[
+            verdict(decision(), decision(2, fit="rejected", reason="vintage")),
+            verdict(decision(fit="rejected", reason="off_topic"), decision(2)),
+            verdict(decision(fit="rejected", reason="no_evidence", passage=0)),
+            TimeoutError(),
+            provider.Unavailable(),
+        ]
+    )
+    audit = await assessment.assess(model, "Compare seasons", research.State(), steps, result)
+    assert result.inspected == 3
+    assert model.generate.await_count == 5
+    comparison = model.generate.await_args.args[1]["sources"]
+    assert [[a["id"] for a in s["evidence"]] for s in comparison] == [["0"], ["1"]]
+    assert audit.combination == "unverified" and result.direct == ["0", "1"]
+    assert [a.reason for a in steps[0].assessments] == [
+        "none",
+        "off_topic",
+        "no_evidence",
+        "timeout",
+    ]
+    assert steps[0].assessments[-1].fit == "unchecked"
+    rejection = steps[1].assessments[0]
+    assert rejection.fit == "rejected" and rejection.reason == "vintage"
+    assert rejection.excerpt == "Observation 0" and rejection.detail
+    assert list(result.records) == ["0", "1"] and result.components == [["0"], ["1"]]
+
+
+@pytest.mark.asyncio
+async def test_budget_exhaustion_cancels_outstanding_checks():
+    step = research.Step(topic="Observations", tried=[], count=0)
+    model = provider.Provider()
+    cancelled = asyncio.Event()
+
+    async def generate(prompt, context, schema, **kwargs):
+        if context["record"]["passages"][0][-1] == "Observation 1":
+            raise provider.BudgetExceeded
+        try:
+            await asyncio.sleep(5)
+        finally:
+            cancelled.set()
+
+    model.generate = generate
+    with pytest.raises(provider.BudgetExceeded):
+        await assessment.assess(model, "Study", research.State(), [step], review_fixture(3))
+    assert cancelled.is_set()
+
+
+@pytest.mark.asyncio
+async def test_record_calls_each_reserve_and_stop_at_limit(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.setenv("CONVERSATION_ENABLED", "true")
+    reserve = AsyncMock(side_effect=provider.Unavailable)
+    monkeypatch.setattr(provider, "reserve", reserve)
+    model = provider.Provider()
+    for _ in range(8):
+        with pytest.raises(provider.Unavailable):
+            await model.generate("test", {}, assessment.RecordReview, record_review=True)
+    with pytest.raises(provider.BudgetExceeded):
+        await model.generate("test", {}, assessment.RecordReview, record_review=True)
+    assert reserve.await_count == 8 and model.calls == model.record_calls == 8

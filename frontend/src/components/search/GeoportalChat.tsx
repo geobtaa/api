@@ -226,8 +226,11 @@ function MatchCount({ turn }: { turn: Answer }) {
           {turn.steps?.some((s) => s.fit) ? (
             <>
               {' '}
-              {turn.supported_count} sources with supporting evidence in the
-              reviewed sample.
+              {turn.supported_count} of {turn.inspected_count} reviewed{' '}
+              {turn.inspected_count === 1
+                ? 'record supports'
+                : 'records support'}{' '}
+              at least one research need.
             </>
           ) : (
             <>
@@ -246,6 +249,13 @@ function MatchCount({ turn }: { turn: Answer }) {
     </p>
   );
 }
+
+const recordLabels = {
+  supported: 'Supported',
+  partial: 'Partial',
+  rejected: 'Rejected',
+  unchecked: 'Unchecked',
+};
 
 const sourceLabels = {
   supported: 'Supported by catalog evidence',
@@ -354,7 +364,7 @@ function Reply({ turn }: { turn: Answer }) {
                   </Link>
                 );
               })}
-              {step.probes?.length ? (
+              {step.probes?.length || step.assessments?.length ? (
                 <details className="my-1">
                   <summary className="cursor-pointer text-blue-700">
                     How I searched
@@ -371,7 +381,7 @@ function Reply({ turn }: { turn: Answer }) {
                     </p>
                   )}
                   <ol className="ml-4 list-decimal">
-                    {step.probes.map((probe, index) => (
+                    {step.probes?.map((probe, index) => (
                       <li key={index}>
                         {[
                           probe.term || 'All subjects',
@@ -391,6 +401,36 @@ function Reply({ turn }: { turn: Answer }) {
                       </li>
                     ))}
                   </ol>
+                  {step.assessments?.length ? (
+                    <section className="mt-3" aria-label="Record checks">
+                      <strong>Record checks ({step.assessments.length})</strong>
+                      <ul className="divide-y divide-gray-200">
+                        {step.assessments.map((check) => (
+                          <li key={check.id} className="break-words py-2">
+                            <strong>{recordLabels[check.fit]}</strong> ·{' '}
+                            {check.id === '.' || check.id === '..' ? (
+                              check.title
+                            ) : (
+                              <Link
+                                className="text-blue-700 underline"
+                                to={
+                                  '/resources/' + encodeURIComponent(check.id)
+                                }
+                              >
+                                {check.title}
+                              </Link>
+                            )}
+                            <p>{check.detail}</p>
+                            {check.excerpt && (
+                              <blockquote className="mt-1 border-l-2 border-gray-300 pl-2 text-gray-600">
+                                {check.excerpt}
+                              </blockquote>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  ) : null}
                 </details>
               ) : (
                 step.tried.length > 1 && (

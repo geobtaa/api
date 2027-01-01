@@ -39,7 +39,22 @@ class Probe(BaseModel):
     filters: list[str]
 
 
+class RecordAssessment(BaseModel):
+    """Public outcome for one eligible record on one source need."""
+
+    id: str
+    title: str
+    fit: Literal["supported", "partial", "rejected", "unchecked"]
+    origin: Literal["reviewer", "validation", "system"]
+    reason: str
+    detail: str
+    field: str | None = None
+    excerpt: str | None = None
+    semantic: bool = False
+
+
 class Step(BaseModel):
+    assessments: list[RecordAssessment] = Field(default_factory=list)
     gaps: list[str] = Field(default_factory=list)
     probes: list[Probe] = Field(default_factory=list)
     time_role: TimeRole = "unspecified"

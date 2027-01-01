@@ -163,9 +163,12 @@ Chat requests `Accept: text/event-stream`. The API emits `progress`, preliminary
 `local` titles and their keyword count on discovery, optional `checking`, then
 `final` or `error`. Non-streaming requests get a single JSON reply.
 Stopping a stream cancels pending server work. Uncertain paid calls retain
-their original reservation. Each interactive turn permits at most six provider
-calls. Search, optional verification of selected resources and broader discovery
-are bounded operations.
+their original reservation. An interactive turn permits up to six general
+provider calls and up to eight isolated record reviews. All calls reserve
+against the same daily interactive dollar limit. Independent reviews increase
+the possible cost per turn. At most three reviews run concurrently within a
+turn, with a 15-second deadline including queue time. Spending limit errors
+stop the review and cancel outstanding checks.
 
 Elasticsearch supplies catalog candidates with date and geographic constraints.
 The evidence index contributes lexical and MiniLM nearest-neighbor results.
@@ -256,12 +259,29 @@ For named localities the API checks titles and spatial labels in addition to
 bounding boxes. State-level leads require a local coverage check. This heuristic
 can miss relevant records with sparse descriptions or abbreviated place names.
 Aerial photos and building footprints require evidence of the requested type.
-After retrieval, one separate structured model call reviews the project and
-candidate metadata for all targets, within the existing per-turn and daily
-limits. This is a second pass by the same provider. Each proposed match must
-choose a numbered passage belonging to its own candidate group. The server
-recovers the field, record and verbatim excerpt from that number. OCR and
-internal coverage notes cannot be selected.
+After retrieval, the service sends each eligible record in its own structured
+request with the research goal and only the source needs for which it was
+retrieved. Each record starts its own passage numbering. The reviewer sees
+no competing records, rankings or earlier verdicts. It must return one
+decision per eligible need. A shared record can support one need and fail
+another. Each decision points to a local passage, except that a rejection
+for insufficient evidence can omit the passage. The server recovers the
+record, field and verbatim excerpt. OCR and internal coverage notes cannot
+be selected.
+
+Each step has an `assessments` list in candidate order. **How I searched**
+shows these checks with links to the records. Each entry has an ID, title,
+fit, reason code, plain-language detail and origin (reviewer, validation or
+system). A verified passage adds its field and excerpt. The `semantic` flag
+indicates that local phrase corroboration was necessary.
+
+- `supported` and `partial` qualify for the answer. Partial sources carry a
+  limitation such as geographic coverage, measurement or date range.
+- `rejected` explains a mismatch such as a passing mention, wrong material,
+  insufficient evidence or an unverified subject.
+- `unchecked` identifies missing or duplicate decisions, invalid references,
+  missing rejection reasons, unavailable metadata and interrupted reviews.
+  The other records keep their own outcomes.
 
 For a search with recorded probes, the default subject check looks for
 specific terms in the title, subject headings, alternative titles or chosen
@@ -270,15 +290,15 @@ supports a partial lead, the significant words in a multiword material
 request must be present.
 
 When the local encoder is configured, the reviewer also sees up to three
-suggested passage numbers per target. The server compares a cleaned initial
-term with up to 12 eligible excerpts per record and selects at most one per
-record with cosine similarity of at least 0.40. The reviewer still sees every
+suggested passage numbers per target for the current record. The server
+compares a cleaned initial term with up to 12 eligible excerpts and suggests
+the highest scores with cosine similarity of at least 0.40. The reviewer still sees every
 eligible passage. It distinguishes literal matches, equivalent terminology,
 usable components and incidental references. Incidental references are
 discarded and components can earn at most partial credit.
 
 When the wording check fails, the reviewer can identify two different phrases
-for the same concept or a component. The service verifies one phrase against
+for the same concept. The service verifies one phrase against
 the need or original search term and the other against the cited passage.
 Broadened search terms cannot establish this connection. Both phrases must
 contain distinctive subject words after removing geography and generic terms.
@@ -288,10 +308,10 @@ different measurements. No extra remote call is required. Missing local
 vectors leave the ordinary wording check in place. Neither route changes
 candidate eligibility, source quotation checks or regional limitations.
 
-Regional sources are limited to
-partial credit. Only accepted records go to the discovery summary. The
-shortlist can still contain candidates the reviewer did not select. Image
-suggestions are separate leads. The source review can overstate relevance or
+Regional sources are limited to partial credit. Only accepted records,
+their eligible target assignments and their associated previews or fields
+go forward to the discovery answer. The linked shortlist still allows
+researchers to explore excluded candidates. The source review can overstate relevance or
 overlook candidates. In particular, a verbatim quote cannot prove that an old
 dataset is current or that two sources are comparable.
 
@@ -306,8 +326,8 @@ dataset is current or that two sources are comparable.
   even for a zero-hit term. A record can occur in multiple attempts. Counts
   are neither additive nor evidence grades.
 - A combined shortlist has no single keyword total, so `catalog_total` is null.
-  Its inspected count sums reviews across components. A record can appear in
-  several reviews. The linked total counts unique records in the shortlist.
+  Its inspected count includes each record with at least one completed decision
+  once. The linked total counts unique records in the shortlist.
 - A zero-length filtered shortlist uses a random nonmatching ID in the existing
   visitor-scoped store to distinguish an empty result from an expired link.
 
@@ -345,7 +365,10 @@ limit. On failure the short catalog descriptions remain available.
 
 Each reviewed step can carry `gaps`, short codes for unresolved evidence needs.
 A reported limitation caps a finding at partial even when the quote is valid.
-The review considers whether the records are interchangeable, incomplete,
+When multiple needs each have qualifying evidence, a separate comparison
+receives only the verified excerpts and their assignments. It has five seconds
+and cannot change any individual verdict. If comparison fails, the relationship
+remains unverified. The comparison considers whether sources are interchangeable, incomplete,
 in conflict, unverified or sufficiently documented for the task. The
 `compatibility` array contains up to four locally worded checks shown under
 **Using these sources together**. These describe the local record evidence.
@@ -357,7 +380,7 @@ A follow-up asking for method advice can receive conditional guidance even
 without usable catalog records. Source claims still require a verbatim excerpt
 from a current record. OCR text alone is excluded. When a visual search and
 a new search plan follow a routing call, the optional dictionary experiment
-is skipped to leave room under the six-call limit. The interactive spending
+is skipped to leave room under the general call limit. The interactive spending
 limit and separate offline evaluation limit still apply.
 
 ### Local evidence build
@@ -487,8 +510,9 @@ The optional `semantic_ids` list identifies records retained only through
 phrase corroboration when replaying the same reviewer choices through
 the wording check. This comparison cannot measure the effect of changing
 the prompt or highlighting passages. Rankings also include IDs retained
-by the reviewer and IDs shown as citations or image
-leads. An image can appear independently of text review. A displayed ID
+by the reviewer and IDs shown as citations or image leads. Live rankings
+include per-target record IDs, fit, origin and reason codes without excerpts.
+A displayed ID
 does not establish that the generated answer is accurate. Use the separate
 answer rubric below. Leave tracing off in normal use.
 

@@ -83,6 +83,17 @@ export interface Answer {
     tried: string[];
     time_role?: string;
     gaps?: string[];
+    assessments?: Array<{
+      id: string;
+      title: string;
+      fit: 'supported' | 'partial' | 'rejected' | 'unchecked';
+      origin: 'reviewer' | 'validation' | 'system';
+      reason: string;
+      detail: string;
+      field?: string | null;
+      excerpt?: string | null;
+      semantic?: boolean;
+    }>;
     probes?: Array<{
       operation: string;
       term: string;

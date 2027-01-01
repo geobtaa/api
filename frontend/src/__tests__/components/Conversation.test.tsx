@@ -44,6 +44,25 @@ it('limits selection to five and retries a failed turn with the same constraints
               fit: 'supported',
               sources: ['route'],
               time_role: 'observation',
+              assessments: [
+                {
+                  id: 'early/roads',
+                  title: 'Early roads',
+                  fit: 'rejected',
+                  origin: 'reviewer',
+                  reason: 'vintage',
+                  detail: 'Dates fall outside the study period.',
+                  excerpt: 'Surveyed in 1935.',
+                },
+                {
+                  id: 'late',
+                  title: 'Route changes',
+                  fit: 'unchecked',
+                  origin: 'system',
+                  reason: 'timeout',
+                  detail: 'The record check timed out.',
+                },
+              ],
               probes: [
                 {
                   operation: 'initial',
@@ -108,6 +127,15 @@ it('limits selection to five and retries a failed turn with the same constraints
   expect(screen.getByText(/Partial lead/)).toBeInTheDocument();
   expect(screen.getByText(/No verified source/)).toBeInTheDocument();
   fireEvent.click(screen.getByText('How I searched'));
+  const checks = screen.getByRole('region', { name: 'Record checks' });
+  expect(checks).toHaveTextContent('Rejected · Early roads');
+  expect(checks).toHaveTextContent('Dates fall outside the study period.');
+  expect(checks).toHaveTextContent('Surveyed in 1935.');
+  expect(checks).toHaveTextContent('Unchecked · Route changes');
+  expect(screen.getByRole('link', { name: 'Early roads' })).toHaveAttribute(
+    'href',
+    '/resources/early%2Froads'
+  );
   expect(screen.getByText(/Dates refer to observation/)).toBeInTheDocument();
   expect(
     screen.getByText(

@@ -69,7 +69,7 @@ STAGES = ("retrieved", "reviewed", "selected", "presented")
 
 
 def live_row(project, reply):
-    """Extract stage IDs only. Images can be displayed independently of text review."""
+    """Extract stage IDs and record decisions without carrying catalog text."""
     trace = reply.get("retrieval")
     if not trace and reply.get("steps"):
         raise ValueError("Enable CONVERSATION_EVALUATION_ENABLED for the evaluation process")
@@ -78,6 +78,11 @@ def live_row(project, reply):
         retrieved=trace["retrieved"] if trace else [],
         reviewed=trace["reviewed"] if trace else [],
         selected=trace["selected"] if trace else [],
+        assessments=[
+            dict(target=n, id=a["id"], fit=a["fit"], reason=a["reason"], origin=a["origin"])
+            for n, step in enumerate(reply.get("steps", []), 1)
+            for a in step.get("assessments", [])
+        ],
         semantic_ids=trace.get("semantic_ids", []) if trace else [],
         presented=list(
             dict.fromkeys(

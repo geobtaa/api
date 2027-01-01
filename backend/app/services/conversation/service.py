@@ -712,7 +712,13 @@ async def respond(
                 semantic_ids=result.semantic_ids,
             )
         checks = assessment.compatibility(steps, review, getattr(proposal, "method", ""))
-        if areas or len(steps) > 1 or research.required_kind(turn.message) or result.inspected:
+        if (
+            areas
+            or len(steps) > 1
+            or research.required_kind(turn.message)
+            or reviewed
+            or result.inspected
+        ):
             broader = ""
         if any("coverage_note" in row for row in result.records.values()):
             note = "Regional leads need a local coverage check."
@@ -895,7 +901,13 @@ Do not assert claims about the requested subject from a related topic.
                 if enhanced and result
                 else "",
                 "focus": continuation.focus[:160] if continuation else "",
-                "searches": [step.model_dump(exclude={"probes"}) for step in steps],
+                "searches": [
+                    {
+                        **step.model_dump(exclude={"probes", "assessments"}),
+                        "evidence": assessment.verified_evidence(step),
+                    }
+                    for step in steps
+                ],
                 "unverified_leads": [rid for rid in records if result and rid not in result.direct],
                 "thumbnail_ids": list(thumbnails),
                 "broader_topic": related_topic,

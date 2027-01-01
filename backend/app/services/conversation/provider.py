@@ -19,6 +19,7 @@ MODEL = "gpt-5.4-mini-2026-03-17"
 EMBEDDING_MODEL = "text-embedding-3-small"
 INPUT, OUTPUT, EMBED = 750, 4500, 20
 BILLION = 10**9
+MAX_RECORD_REVIEWS = 8
 
 
 class Unavailable(Exception):
@@ -78,9 +79,10 @@ class Provider:
     def __init__(self, *, backfill=False):
         self.backfill = backfill
         self.calls = 0
+        self.record_calls = 0
         self.usage = Usage()
 
-    async def _call(self, endpoint: str, payload: dict) -> dict:
+    async def _call(self, endpoint: str, payload: dict, *, record_review=False) -> dict:
         key = os.getenv("OPENAI_API_KEY")
         if not key or os.getenv("CONVERSATION_ENABLED") != "true":
             raise Unavailable
@@ -88,9 +90,15 @@ class Provider:
         bound = input_bound(payload) * price + payload.get("max_output_tokens", 0) * OUTPUT
         # Reserve before opening a connection. Timeouts and uncertain outcomes retain
         # the full reservation. No open transaction while waiting on the provider.
-        self.calls += 1
-        if not self.backfill and self.calls > 6:
+        # Count before the first await, including timed-out reviews. Review
+        # calls share this provider's usage, reservation and daily dollar cap.
+        if record_review:
+            if self.record_calls >= MAX_RECORD_REVIEWS:
+                raise BudgetExceeded
+            self.record_calls += 1
+        elif not self.backfill and self.calls - self.record_calls >= 6:
             raise BudgetExceeded
+        self.calls += 1
         day = await reserve(bound, True) if self.backfill else await reserve(bound)
         async with httpx.AsyncClient(timeout=12) as client:
             response = await client.post(
@@ -122,6 +130,7 @@ class Provider:
         schema: type[BaseModel],
         *,
         preview: str | None = None,
+        record_review: bool = False,
     ):
         content = json.dumps(context, ensure_ascii=False)
         if preview:
@@ -139,7 +148,7 @@ class Provider:
             {
                 "model": MODEL,
                 "store": False,
-                "max_output_tokens": 900,
+                "max_output_tokens": 1200 if record_review else 900,
                 "instructions": instructions,
                 "input": content,
                 "text": {
@@ -151,6 +160,7 @@ class Provider:
                     }
                 },
             },
+            record_review=record_review,
         )
         if data.get("status") == "completed":
             for item in data["output"]:
