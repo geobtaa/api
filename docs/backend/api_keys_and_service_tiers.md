@@ -22,9 +22,9 @@ An **API key** is like a password that identifies who is making a request to our
 
 ## What are Service Tiers?
 
-A **service tier** determines how many requests per minute a user can make to the API. Different types of users have different needs, so we've created six tiers:
+A **service tier** determines how many requests per minute a user can make to the API. Different types of users have different needs, so the API offers seven tiers.
 
-### The Six Service Tiers
+### The Seven Service Tiers
 
 1. **BTAA Primary** (`btaa_primary`)
    - **Who**: The main BTAA Geoportal frontend application
@@ -46,13 +46,18 @@ A **service tier** determines how many requests per minute a user can make to th
    - **Limit**: 500 requests per minute
    - **Why**: These applications are important but may not need the same level of access as primary applications
 
-5. **General Registered** (`general_registered`)
+5. **BTAA Browser Origin** (`btaa_browser_origin`)
+   - **Who**: Public browser applications, such as static sites, with a registered HTTPS origin
+   - **Limit**: 120 requests per minute per visitor IP
+   - **Why**: Lets a site's visitors exceed the anonymous limit without exposing an API key in browser code
+
+6. **General Registered** (`general_registered`)
    - **Who**: External users who have registered and requested an API key
    - **Limit**: 100 requests per minute
    - **Why**: This provides good access for legitimate external users while preventing abuse
 
-6. **Anonymous** (`anonymous`)
-   - **Who**: Anyone using the API without an API key
+7. **Anonymous** (`anonymous`)
+   - **Who**: Anyone using the API without an API key or a matching origin registration
    - **Limit**: 10 requests per minute
    - **Why**: This allows casual browsing and testing, but encourages registration for serious use
 
@@ -91,9 +96,40 @@ https://api.example.com/api/v1/search?q=roads&api_key=your-api-key-here
 
 **Note**: The header methods (1 and 2) are preferred because they don't expose the API key in URLs, which can be logged or shared accidentally.
 
+### Browser applications with a registered origin
+
+The **BTAA Browser Origin** tier gives each visitor IP **120 requests per
+minute** for a registered site. Visitors behind one public IP share that
+allowance across all projects on the origin. Visitors on other IPs have their
+own allowance.
+
+An administrator registers the site's exact HTTPS origin (for example,
+`https://maps.example.edu`), display name and owner email through
+`POST /api/v1/admin/api-key-origins`. An origin includes the scheme, hostname
+and optional port. The response contains the key ID for managing or revoking
+the registration. The key stays on the server.
+
+For cross-origin GET and HEAD requests to the public v1 API, the browser sends
+the `Origin` header automatically. An explicit API key takes precedence, and IP
+allowlists apply only to explicit keys. Requests without a key or matching
+registration use the anonymous limit. Clients can supply their own `Origin`
+header, so registrations meter public data. Protected endpoints require their
+own credentials.
+
+Each worker caches registration matches and misses separately from API key
+lookups. The origin cache holds up to 1,024 entries by default
+(`API_KEY_ORIGIN_CACHE_MAX_ENTRIES`) and evicts the oldest entry first. Both
+caches use `API_KEY_TIER_CACHE_TTL_SECONDS` (default 60 seconds). Creating,
+updating or revoking a key clears the handling worker's caches. Other workers
+pick up the change within one TTL.
+
+Usage reports label registered traffic by origin, including requests that
+receive a 429. Routes exempt from throttling skip registration lookup. CORS
+preflights consume no quota and produce no API usage record.
+
 ### What Happens Without an API Key?
 
-If you make a request without an API key (or with an invalid key), the API will still work, but you'll be automatically assigned to the **Anonymous** tier with a limit of 10 requests per minute. This is fine for casual browsing or testing, but if you need more access, you should register for an API key.
+If you make a request without an API key or a matching browser registration (or with an invalid key), the API will still work, but you'll be automatically assigned to the **Anonymous** tier with a limit of 10 requests per minute. This is fine for casual browsing or testing, but if you need more access, you should register for an API key.
 
 ## Requesting an API Key
 
@@ -181,7 +217,7 @@ The admin endpoints are only accessible to authorized administrators and should 
 
 ### Q: Do I need an API key to use the API?
 
-**A**: No, but you'll be limited to 10 requests per minute. For serious use, we recommend registering for an API key.
+**A**: Anonymous visitors get 10 requests per minute per IP. Visitors to a registered browser application get 120 requests per minute per IP for that origin.
 
 ### Q: Can I share my API key with others?
 
@@ -228,7 +264,7 @@ Each user or application should have their own API key.
 - **API keys** identify who is using the API and enable fair access controls
 - **Service tiers** determine how many requests per minute you can make
 - **Rate limits** prevent any single user from overwhelming the system
-- **Six tiers** serve different user types, from unlimited (BTAA applications) to 10 requests/minute (anonymous users)
+- **Seven tiers** serve different user types, from unlimited (BTAA applications) to 10 requests/minute (anonymous users)
 - **Usage logging** helps us improve the service and understand how it's being used
 - **Admin tools** allow authorized staff to manage keys and tiers
 

@@ -126,6 +126,22 @@ def require_installed(conn):
             raise RuntimeError(f"Reporting capture is missing or disabled for {source}")
 
 
+def reporting_body_sql(row_json):
+    """Project the same fields for live capture, migration and dashboard exports."""
+    fields = ",".join(f"'{field}'" for field in FIELDS)
+    return f"""
+        SELECT coalesce(jsonb_object_agg(key, CASE WHEN key='properties' THEN
+            jsonb_build_object('constraints', value->'constraints') ||
+            CASE WHEN {row_json}->>'api_key_id' IS NOT NULL AND value ? 'registered_origin'
+                THEN jsonb_build_object('registered_origin', value->'registered_origin')
+                ELSE '{{}}'::jsonb END
+            ELSE value END), '{{}}'::jsonb) ||
+            jsonb_build_object('qgisAgent', position('qgis' in
+                lower(coalesce({row_json}->>'user_agent',''))) > 0) AS body
+        FROM jsonb_each({row_json}) WHERE key IN ({fields})
+    """
+
+
 def install(conn):
     # Writers take raw-table locks before the capture advisory lock. Take all raw
     # locks first, before touching reporting relations. Fail immediately if busy:
@@ -136,16 +152,11 @@ def install(conn):
     conn.execute(text(DDL))
     # Lock protocol: installation/retention take the same exclusive lock as capture.
     # This also serializes generation changes with archival receipt verification.
-    keys = ",".join("'" + field + "'" for field in FIELDS)
     conn.execute(
         text(f"""
         CREATE OR REPLACE FUNCTION analytics_reporting_body(body jsonb) RETURNS jsonb
         LANGUAGE SQL IMMUTABLE AS $$
-          SELECT coalesce(jsonb_object_agg(key, CASE WHEN key='properties'
-            THEN jsonb_build_object('constraints',value->'constraints') ELSE value END),
-            '{{}}'::jsonb) || jsonb_build_object('qgisAgent',
-              position('qgis' in lower(coalesce(body->>'user_agent','')))>0)
-          FROM jsonb_each(body) WHERE key IN ({keys})
+          {reporting_body_sql("body")}
         $$;
     """)
     )
@@ -260,20 +271,18 @@ def dimensions(source, row):
     else:
         # Endpoints are paths only; never retain arbitrary query parameters.
         endpoint = (row.get("endpoint") or "").split("?", 1)[0]
+        properties = row.get("properties") or {}
+        if row.get("api_key_id"):
+            key_label = properties.get("registered_origin") or f"Key {row['api_key_id']}"
+        elif properties.get("authenticated_identity") == "geoportal-unlimited":
+            key_label = "Geoportal unlimited (registry unmatched)"
+        else:
+            key_label = "Anonymous"
         dim.update(
             endpoint=endpoint,
             method=row.get("method"),
             status=row.get("status_code"),
-            apiKey=(
-                f"Key {row['api_key_id']}"
-                if row.get("api_key_id")
-                else (
-                    "Geoportal unlimited (registry unmatched)"
-                    if (row.get("properties") or {}).get("authenticated_identity")
-                    == "geoportal-unlimited"
-                    else "Anonymous"
-                )
-            ),
+            apiKey=key_label,
             tier=row.get("tier_id"),
         )
     return dim

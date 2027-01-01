@@ -4,6 +4,7 @@ Tests for the API key service.
 
 import hashlib
 import uuid
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -11,6 +12,7 @@ from app.services import api_key_service as api_key_service_module
 from app.services.api_key_service import (
     API_KEY_HASH_ITERATIONS,
     APIKeyService,
+    normalize_https_origin,
 )
 
 
@@ -159,6 +161,65 @@ class TestAPIKeyService:
 
         assert api_key_service._get_cached_anonymous_tier()["requests_per_minute"] == 10
 
+    @pytest.mark.asyncio
+    async def test_origin_cache_expires_misses_and_invalidates_matches(
+        self, api_key_service, monkeypatch
+    ):
+        origin = "https://maps.example.edu"
+        now = 1000
+        monkeypatch.setattr(api_key_service_module, "API_KEY_TIER_CACHE_TTL_SECONDS", 60)
+        monkeypatch.setattr(api_key_service_module.time, "monotonic", lambda: now)
+        session = AsyncMock()
+        result = MagicMock()
+        result.mappings.return_value.one_or_none.return_value = None
+        session.execute.return_value = result
+        factory = MagicMock()
+        factory.return_value.__aenter__.return_value = session
+        monkeypatch.setattr(api_key_service_module, "async_session", factory)
+
+        assert await api_key_service.get_origin_tier(origin) is None
+        assert await api_key_service.get_origin_tier("https://MAPS.example.edu:443") is None
+        assert session.execute.await_count == 1
+
+        now += 61
+        tier = {"api_key_id": 42, "registered_origin": origin}
+        result.mappings.return_value.one_or_none.return_value = tier
+        assert await api_key_service.get_origin_tier(origin) == tier
+        assert await api_key_service.get_origin_tier(origin) == tier
+        assert factory.call_count == 2
+        session.commit.assert_awaited_once()
+
+        api_key_service.clear_cache()
+        result.mappings.return_value.one_or_none.return_value = None
+        assert await api_key_service.get_origin_tier(origin) is None
+        assert factory.call_count == 3
+
+    @pytest.mark.asyncio
+    async def test_origin_misses_cannot_evict_cached_api_key(self, api_key_service, monkeypatch):
+        monkeypatch.setattr(api_key_service_module, "API_KEY_TIER_CACHE_TTL_SECONDS", 60)
+        monkeypatch.setattr(api_key_service_module, "API_KEY_TIER_CACHE_MAX_ENTRIES", 1)
+        monkeypatch.setattr(api_key_service_module, "API_KEY_ORIGIN_CACHE_MAX_ENTRIES", 2)
+        key = "cached-test-key"
+        tier = {"tier_id": 3, "tier_name": "btaa_member_primary"}
+        api_key_service._set_cached_tier(api_key_service._cache_lookup_key(key), tier)
+
+        result = MagicMock()
+        result.mappings.return_value.one_or_none.return_value = None
+        session = AsyncMock()
+        session.execute.return_value = result
+        factory = MagicMock()
+        factory.return_value.__aenter__.return_value = session
+        monkeypatch.setattr(api_key_service_module, "async_session", factory)
+
+        for host in ("first", "second", "third", "second", "third"):
+            assert await api_key_service.get_origin_tier(f"https://{host}.example.edu") is None
+        assert session.execute.await_count == 3
+        assert await api_key_service.get_origin_tier("https://first.example.edu") is None
+        assert session.execute.await_count == 4
+
+        assert await api_key_service.validate_api_key(key) == tier
+        assert session.execute.await_count == 4
+
     def test_last_used_update_is_throttled(self, api_key_service, monkeypatch):
         """Repeated keyed requests should not force last_used_at writes every time."""
         now = 3000.0
@@ -178,3 +239,29 @@ class TestAPIKeyService:
         now = 3061.0
 
         assert api_key_service._last_used_update_due(42) is True
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "null",
+        "*",
+        "https://*.example.edu",
+        "http://maps.example.edu",
+        "https://maps.example.edu/path",
+        "https://maps.example.edu?q",
+        "https://maps.example.edu#map",
+        "https://user@maps.example.edu",
+        "https://maps.example.edu:65536",
+        "https://maps.example.edu,https://example.edu",
+    ],
+)
+def test_reject_invalid_origin(raw):
+    assert normalize_https_origin(raw) is None
+
+
+def test_normalize_https_origin():
+    assert normalize_https_origin("https://MAPS.example.edu:443") == "https://maps.example.edu"
+    assert (
+        normalize_https_origin("https://maps.example.edu:8443") == "https://maps.example.edu:8443"
+    )

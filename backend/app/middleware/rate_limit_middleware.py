@@ -106,7 +106,17 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             logger.debug("Processing rate limiting for %s", request.url.path)
 
         # Determine tier
-        tier_info = await self._get_tier_info(api_key, request_ip)
+        origin = None
+        if (
+            api_key is None
+            and request.method in {"GET", "HEAD"}
+            and request.url.path.startswith("/api/v1/")
+            and skip_rate_limit_reason is None
+        ):
+            origins = request.headers.getlist("origin")
+            if len(origins) == 1:
+                origin = origins[0]
+        tier_info = await self._get_tier_info(api_key, request_ip, origin)
 
         if tier_info is None:
             # If we can't determine tier, allow request but log warning
@@ -116,8 +126,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         tier_name = tier_info["tier_name"]
         requests_per_minute = tier_info["requests_per_minute"]
 
-        # Get identifier (key hash for authenticated, IP for anonymous)
-        identifier = self._get_identifier(request, api_key, tier_info)
+        identifier = self._get_identifier(request, tier_info)
 
         # Check rate limit (skip check for unlimited tiers)
         remaining = None
@@ -136,12 +145,14 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                         request=request,
                         tier_id=tier_id,
                         api_key_id=api_key_id,
+                        registered_origin=tier_info.get("registered_origin"),
                         response_time_ms=0,  # Request was blocked before processing
                         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                     )
                 except Exception as e:
                     logger.error(f"Error logging rate-limited request: {e}")
 
+                retry_after = max(0, reset_time - int(time.time()))
                 response = JSONResponse(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                     content={
@@ -149,14 +160,14 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                         "message": (
                             f"Rate limit of {requests_per_minute} requests per minute exceeded"
                         ),
-                        "retry_after": reset_time,
+                        "retry_after": retry_after,
                     },
                 )
                 # Add rate limit headers
                 response.headers["X-RateLimit-Limit"] = str(requests_per_minute)
                 response.headers["X-RateLimit-Remaining"] = "0"
                 response.headers["X-RateLimit-Reset"] = str(reset_time)
-                response.headers["Retry-After"] = str(reset_time)
+                response.headers["Retry-After"] = str(retry_after)
                 return response
 
         # Track request start time for response time calculation
@@ -199,6 +210,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                     request=request,
                     tier_id=tier_id,
                     api_key_id=api_key_id,
+                    registered_origin=tier_info.get("registered_origin"),
                     response_time_ms=response_time_ms,
                     status_code=response.status_code,
                     verified_key_hashes=tier_info.get("logging_key_hashes")
@@ -252,7 +264,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         return None
 
     async def _get_tier_info(
-        self, api_key: Optional[str], request_ip: Optional[str]
+        self, api_key: Optional[str], request_ip: Optional[str], origin: Optional[str] = None
     ) -> Optional[dict]:
         """Get tier information for the request."""
         if api_key:
@@ -265,13 +277,19 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 "Invalid API key provided or IP restriction failed, treating as anonymous"
             )
 
-        # No key or invalid key - use anonymous tier
+        elif origin:
+            tier_info = await self.api_key_service.get_origin_tier(origin)
+            if tier_info:
+                return tier_info
+
+        # No matching registration or invalid explicit key - use anonymous tier
         return await self.api_key_service.get_anonymous_tier()
 
-    def _get_identifier(self, request: Request, api_key: Optional[str], tier_info: dict) -> str:
+    def _get_identifier(self, request: Request, tier_info: dict) -> str:
         """Get identifier for rate limiting (key hash or IP address)."""
-        if api_key and "key_hash" in tier_info:
-            # Use key hash for authenticated requests
+        if tier_info.get("registered_origin"):
+            return f"{tier_info['key_hash']}:{self._extract_ip_address(request) or 'unknown'}"
+        if "key_hash" in tier_info:
             return tier_info["key_hash"]
 
         # Use IP address for anonymous requests

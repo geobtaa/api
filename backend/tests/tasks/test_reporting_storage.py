@@ -84,6 +84,21 @@ def test_capture_replay_and_erase(conn):
     assert "private" not in json.dumps(persisted)
 
 
+def test_registered_origin_survives_reporting_capture(conn):
+    conn.execute(
+        text("ALTER TABLE analytics_api_usage_logs ADD api_key_id int, ADD properties jsonb")
+    )
+    conn.execute(
+        text("""INSERT INTO analytics_api_usage_logs
+            (id, partition_month, requested_at, api_key_id, properties) VALUES
+            (1, '2026-07-01', '2026-07-02', 42, '{"registered_origin":"https://maps.example.edu"}'),
+            (2, '2026-07-01', '2026-07-02', 43, '{"origin":"https://maps.example.edu"}')""")
+    )
+    assert drain(conn) == 2
+    labels = conn.execute(text("SELECT dimensions->>'apiKey' FROM analytics_reporting_daily"))
+    assert set(labels.scalars()) == {"https://maps.example.edu", "Key 43"}
+
+
 def test_rollback_does_not_accept_capture(conn):
     transaction = conn.begin_nested()
     insert(conn)

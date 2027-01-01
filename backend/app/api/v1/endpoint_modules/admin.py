@@ -8,7 +8,7 @@ from typing import List, Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.security import HTTPBasic
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.api.v1.auth import verify_credentials
 from app.api.v1.utils import create_response, sanitize_for_json
@@ -24,7 +24,12 @@ from app.services.admin_service import (
     ResourceProcessingError,
     ResourceProcessingService,
 )
-from app.services.api_key_service import APIKeyService
+from app.services.api_key_service import (
+    ORIGIN_TIER,
+    APIKeyService,
+    OriginAlreadyRegistered,
+    OriginTierConfigurationError,
+)
 from app.services.bridge_sync.batched import normalize_batch_size, normalize_resource_scope
 from app.services.bridge_sync.repository import BridgeSyncRepository
 from app.services.cache_service import CacheService
@@ -126,6 +131,12 @@ class CreateAPIKeyRequest(BaseModel):
     tier_name: str
     name: Optional[str] = None
     allowed_ips: Optional[List[str]] = None
+
+
+class RegisterAPIKeyOriginRequest(BaseModel):
+    origin: str = Field(max_length=270)
+    owner_email: str = Field(max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    name: str = Field(min_length=1, max_length=255)
 
 
 class UpdateAPIKeyRequest(BaseModel):
@@ -352,6 +363,29 @@ async def create_api_key(
     except Exception as e:
         logger.error("Error creating API key", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to create API key") from e
+
+
+@router.post("/api-key-origins", status_code=201)
+async def register_api_key_origin(request: RegisterAPIKeyOriginRequest):
+    """Register a public application for per-IP browser quotas. The key stays on the server."""
+    try:
+        result = await api_key_service.create_api_key(
+            tier_name=ORIGIN_TIER,
+            name=request.name,
+            origin=request.origin,
+            owner_email=request.owner_email,
+        )
+    except OriginTierConfigurationError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except OriginAlreadyRegistered as exc:
+        raise HTTPException(status_code=409, detail="Origin already registered") from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422, detail="Provide an exact HTTPS origin without a path"
+        ) from exc
+    if result is None:
+        raise HTTPException(status_code=503, detail="Could not create browser registration")
+    return create_response(result, status_code=201)
 
 
 @router.get("/api-keys")

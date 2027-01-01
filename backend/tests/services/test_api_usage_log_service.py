@@ -5,6 +5,7 @@ from unittest.mock import patch
 import pytest
 from starlette.datastructures import QueryParams
 
+from app.services.analytics_reporting.storage import dimensions
 from app.services.api_usage_log_service import APIUsageLogService
 
 
@@ -70,6 +71,17 @@ async def test_log_request_queues_celery_payload(monkeypatch):
         == datetime.fromisoformat(payload["requested_at"]).date().replace(day=1).isoformat()
     )
     assert isinstance(datetime.fromisoformat(payload["requested_at"]), datetime)
+
+
+def test_report_labels_use_only_matched_registration():
+    service = APIUsageLogService()
+    request = _build_request()
+    matched = service._build_log_entry(
+        request, 3, api_key_id=42, registered_origin="https://geo.btaa.org"
+    )
+    explicit = service._build_log_entry(request, 3, api_key_id=42)
+    assert dimensions("analytics_api_usage_logs", matched)["apiKey"] == "https://geo.btaa.org"
+    assert dimensions("analytics_api_usage_logs", explicit)["apiKey"] == "Key 42"
 
 
 @pytest.mark.asyncio
