@@ -76,6 +76,10 @@ export interface VisualMatch {
 }
 
 export interface Answer {
+  evidence_groups?: {
+    recommendations: Evidence[];
+    leads: Evidence[];
+  } | null;
   compatibility?: string[];
   method?: string;
   steps?: Array<{

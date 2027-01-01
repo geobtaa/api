@@ -1671,3 +1671,135 @@ def test_selection_agreement_distinguishes_shared_misses_and_useful_results():
     assert result["before"]["project_coverage"] == 1
     assert result["after"]["project_coverage"] == 0
     assert result["after"]["precision"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer_mode", ["claims", "failure", "only_leads"])
+async def test_hybrid_groups_protect_answer_and_preserve_leads(monkeypatch, answer_mode):
+    monkeypatch.setenv("CONVERSATION_RESEARCH_ENABLED", "true")
+    monkeypatch.setenv("CONVERSATION_HYBRID_EVIDENCE", "true")
+    monkeypatch.setenv("CONVERSATION_EVALUATION_ENABLED", "true")
+    result = review_fixture(4)
+    steps = [scope_step("Channel depths", "depth"), scope_step("Wave height", "waves")]
+    monkeypatch.setattr(
+        investigation, "investigate", AsyncMock(return_value=(result, [("q", "channel")], steps))
+    )
+    monkeypatch.setattr(inspection, "expand", AsyncMock())
+    monkeypatch.setattr(
+        service.catalog_previews, "for_records", lambda ids: {k: "/preview/" + k for k in ids}
+    )
+
+    def check(rid, fit):
+        return assessment.outcome(
+            rid,
+            result.records[rid],
+            fit,
+            {
+                "partial": "scope",
+                "supported": "none",
+                "rejected": "background",
+                "unchecked": "invalid_passage",
+            }[fit],
+            field="dct_title_s",
+            quote=f"Observation {rid}",
+        )
+
+    from app.services.conversation import hybrid
+
+    checks = [
+        {0: check("0", "partial")},
+        {
+            0: check("1", "partial"),
+            1: check("1", "partial" if answer_mode == "only_leads" else "supported"),
+        },
+        {0: check("2", "rejected")},
+        {1: check("3", "unchecked")},
+    ]
+    monkeypatch.setattr(hybrid, "review", AsyncMock(return_value=checks))
+    model = provider.Provider()
+    summary = service.GroundedSummary(
+        visual_ids=[],
+        visual_answer=None,
+        suggestions=[],
+        claims=[
+            dict(
+                record_id=str(i),
+                field="dct_title_s",
+                statement=f"Observation {i}",
+                quote=f"Observation {i}",
+            )
+            for i in range(4)
+        ],
+    )
+    model.generate = AsyncMock(
+        side_effect=[blueprint(), TimeoutError() if answer_mode == "failure" else summary]
+    )
+    reply = await service.respond(
+        service.Turn(message="Find channel depths and wave heights", mode="ask"), [], model
+    )
+    groups = reply.evidence_groups
+    assert reply.retrieval.selected == ["0", "1"]
+    assert groups.leads[0].preview == "/preview/0"
+    assert groups.leads[0].excerpt == "Observation 0"
+    assert "Observation 0" not in reply.answer
+    if answer_mode == "only_leads":
+        assert [s.id for s in groups.leads] == ["0", "1"]
+        assert not groups.recommendations and not reply.citations
+        assert model.generate.await_count == 1 and reply.supported_count == 0
+        assert "leads" in reply.answer and reply.research.references == ["0", "1"]
+        return
+    assert [s.id for s in groups.leads] == ["0"]
+    assert [s.id for s in groups.recommendations] == ["1"]
+    assert [c.id for c in reply.citations] == ["1"] and reply.supported_count == 1
+    context = model.generate.await_args.args[1]
+    assert list(context["records"]) == context["thumbnail_ids"] == ["1"]
+    assert context["searches"][0]["sources"] == context["searches"][0]["evidence"] == []
+    assert context["searches"][1]["sources"] == ["1"]
+    assert reply.steps[0].sources == ["0", "1"]
+    assert reply.research.references == ["1", "0"]
+
+
+def test_followup_resolves_lead_positions_without_changing_citations():
+    item = service.Exchange(
+        question="Which?",
+        answer="One match",
+        citation_ids=["a"],
+        recommendation_ids=["a", "b"],
+        lead_ids=["c", "d"],
+    )
+    assert inspection.resolve([item], route(positions=[3])) == (item, ["c"])
+    assert inspection.resolve([item], route(positions=[5])) == (item, [])
+    assert item.citation_ids == ["a"]
+    leads = service.Exchange(question="More?", answer="Leads", lead_ids=["d"])
+    assert inspection.resolve([leads], route(positions=[1])) == (leads, ["d"])
+
+
+def test_tier_scores_keep_partial_hits_and_count_switches_once():
+    from scripts.benchmark_hybrid import compare_tiers
+
+    def run(fit):
+        return [
+            dict(
+                project="P",
+                reviewed=["a", "b", "c"],
+                selected=["a", "b"],
+                direct=["a"] if fit == "supported" else [],
+                assessments=[
+                    dict(id="a", target=1, fit=fit),
+                    dict(id="b", target=1, fit="partial"),
+                    dict(id="c", target=1, fit="unchecked"),
+                ],
+            )
+        ]
+
+    labels = [dict(project="P", records=[dict(id="a", grade=2)])]
+    report = compare_tiers([run("supported"), run("partial")], [dict(project="P")], labels)
+    assert report["tier_agreement"] == pytest.approx(2 / 3)
+    assert report["transitions"]["recommendation to lead"] == 1
+    assert report["combined"]["record_agreement"] == 1
+    assert report["combined"]["stable_projects"] == ["P"]
+    assert report["recommendations"]["before"]["precision"] == 1
+    assert report["recommendations"]["after"]["precision"] is None
+    assert report["leads"]["before"]["unjudged"] == 1
+    assert report["leads"]["after"]["useful"] == 1
+    assert report["leads"]["stable_projects"] == []

@@ -1,5 +1,11 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { ConversationProvider } from '../../context/ConversationContext';
 import { GeoportalChat } from '../../components/search/GeoportalChat';
@@ -8,6 +14,7 @@ import type { GeoDocument } from '../../types/api';
 vi.mock('../../services/api', () => ({ getVisitToken: () => 'test-visit' }));
 afterEach(() => {
   vi.unstubAllGlobals();
+  sessionStorage.removeItem('btaa.research.v2');
 });
 
 it('routes questions without affecting advanced, quoted or identifier searches', () => {
@@ -202,3 +209,117 @@ it('limits selection to five and retries a failed turn with the same constraints
     search_params: 'q=roads',
   });
 });
+
+it.each([true, false])(
+  'keeps leads separate in the answer and follow-up with recommendations %s',
+  async (hasMatch) => {
+    const source = (id: string, title: string) => ({
+      id,
+      title,
+      url: '/resources/' + id,
+      field: 'dct_title_s',
+      excerpt: title,
+      preview: '/preview/' + id,
+    });
+    const recommendations = hasMatch ? [source('a', 'Pier locations')] : [];
+    const leads = [
+      source('b', 'Shoreline observations'),
+      source('c', 'Port records'),
+    ];
+    const turn = {
+      question: 'Which records?',
+      answer: hasMatch ? 'Use the pier survey. [1]' : 'I found possible leads.',
+      status: hasMatch ? 'answered' : 'results',
+      citations: recommendations,
+      dictionary_matches: [],
+      suggestions: [],
+      evidence_groups: { recommendations, leads },
+      search_url: '/search?q=pier',
+      steps: [
+        {
+          topic: 'Water depth',
+          tried: ['depth'],
+          fit: 'partial',
+          count: 0,
+          assessments: [
+            {
+              id: 'b',
+              title: leads[0].title,
+              fit: 'partial',
+              detail: 'The measurement units are missing.',
+              use: 'Compare observation locations.',
+            },
+            ...(hasMatch
+              ? [
+                  {
+                    id: 'a',
+                    title: recommendations[0].title,
+                    fit: 'partial',
+                    detail: 'Vertical accuracy is unknown.',
+                  },
+                ]
+              : []),
+          ],
+        },
+      ],
+    };
+    sessionStorage.setItem(
+      'btaa.research.v2',
+      JSON.stringify({ turns: [turn] })
+    );
+    const api = vi.fn().mockResolvedValue(new Response('{}', { status: 503 }));
+    vi.stubGlobal('fetch', api);
+    render(
+      <MemoryRouter initialEntries={['/ask']}>
+        <ConversationProvider enabled>
+          <GeoportalChat results={[]} />
+        </ConversationProvider>
+      </MemoryRouter>
+    );
+    const region = await screen.findByRole('region', {
+      name: 'Research leads',
+    });
+    expect(
+      within(region).getByRole('link', { name: leads[0].title })
+    ).toHaveAttribute('href', leads[0].url);
+    expect(region).toHaveTextContent('The measurement units are missing.');
+    expect(region).toHaveTextContent('Compare observation locations.');
+    expect(
+      within(region).getByText('Port records', { selector: 'a' })
+    ).not.toBeVisible();
+    fireEvent.click(within(region).getByText('More leads (1)'));
+    expect(
+      within(region).getByRole('link', { name: 'Port records' })
+    ).toBeVisible();
+    if (hasMatch) {
+      expect(
+        screen.getByRole('heading', { name: 'Recommendations (1)' })
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole('link', { name: 'Source 1, Pier locations' })
+      ).toBeVisible();
+      expect(
+        screen.getByText(/Vertical accuracy is unknown/, {
+          selector: 'p.text-gray-700',
+        })
+      ).toBeVisible();
+      expect(region).not.toHaveTextContent('Pier locations');
+    } else {
+      expect(
+        screen.queryByRole('heading', { name: /Recommendations/ })
+      ).toBeNull();
+      expect(
+        screen.getByText('I found possible leads.', { selector: 'article p' })
+      ).toBeVisible();
+    }
+    const input = screen.getByRole('textbox', { name: 'Message Geoportal' });
+    fireEvent.change(input, { target: { value: 'Check the second lead' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(api).toHaveBeenCalled());
+    expect(JSON.parse(api.mock.calls[0][1].body).history[0]).toMatchObject({
+      citation_ids: hasMatch ? ['a'] : [],
+      recommendation_ids: hasMatch ? ['a'] : [],
+      lead_ids: ['b', 'c'],
+    });
+  }
+);

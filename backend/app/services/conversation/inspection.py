@@ -34,7 +34,10 @@ Choose search for a new subject, a new source request, a correction, a change to
 search constraints, or a request to find an alternative. Asking about a field or
 document on a cited source is inspection. A short question may refer implicitly to the
 previous answer. Select the turn counting backward from 1. positions are one-based
-citation positions within that turn, [] for all. focus is a short description of the
+positions within that turn, [] for all. For grouped answers, order sources by
+recommendation_ids followed by lead_ids. When asked for a particular lead, count
+past all recommendations first. Resolve numbered citations using citation_ids
+then locate that ID in the combined list. focus is a short description of the
 evidence to check. For method give two practical sentences directly answering the
 latest question with conditional guidance and a validation step. Avoid facts about
 specific records, identifiers, credentials, links, assumed units and invented fields.
@@ -53,7 +56,7 @@ def resolve(history, choice):
     if not 1 <= choice.turn <= len(history):
         return None, []
     exchange = history[-choice.turn]
-    ids = exchange.citation_ids
+    ids = exchange.source_ids
     if choice.positions:
         if not all(1 <= i <= len(ids) for i in choice.positions):
             return exchange, []

@@ -193,6 +193,105 @@ function CitedText({ turn }: { turn: Answer }) {
   );
 }
 
+function ResearchSources({ turn }: { turn: Answer }) {
+  const groups = turn.evidence_groups;
+  if (!groups) return null;
+  const cited = new Set(turn.citations.map((item) => item.id));
+  const more = groups.recommendations.filter((item) => !cited.has(item.id));
+  const renderRecord = (item: Evidence) => (
+    <li key={item.id} className="flow-root my-3">
+      <Link
+        to={item.url}
+        className="font-semibold text-blue-700 underline"
+        onClick={() => pushDataLayerEvent('conversation_source_open')}
+      >
+        {item.preview && (
+          <img
+            src={item.preview}
+            alt=""
+            loading="lazy"
+            className="float-right ml-3 mb-2 h-24 w-24 rounded border object-contain"
+          />
+        )}
+        {item.title}
+      </Link>
+      {turn.steps?.map((step, i) => {
+        const check = step.assessments?.find((a) => a.id === item.id);
+        if (!check || !['supported', 'partial'].includes(check.fit))
+          return null;
+        return (
+          <div key={i} className="mt-1 text-sm">
+            <strong>{step.topic}</strong>
+            {check.use && <p>{check.use}</p>}
+            {check.fit === 'partial' && (
+              <p className="text-gray-700">
+                <strong>Check first</strong> · {check.detail}
+              </p>
+            )}
+          </div>
+        );
+      })}
+      <details className="gc-sources">
+        <summary>
+          Catalog excerpt <ChevronDown size={14} aria-hidden />
+        </summary>
+        <blockquote>{item.excerpt}</blockquote>
+      </details>
+    </li>
+  );
+  return (
+    <>
+      {groups.recommendations.map(
+        (item) =>
+          cited.has(item.id) &&
+          turn.steps?.map((step, i) => {
+            const partial = step.assessments?.find(
+              (a) => a.id === item.id && a.fit === 'partial'
+            );
+            return partial ? (
+              <p key={item.id + i} className="my-2 text-sm text-gray-700">
+                <strong>
+                  {item.title} · {step.topic}
+                </strong>{' '}
+                · {partial.detail}
+              </p>
+            ) : null;
+          })
+      )}
+      {more.length > 0 && (
+        <details className="gc-sources" open={!turn.citations.length}>
+          <summary>
+            More recommendations ({more.length}){' '}
+            <ChevronDown size={14} aria-hidden />
+          </summary>
+          <ul>{more.map(renderRecord)}</ul>
+        </details>
+      )}
+      {!!groups.leads.length && (
+        <section aria-label="Research leads" className="mt-4 border-t pt-3">
+          <h3 className="font-semibold text-brand">
+            Research leads ({groups.leads.length})
+          </h3>
+          <p className="text-sm text-gray-600">
+            These records may help with part of your question. Check the
+            limitations before using them.
+          </p>
+          <ul>{groups.leads.slice(0, 1).map(renderRecord)}</ul>
+          {groups.leads.length > 1 && (
+            <details className="gc-sources">
+              <summary>
+                More leads ({groups.leads.length - 1}){' '}
+                <ChevronDown size={14} aria-hidden />
+              </summary>
+              <ul>{groups.leads.slice(1).map(renderRecord)}</ul>
+            </details>
+          )}
+        </section>
+      )}
+    </>
+  );
+}
+
 function MatchCount({ turn }: { turn: Answer }) {
   const total = turn.total_count;
   if (total == null || (total === 0 && !turn.visual_matches?.length))
@@ -243,7 +342,7 @@ function MatchCount({ turn }: { turn: Answer }) {
       )}
       {visual > 0
         ? ` Image search also suggested ${visual} ${visual === 1 ? 'preview' : 'previews'}.`
-        : cited > 0 && cited < total
+        : !turn.evidence_groups && cited > 0 && cited < total
           ? ` Here ${cited === 1 ? 'is' : 'are'} ${cited} to explore.`
           : null}
     </p>
@@ -393,7 +492,24 @@ function Reply({ turn }: { turn: Answer }) {
       ...(turn.external_sources ?? []).map(
         (s) => s.title + ' ' + s.url + ' ' + s.detail
       ),
-      ...[...turn.citations, ...previews].map(
+      ...(turn.evidence_groups?.recommendations ?? turn.citations).map(
+        (c) => c.title + ' ' + new URL(c.url, window.location.origin)
+      ),
+      ...(turn.evidence_groups?.leads ?? []).map((c) =>
+        [
+          'Research lead · ' +
+            c.title +
+            ' ' +
+            new URL(c.url, window.location.origin),
+          ...(turn.steps ?? []).flatMap(
+            (step) =>
+              step.assessments
+                ?.filter((a) => a.id === c.id && a.fit === 'partial')
+                .map((a) => a.detail) ?? []
+          ),
+        ].join(' ')
+      ),
+      ...previews.map(
         (c) => c.title + ' ' + new URL(c.url, window.location.origin)
       ),
     ]
@@ -437,6 +553,11 @@ function Reply({ turn }: { turn: Answer }) {
         </p>
       ) : null}
       <Previews items={previews} />
+      {!!turn.evidence_groups?.recommendations.length && (
+        <h3 className="mt-3 mb-2 font-semibold text-brand">
+          Recommendations ({turn.evidence_groups.recommendations.length})
+        </h3>
+      )}
       {previews.length && turn.citations.length ? (
         <details className="gc-sources">
           <summary>
@@ -448,6 +569,7 @@ function Reply({ turn }: { turn: Answer }) {
       ) : (
         !turn.visual_answer && <CitedText turn={turn} />
       )}
+      <ResearchSources turn={turn} />
       {turn.steps?.length &&
       (turn.steps.length > 1 ||
         turn.steps.some((s) => s.fit || s.tried.length > 1)) ? (
@@ -587,7 +709,7 @@ function Reply({ turn }: { turn: Answer }) {
         items={turn.dictionary_matches}
         title="Experimental dictionary matches"
       />
-      {turn.status === 'answered' && (
+      {(turn.status === 'answered' || !!turn.evidence_groups?.leads.length) && (
         <div className="gc-tools">
           {typeof navigator !== 'undefined' && navigator.clipboard && (
             <button

@@ -165,6 +165,7 @@ export function ConversationProvider({
                 question,
                 answer,
                 citations,
+                evidence_groups,
                 related_topic,
                 visual_query,
                 visual_answer,
@@ -173,12 +174,22 @@ export function ConversationProvider({
                 visual_query,
                 related_topic,
                 citation_ids: citations.map((item) => item.id),
+                recommendation_ids: evidence_groups?.recommendations.map(
+                  (item) => item.id
+                ),
+                lead_ids: evidence_groups?.leads.map((item) => item.id),
                 visual_ids: visual_matches?.map((item) => item.id),
                 question,
                 answer: [
                   visual_answer,
                   visual_matches?.map((v) => v.title).join(', '),
                   answer,
+                  evidence_groups?.recommendations
+                    .map((c) => c.title)
+                    .join(', '),
+                  evidence_groups?.leads
+                    .map((c) => 'Research lead · ' + c.title)
+                    .join(', '),
                 ]
                   .filter(Boolean)
                   .join('\n')

@@ -381,6 +381,26 @@ the existing dollar limit. This can increase per-turn latency and cost.
    extraction, the original target is used. All calls respect the shared
    budget. Compatibility remains unverified for multi-source results.
 
+### Recommendations and research leads
+
+In hybrid discovery, `evidence_groups.recommendations` contains each record
+with a supported assessment for at least one research need.
+`evidence_groups.leads` contains each remaining record with a partial
+assessment. A record appears once, with its verified catalog excerpt, link
+and available preview. See `steps[].assessments` for its contribution and
+limitations on each need. Support for one need does not imply that the whole
+project is covered. Rejected and unchecked assessments never qualify a record.
+
+Only recommendations supply evidence for the generated discovery answer or
+its fallback citations. Numbered `citations` can be a subset of the recommendations.
+With leads alone the server returns a results reply and skips answer generation.
+The chat shows the first lead with its limitations and lets the reader expand
+the rest. When a previous turn has groups, send their ordered IDs as
+`recommendation_ids` and `lead_ids` in history alongside `citation_ids`.
+The server rechecks eligibility before inspecting a previous record. Earlier
+turns with citations alone still work. Replies outside grouped discovery can
+have a null `evidence_groups`.
+
 ### Replaying hybrid reviews
 
 Run from the backend with the original numbered case files, two independent
@@ -397,6 +417,13 @@ are excluded from judged precision and cannot increase known-item recall.
 ```sh
 python -m scripts.benchmark_hybrid /tmp/cases /tmp/extractions /tmp/reviews /tmp/judgments.json /tmp/hybrid-scores.json
 ```
+
+Append `--tiers` to score recommendations, leads and their union with the same
+relevance pool and project denominators. The combined score includes the original
+record–need decisions. The transition table counts each reviewed project–record
+pair once, including pairs excluded in both runs. The score measures selection
+before the answer model chooses which recommendations to cite. Changing the
+presentation alone should leave the combined selection unchanged.
 
 The offline command verifies the calls, rebuilds all eligibility decisions
 and fails on a missing response, changed input, stale extraction or a result

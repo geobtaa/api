@@ -23,10 +23,16 @@ ResourceId = Annotated[str, StringConstraints(min_length=1, max_length=300)]
 class Exchange(BaseModel):
     related_topic: str = Field(default="", max_length=220)
     citation_ids: list[ResourceId] = Field(default_factory=list, max_length=5)
+    recommendation_ids: list[ResourceId] = Field(default_factory=list, max_length=12)
+    lead_ids: list[ResourceId] = Field(default_factory=list, max_length=12)
     visual_ids: list[ResourceId] = Field(default_factory=list, max_length=3)
     visual_query: str = Field(default="", max_length=280)
     question: Message
     answer: Message
+
+    @property
+    def source_ids(self):
+        return self.recommendation_ids + self.lead_ids or self.citation_ids
 
 
 class Turn(BaseModel):
@@ -47,6 +53,41 @@ class Citation(BaseModel):
     excerpt: str
     preview: str | None = None
     field: str
+
+
+class EvidenceGroups(BaseModel):
+    recommendations: list[Citation]
+    leads: list[Citation]
+
+
+def grouped_evidence(result, records, thumbnails):
+    """Use reviewed passages, including sources omitted by the answer model."""
+    supported, partial = assessment.split_evidence(records, result.direct)
+
+    def source(rid):
+        field, text = result.quotes[rid]
+        return Citation(
+            id=rid,
+            title=records[rid]["dct_title_s"],
+            url="/resources/" + quote(rid, safe=""),
+            preview=thumbnails.get(rid),
+            field=field,
+            excerpt=text,
+        )
+
+    return EvidenceGroups(
+        recommendations=[source(i) for i in supported],
+        leads=[source(i) for i in partial],
+    )
+
+
+def answer_search(step, recommendations_only):
+    search = step.model_dump(exclude={"probes", "assessments"})
+    evidence = assessment.verified_evidence(step)
+    if recommendations_only:
+        evidence = [d for d in evidence if d["fit"] == "supported"]
+        search["sources"] = [d["id"] for d in evidence]
+    return dict(**search, evidence=evidence)
 
 
 class Claim(BaseModel):
@@ -89,6 +130,7 @@ class RetrievalTrace(BaseModel):
 
 
 class Reply(BaseModel):
+    evidence_groups: EvidenceGroups | None = None
     retrieval: RetrievalTrace | None = None
     compatibility: list[str] = Field(default_factory=list)
     steps: list[research.Step] = Field(default_factory=list)
@@ -397,6 +439,7 @@ async def respond(
     discuss = False
     continuation = None
     checks = []
+    groups = None
 
     def reply(status, answer, **kwargs):
         token = result.token if result else ""
@@ -406,9 +449,16 @@ async def respond(
             token = current_set
         params = pairs + ([("research_set", token)] if token else [])
         refs = [c.id for c in kwargs.get("citations", [])] + [v.id for v in visual_matches]
+        if groups:
+            # Align follow-up positions with the order shown in chat.
+            cited_order = {c.id: n for n, c in enumerate(kwargs.get("citations", []))}
+            groups.recommendations.sort(key=lambda c: cited_order.get(c.id, len(cited_order)))
+            refs.extend(c.id for c in groups.recommendations + groups.leads)
         if enhanced and not refs and (status in {"guidance", "clarify"} or continuation) and prior:
             refs = prior.references
+        count = len(result.direct) if result else None
         return Reply(
+            evidence_groups=groups,
             steps=steps,
             compatibility=checks,
             retrieval=trace,
@@ -427,7 +477,7 @@ async def respond(
             if enhanced
             else None,
             inspected_count=result.inspected if result else None,
-            supported_count=len(result.direct) if result else None,
+            supported_count=len(groups.recommendations) if groups else count,
             catalog_total=result.catalog_total if result else None,
             unavailable=result.warnings if result else [],
             status=status,
@@ -574,25 +624,26 @@ async def respond(
                 offset = getattr(proposal, "reference_turn", 1)
                 if 1 <= offset <= len(turn.history):
                     previous = turn.history[-offset]
-                if not previous.citation_ids and not previous.visual_ids:
+                if not previous.source_ids and not previous.visual_ids:
                     previous = next(
-                        (e for e in reversed(turn.history) if e.citation_ids or e.visual_ids),
+                        (e for e in reversed(turn.history) if e.source_ids or e.visual_ids),
                         previous,
                     )
             if (
                 previous.visual_ids
                 and visual_enabled
-                and (proposal.action == "discuss_previews" or not previous.citation_ids)
+                and (proposal.action == "discuss_previews" or not previous.source_ids)
             ):
                 discuss = True
-            elif previous.citation_ids:
-                selected = previous.citation_ids
+            elif previous.source_ids:
+                selected = previous.source_ids
                 if enhanced and getattr(proposal, "references", []):
                     selected = [
                         selected[i - 1] for i in proposal.references if 1 <= i <= len(selected)
                     ][:5]
                     if not selected:
                         return reply("clarify", "Which of the cited records did you mean?")
+                selected = selected[:5]
                 feature = (proposal.feature_name or "").strip()
             elif proposal.action == "discuss_previews":
                 return reply("clarify", "Which map would you like to know more about?")
@@ -860,6 +911,30 @@ async def respond(
                 thumbnails = await asyncio.to_thread(catalog_previews.for_records, list(records))
         except Exception as exc:
             logger.warning("Catalog previews unavailable: %s", type(exc).__name__)
+    if (
+        result
+        and result.quotes
+        and not related_url
+        and os.getenv("CONVERSATION_HYBRID_EVIDENCE") == "true"
+    ):
+        # Keep leads out of both generated claims and the verbatim fallback.
+        records = {
+            rid: row
+            for rid, row in records.items()
+            if rid in result.quotes and rid not in {".", ".."}
+        }
+        groups = grouped_evidence(result, records, thumbnails)
+        records = {c.id: records[c.id] for c in groups.recommendations}
+        thumbnails = {rid: url for rid, url in thumbnails.items() if rid in records}
+        if not records:
+            visual_matches = previews[:3]
+            return reply(
+                "results",
+                "I found some leads. I couldn’t verify a full match in the records I reviewed."
+                if groups.leads
+                else "I couldn’t verify a recommendation.",
+                dictionary_matches=matches,
+            )
     try:
         summary = await provider.generate(
             inspection.READ
@@ -871,8 +946,9 @@ Address the current question within the project.
 Consider the compatibility checks. State why the available records can or cannot be
 used together. Avoid claiming a pair is complete unless the relationship is documented.
 Use the individual quotes and record IDs, never cite a recommendation or limitation as fact.
-For each partial source, explain the verified contribution, how the researcher can use
-it and its specific limitation. Treat proposed uses as suggestions, never as catalog facts.
+When a search has no listed source, do not recommend a record for that need.
+Explain the specific limitation for any partial sources in records.
+Treat proposed uses as suggestions, never as catalog facts.
 Only attribute evidence to the source IDs listed for that target. Do not
 imply that missing materials were found. When a question asks for an attribute, do
 not substitute a different measure or field. Answer the research question directly.
@@ -902,13 +978,7 @@ Do not assert claims about the requested subject from a related topic.
                 if enhanced and result
                 else "",
                 "focus": continuation.focus[:160] if continuation else "",
-                "searches": [
-                    {
-                        **step.model_dump(exclude={"probes", "assessments"}),
-                        "evidence": assessment.verified_evidence(step),
-                    }
-                    for step in steps
-                ],
+                "searches": [answer_search(step, groups is not None) for step in steps],
                 "unverified_leads": [rid for rid in records if result and rid not in result.direct],
                 "thumbnail_ids": list(thumbnails),
                 "broader_topic": related_topic,

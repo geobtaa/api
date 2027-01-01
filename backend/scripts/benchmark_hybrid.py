@@ -3,7 +3,7 @@
 import argparse
 import asyncio
 import json
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from pathlib import Path
 
 from app.services.conversation import assessment, enrichment, hybrid, provider, research
@@ -85,7 +85,46 @@ async def replay(case, capture, folder):
     return row
 
 
-async def evaluate(cases, extractions, reviews, plans, labels):
+def compare_tiers(runs, plans, labels):
+    """Use the production partition. Keep every reviewed record in the denominator."""
+    combined = compare_runs(*runs, plans, labels)
+    tiers = {"recommendations": [], "leads": []}
+    assignments = []
+    for run in runs:
+        by_id = {}
+        split = {name: [] for name in tiers}
+        for row in run:
+            recommendations, leads = assessment.split_evidence(row["selected"], row["direct"])
+            for name, ids in (("recommendations", recommendations), ("leads", leads)):
+                split[name].append(dict(row, selected=ids))
+            for rid in row["reviewed"]:
+                by_id[row["project"], rid] = (
+                    "recommendation"
+                    if rid in recommendations
+                    else "lead"
+                    if rid in leads
+                    else "excluded"
+                )
+        for name, rows in split.items():
+            tiers[name].append(rows)
+        assignments.append(by_id)
+    left, right = assignments
+    changes = Counter((a, right[key]) for key, a in left.items())
+    scores = {}
+    for name, pair in tiers.items():
+        report = compare_runs(*pair, plans, labels)
+        # Target decisions belong to the shared reviewer, before presentation.
+        report.pop("targets")
+        scores[name] = report
+    return dict(
+        combined=combined,
+        **scores,
+        tier_agreement=sum(a == right[k] for k, a in left.items()) / len(left) if left else None,
+        transitions={f"{a} to {b}": count for (a, b), count in sorted(changes.items())},
+    )
+
+
+async def evaluate(cases, extractions, reviews, plans, labels, *, tiers=False):
     runs = []
     for label in ("a", "b"):
         rows = []
@@ -94,6 +133,8 @@ async def evaluate(cases, extractions, reviews, plans, labels):
             saved = json.loads((reviews / label / path.name).read_text())
             rows.append(await replay(case, saved, extractions / label))
         runs.append(rows)
+    if tiers:
+        return compare_tiers(runs, plans, labels)
     return compare_runs(*runs, plans, labels)
 
 
@@ -101,6 +142,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("cases", "extractions", "reviews", "judgments", "output"):
         parser.add_argument(arg, type=Path)
+    parser.add_argument(
+        "--tiers", action="store_true", help="Also score recommendations and leads separately"
+    )
     args = parser.parse_args()
     data = asyncio.run(
         evaluate(
@@ -109,6 +153,7 @@ def main():
             args.reviews,
             read("research_replay"),
             json.loads(args.judgments.read_text()),
+            tiers=args.tiers,
         )
     )
     with args.output.open("x") as stream:

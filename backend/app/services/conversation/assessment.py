@@ -1042,6 +1042,14 @@ def apply_reviews(steps, result, by_record):
     result.fields = [r for r in result.fields if r.id in kept]
 
 
+def split_evidence(selected, direct):
+    """Partition accepted records in retrieval order. Full support wins across needs."""
+    supported = set(direct)
+    return [rid for rid in selected if rid in supported], [
+        rid for rid in selected if rid not in supported
+    ]
+
+
 def verified_evidence(step):
     """Share only the accepted evidence for this target with downstream calls."""
     return [
