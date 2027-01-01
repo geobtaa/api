@@ -243,8 +243,15 @@ class TestAdminAPIKeysLifecycle:
         assert preflight.status_code == 200
         limiter.assert_not_awaited()
         usage.assert_not_awaited()
+        # Requests reach uvicorn from the in-container nginx on loopback, with
+        # X-Forwarded-For "<visitor>, <kamal-proxy>". A leading caller-supplied
+        # entry must not change the bucket (#583).
+        proxied_client = TestClient(app, client=("127.0.0.1", 50000))
         for ip in ["192.0.2.1", "192.0.2.2"]:
-            response = admin_client.get(url, headers={**headers, "X-Forwarded-For": ip})
+            forwarded_for = f"203.0.113.9, {ip}, 172.18.0.5"
+            response = proxied_client.get(
+                url, headers={**headers, "X-Forwarded-For": forwarded_for}
+            )
             assert response.headers["X-RateLimit-Limit"] == "120"
             assert usage.await_args.kwargs["registered_origin"] == origin
             assert usage.await_args.kwargs["api_key_id"] == key_id
@@ -271,7 +278,9 @@ class TestAdminAPIKeysLifecycle:
             return (False, 0, reset) if identifier == bucket_a else (True, limit - 1, reset)
 
         limiter.side_effect = check_bucket
-        limited = admin_client.get(url, headers={**headers, "X-Forwarded-For": "192.0.2.1"})
+        limited = proxied_client.get(
+            url, headers={**headers, "X-Forwarded-For": "203.0.113.9, 192.0.2.1, 172.18.0.5"}
+        )
         assert limited.status_code == 429
         assert usage.await_args.kwargs["registered_origin"] == origin
         assert limited.headers["X-RateLimit-Limit"] == "120"
@@ -280,7 +289,9 @@ class TestAdminAPIKeysLifecycle:
         assert limited.json()["retry_after"] == int(limited.headers["Retry-After"])
         assert "access-control-allow-origin" in limited.headers
         assert "X-RateLimit-Remaining" in limited.headers["access-control-expose-headers"]
-        other = admin_client.get(url, headers={**headers, "X-Forwarded-For": "192.0.2.2"})
+        other = proxied_client.get(
+            url, headers={**headers, "X-Forwarded-For": "203.0.113.9, 192.0.2.2, 172.18.0.5"}
+        )
         assert other.status_code == 200
         assert other.headers["X-RateLimit-Limit"] == "120"
         limiter.side_effect = None
