@@ -37,11 +37,16 @@ def relevance(row, need, area):
     # A match on the place alone cannot establish topical relevance.
     location = tokens(" ".join([area.name, area.parent])) if area else set()
     title = tokens(row.get("dct_title_s", "")) - location
+    headings = (
+        tokens(row.get("dct_subject_sm", "") + " " + row.get("dct_alternative_sm", "")) - location
+    )
     content = tokens(" ".join(row.values())) - location
     wanted = tokens(need.label + " " + need.term) - location
     score = 0
     if wanted:
-        score = (len(wanted & title) + len(wanted & content)) / len(wanted)
+        score = (len(wanted & title) + len(wanted & content) + 0.5 * len(wanted & headings)) / len(
+            wanted
+        )
     if area and geography.contains(row.get("dct_title_s", ""), area.name):
         score += 0.25
     if need.first or need.last:
@@ -68,7 +73,7 @@ async def rank(attempts, need, area):
     for rid, row in rows.items():
         scores[rid] += relevance(row, need, area)
     # Bound CPU work independently of the number of alternate terms.
-    ids = sorted(rows, key=scores.get, reverse=True)[:30]
+    ids = sorted(rows, key=scores.get, reverse=True)[:60]
     if ids and os.getenv("CONVERSATION_MODEL_DIR"):
         texts = [need.label + " " + need.term]
         texts.extend(
@@ -85,7 +90,27 @@ async def rank(attempts, need, area):
         except Exception as exc:
             log.warning("Local evidence ranking unavailable: %s", type(exc).__name__)
     ids.sort(key=lambda rid: ("coverage_note" in rows[rid], -scores[rid]))
-    return ids, rows
+    # Avoid spending the review window on repeated copies of one edition.
+    # Use repeats to fill remaining slots after distinct dates and formats.
+    seen = set()
+    unique, repeats = [], []
+    for rid in ids:
+        row = rows[rid]
+        key = tuple(
+            " ".join(re.findall(r"\w+", row.get(k, "").casefold()))
+            for k in (
+                "dct_title_s",
+                "dct_temporal_sm",
+                "dct_issued_s",
+                "gbl_indexYear_im",
+                "dct_format_s",
+                "gbl_resourceClass_sm",
+            )
+        )
+        (repeats if key[0] and key in seen else unique).append(rid)
+        seen.add(key)
+    ordered = sorted(unique + repeats, key=lambda rid: "coverage_note" in rows[rid])
+    return ordered[:30], rows
 
 
 async def select(result, attempts, jobs):

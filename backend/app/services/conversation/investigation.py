@@ -288,25 +288,34 @@ async def investigate(pairs, theme, p, visual, provider, visitor, emit):
             return
         if p.preferred or (p.time_role == "observation" and (n.first or n.last)):
             await run(i, "coverage", n.term)
-        if n.retries and (not any(row.direct for row in attempts[i]) or len(n.term.split()) > 1):
-            t = min(
-                (t for t in n.retries if t != n.term and research.substantive(t)),
-                key=lambda t: len(t.split()),
-                default=None,
-            )
-            if t:
-                await run(i, "subject", t)
+
+        # Retry distinct formulations when the local pool is sparse. Count
+        # unique direct hits, since the same source can recur across probes.
+        def enough():
+            return len({rid for part in attempts[i] for rid in part.direct}) >= 8
+
+        alternatives = sorted(
+            dict.fromkeys(
+                t
+                for t in n.retries
+                if t.casefold() != n.term.casefold() and research.substantive(t)
+            ),
+            key=lambda t: len(t.split()),
+        )
+        for position, term in enumerate(alternatives[:2]):
+            if enough() and (position or len(n.term.split()) == 1):
+                break
+            await run(i, "subject", term)
+
+        area = jobs[i][1]
+        if area and area.kind in {"feature", "region"} and not enough():
+            await run(i, "feature", area.name)
+        elif area and area.kind in {"district", "settlement"} and not enough():
+            # A spatial intersection alone can fill the page with regional
+            # records. Give explicit local wording a chance under the same filters.
+            await run(i, "place_text", n.term)
 
     await asyncio.gather(*(challenge(i, n) for i, (n, _) in enumerate(jobs)))
-    # A feature can be the subject even when descriptions use unexpected terminology.
-    # Search the proper name alone if the compound terms failed, retaining scope checks.
-    await asyncio.gather(
-        *(
-            run(i, "feature", a.name)
-            for i, (_, a) in enumerate(jobs)
-            if a and a.kind in {"feature", "region"} and not any(r.ids for r in attempts[i])
-        )
-    )
     observations = []
     for i, step in enumerate(steps):
         observations.append(

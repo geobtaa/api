@@ -494,8 +494,11 @@ async def retrieve(
             )
         return []
 
+    # In the research path validate a deeper pool before any review cutoff.
+    # Fusion interleaves the keyword and asset lists, so keep space for both.
+    depth = 60 if full_pool else 30
     (base, total), (docs, assets), photos, columns = await asyncio.gather(
-        catalog.search_ids(scope, 30) if q or not visual else asyncio.sleep(0, result=([], 0)),
+        catalog.search_ids(scope, depth) if q or not visual else asyncio.sleep(0, result=([], 0)),
         optional("asset index", passages(scope, q), ({}, [])),
         images(),
         fields(),
@@ -503,11 +506,9 @@ async def retrieve(
     photo_ids = [p.id for p in photos]
     column_ids = [c.id for c in columns]
     candidates = dictionary.fusion(base, assets, photo_ids, column_ids)
-    raw = (
-        await catalog.evidence(candidates[:30], locality=geography.region(scope)[0])
-        if candidates
-        else {}
-    )
+    locality = geography.region(scope)[0] or (area.name if area else "")
+    window = 90 if full_pool else 30
+    raw = await catalog.evidence(candidates[:window], locality=locality) if candidates else {}
     pool = geography.verify(raw, scope)
     if kind:
         pool = {

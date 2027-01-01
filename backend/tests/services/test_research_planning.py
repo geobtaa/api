@@ -1143,3 +1143,164 @@ async def test_record_calls_each_reserve_and_stop_at_limit(monkeypatch):
     with pytest.raises(provider.BudgetExceeded):
         await model.generate("test", {}, assessment.RecordReview, record_review=True)
     assert reserve.await_count == 8 and model.calls == model.record_calls == 8
+
+
+def test_passages_preserve_initials_abbreviations_and_overlapping_words():
+    value = "Dr. E. N. Finch measured 4.2 m at Mt. Alder. Survey notes follow."
+    assert list(assessment.fragments(value)) == [value.split(" Survey")[0], "Survey notes follow."]
+    sentence = "A " * 146 + "coastal sediment transport and erosion events during storms."
+    passages = list(assessment.fragments(sentence))
+    assert len(passages) == 2 and all(len(s) <= 300 and s in sentence for s in passages)
+    assert "coastal sediment transport" in passages[1]
+    assert "".join(assessment.fragments("z" * 800)) == "z" * 800
+
+
+@pytest.mark.asyncio
+async def test_full_pool_qualifies_beyond_first_catalog_page(monkeypatch):
+    area = research.Area(name="Blue Cove", parent="Maine", kind="feature")
+    rows = {str(i): {"dct_title_s": "Inlet plan", "dct_spatial_sm": "Maine"} for i in range(48)}
+    rows["45"]["dct_title_s"] = "Blue Cove inlet plan"
+
+    async def search(scope, limit):
+        return list(rows)[:limit], len(rows)
+
+    async def evidence(ids, **kwargs):
+        return {i: rows[i] for i in ids}
+
+    monkeypatch.setattr(catalog, "search_ids", search)
+    monkeypatch.setattr(catalog, "evidence", evidence)
+    monkeypatch.setattr(research, "passages", AsyncMock(return_value=({}, [])))
+    result = await research.retrieve(
+        [("q", "inlet")], "", None, None, experiment=False, full_pool=True, area=area
+    )
+    assert result.ids == ["45"] and result.catalog_total == 48
+
+
+@pytest.mark.asyncio
+async def test_sparse_probes_use_second_alternative_with_scope_intact(monkeypatch):
+    monkeypatch.delenv("CONVERSATION_MODEL_DIR", raising=False)
+    calls = []
+
+    async def retrieve(scope, *args, **kwargs):
+        calls.append(dict(scope))
+        rows = {"x": {"dct_title_s": "Harbor currents"}} if dict(scope)["q"] == "tidal flow" else {}
+        return research.Results(
+            list(rows), len(rows), rows, len(rows), len(rows), {}, [], [], "", list(rows), []
+        )
+
+    monkeypatch.setattr(research, "retrieve", retrieve)
+    model = provider.Provider()
+    model.generate = AsyncMock(return_value=investigation.Decisions(calls=[]))
+    need = target("currents", 1975, 1990).model_copy(update={"retries": ["tides", "tidal flow"]})
+    start = catalog.YEAR + "[start]"
+    scope = [(start, "1980"), (catalog.CLASS_KEY, "Maps"), (catalog.SPATIAL, "Maine")]
+    p = blueprint(needs=[need], time_role="publication")
+    r, _, steps = await investigation.investigate(scope, [], p, "", model, "", None)
+    assert steps[0].tried == ["currents", "tides", "tidal flow"] and r.ids == ["x"]
+    assert all(
+        dict(scope).items() <= c.items() and c[catalog.YEAR + "[end]"] == "1990" for c in calls
+    )
+
+
+@pytest.mark.asyncio
+async def test_ranking_defers_duplicate_editions_but_keeps_other_dates(monkeypatch):
+    monkeypatch.delenv("CONVERSATION_MODEL_DIR", raising=False)
+    result = review_fixture(10)
+    for row in result.records.values():
+        row.update(dct_title_s="Observation atlas", dct_issued_s="1910")
+    result.records["9"]["dct_issued_s"] = "1920"
+    result.records["8"]["dct_format_s"] = "GeoTIFF"
+    ids, _ = await selection.rank([result], target("Observations"), None)
+    assert ids[:3] == ["0", "8", "9"] and set(ids) == set(result.ids)
+
+
+def scope_step(topic, term):
+    return research.Step(
+        topic=topic,
+        tried=[term],
+        count=0,
+        probes=[
+            research.Probe(
+                operation="initial",
+                term=term,
+                hits=1,
+                candidates=1,
+                area="Cedar",
+                years=["2001", "2015"],
+                filters=["Tables"],
+            )
+        ],
+    )
+
+
+@pytest.mark.asyncio
+async def test_identical_needs_get_one_verdict_only_within_same_scope(monkeypatch):
+    monkeypatch.delenv("CONVERSATION_MODEL_DIR", raising=False)
+    steps = [scope_step("Observations", "observations") for _ in range(3)]
+    steps[2].probes[0].years = ["1980", "1990"]
+    model = provider.Provider()
+    model.generate = AsyncMock(
+        return_value=verdict(decision(), decision(3, fit="rejected", reason="vintage"))
+    )
+    result = review_fixture(1)
+    await assessment.assess(model, "Study", research.State(), steps, result)
+    assert [t["target"] for t in model.generate.await_args.args[1]["targets"]] == [1, 3]
+    assert [s.fit for s in steps] == ["supported", "supported", "missing"]
+    assert steps[0].assessments == steps[1].assessments
+
+
+@pytest.mark.asyncio
+async def test_peer_passage_rechecked_without_transferring_rejections_or_unrelated_subjects(
+    monkeypatch,
+):
+    monkeypatch.setenv("CONVERSATION_MODEL_DIR", "local")
+    monkeypatch.setattr(assessment.enrichment, "vectors", lambda texts: [[1.0, 0.0] for _ in texts])
+    steps = [
+        scope_step(topic, term)
+        for topic, term in [
+            ("Annual snow totals", "snow totals"),
+            ("Totals of snow", "snow totals"),
+            ("Rain totals", "rain totals"),
+            ("Snow totals per station", "snow totals"),
+        ]
+    ]
+    result = review_fixture(1)
+    result.records["0"] = {
+        "dct_title_s": "Annual bulletin",
+        "dct_description_sm": "Snow totals by station.",
+    }
+    model = provider.Provider()
+    model.generate = AsyncMock(
+        return_value=verdict(
+            decision(passage=2),
+            decision(2),
+            decision(3),
+            decision(4, fit="rejected", reason="scope"),
+        )
+    )
+    await assessment.assess(model, "Study", research.State(), steps, result)
+    assert [s.fit for s in steps] == ["supported", "supported", "missing", "missing"]
+    assert steps[1].assessments[0].excerpt == "Snow totals by station."
+    assert steps[1].assessments[0].origin == "validation"
+    assert steps[2].assessments[0].reason == "subject_unverified"
+    assert steps[3].assessments[0].reason == "scope"
+
+
+def test_peer_hints_require_compatible_scope_even_with_identical_vectors(monkeypatch):
+    monkeypatch.setenv("CONVERSATION_MODEL_DIR", "local")
+    monkeypatch.setattr(assessment.enrichment, "vectors", lambda texts: [[1.0, 0.0] for _ in texts])
+    steps = [
+        scope_step(f"Port entries {word}", "ships")
+        for word in ("total", "count", "daily", "weekly", "volume", "2010")
+    ]
+    steps[2].probes[0].area = "Reed"
+    steps[3].probes[0].filters = ["Maps"]
+    steps[4].time_role = "publication"
+    assert assessment.related_needs(steps) == {
+        0: {1},
+        1: {0},
+        2: set(),
+        3: set(),
+        4: set(),
+        5: set(),
+    }

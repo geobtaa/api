@@ -173,9 +173,11 @@ stop the review and cancel outstanding checks.
 Elasticsearch supplies catalog candidates with date and geographic constraints.
 The evidence index contributes lexical and MiniLM nearest-neighbor results.
 Optional CLIP and dictionary rankings join by parent ID through reciprocal rank
-fusion. Recheck public status, scope and source revision before use. Rerank up
-to 30 parents by subject terms, visual relevance, matching fields or pages,
-and title. Pass up to eight records to the source review. Quotes must occur
+fusion. Recheck public status, scope and source revision before use. Research
+probes fetch up to 60 catalog hits and check up to 90 combined parent IDs.
+For each need, up to 60 candidates reach the local semantic reranker after
+lexical scoring. The combined shortlist has 30 slots and the reviewer has
+eight. Quotes must occur
 in the cited field. A title and date can be shown directly if no summary
 survives. OCR is a tentative reading and visual similarity is a lead.
 Matching terms and valid quotes alone cannot establish every generated claim.
@@ -209,8 +211,11 @@ against the records. A record spanning two decades can still lack observations
 for one of them.
 
 Each search starts with scoped retrieval over catalog records and the enabled
-evidence indexes. The service can challenge an inferred facet and try a shorter
-subject. A second structured call receives counts and up to two public metadata
+evidence indexes. The service can challenge an inferred facet and try up to
+two distinct alternate subjects. For a multiword term it tries a shorter
+alternative even if the initial search already has eight direct matches.
+Otherwise it retries only while there are fewer than eight unique direct
+matches across that need's probes. A second structured call receives counts and up to two public metadata
 samples per attempt. It can stop or choose one additional action per target.
 The available actions search by subject, series, place plus text or broader
 index-year coverage. The server constructs the actual queries, drops duplicates,
@@ -219,11 +224,14 @@ review. A failed refinement leaves the initial evidence available and marks
 the missed stage in `unavailable`. A budget rejection still stops the turn.
 
 The original study area is checked before reducing each candidate pool.
-When a named feature or region has no candidates, the retriever can try the
-name on its own while retaining geographic and user filters. The explicit
+While matches are sparse, a feature or region can be searched by name alone.
+For settlements and districts the service can add the place name to the
+original term. Both paths retain the user's geographic and facet filters. The explicit
 spatial relation path continues to use the requested geometry. Within each
 target, retrieval rank, title and metadata terms, dates and an optional local
-encoder score determine order. The service interleaves the target lists so a
+encoder score determine order. Within each coverage level, records with
+repeated normalized titles, dates, formats and resource classes rank after
+distinct editions. The service interleaves the target lists so a
 large result set for one component cannot consume the entire review budget.
 With nine distinct components and eight slots one may still go unreviewed.
 
@@ -263,11 +271,25 @@ After retrieval, the service sends each eligible record in its own structured
 request with the research goal and only the source needs for which it was
 retrieved. Each record starts its own passage numbering. The reviewer sees
 no competing records, rankings or earlier verdicts. It must return one
-decision per eligible need. A shared record can support one need and fail
-another. Each decision points to a local passage, except that a rejection
+decision per distinct eligible need. A shared record can support one need
+and fail another. Each decision points to a local passage, except that a rejection
 for insufficient evidence can omit the passage. The server recovers the
 record, field and verbatim excerpt. OCR and internal coverage notes cannot
-be selected.
+be selected. The passage splitter preserves initials, short abbreviations
+and decimals. Within long sentences, 300-character windows overlap by up to
+75 characters at word boundaries. An oversized individual token is split
+at the hard limit. Each excerpt remains a contiguous substring of its field.
+
+Identical labels and original terms share one decision within the same
+place, date range, date role, numeric constraints and filters. Other needs
+within that scope can receive a comparison hint when their subject terms
+agree or local similarity reaches 0.75. This threshold is a heuristic.
+The model still assesses each separately. If an affirmative decision fails
+local subject validation, the service can recheck an accepted passage from
+a related need on the same record. It requires the original material words
+or independently corroborated terminology. A partial passage cannot rescue
+a direct claim. The service preserves explicit rejections and never chains
+recovered decisions.
 
 Each step has an `assessments` list in candidate order. **How I searched**
 shows these checks with links to the records. Each entry has an ID, title,
@@ -484,6 +506,11 @@ is marked skipped. Replay uses no planner, model refinement, remote embedding,
 review or answer call. It measures the retriever with fixed inputs, including
 deterministic retries. It does not reconstruct the original live conversation.
 Compare runs against the same catalog snapshot and check degraded counts.
+When retrieval changes, compare the entire pipeline against the earlier
+run and also compare both reviewer versions on identical updated packets.
+Report records that reach review separately from records selected by the
+reviewer. Check agreement on shared candidates only for comparable needs.
+Similarity alone cannot establish that two research needs are equivalent.
 
 `research_relevance.json` contains provisional record judgments pooled from
 prior runs. Grades 0 through 3 mean irrelevant, contextual, useful component
