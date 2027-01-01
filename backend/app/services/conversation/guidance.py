@@ -168,7 +168,7 @@ def guides(message, pairs):
             Destination(
                 title="University of Minnesota · Borchert Map Library",
                 url=(
-                    "https://www.lib.umn.edu/collections/borchert/aerial-photography-and- "
+                    "https://www.lib.umn.edu/collections/borchert/aerial-photography-and-"
                     "remote-sensed-imagery"
                 ),
                 detail=(

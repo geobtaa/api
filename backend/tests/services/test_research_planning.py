@@ -406,3 +406,21 @@ def test_project_comparison_uses_both_prompts_but_only_initial_grade():
 def test_relation_is_grounded_in_explicit_text(message, expected):
     p = blueprint(place="Arcadia", relation="within")
     assert investigation.prepare(p, None, [], message).relation == expected
+
+
+def test_static_guide_urls_have_no_whitespace():
+    import ast
+    import inspect
+
+    from app.services.conversation import guidance
+
+    # Parsing joins adjacent literals, including URLs wrapped across lines.
+    constants = ast.walk(ast.parse(inspect.getsource(guidance)))
+    urls = [
+        n.value
+        for n in constants
+        if isinstance(n, ast.Constant)
+        and isinstance(n.value, str)
+        and n.value.startswith("https://")
+    ]
+    assert urls and all(not any(c.isspace() for c in url) for url in urls)
