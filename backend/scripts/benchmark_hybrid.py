@@ -39,7 +39,7 @@ class RecordedModel:
             raise ValueError("Request or response manifest changed")
 
 
-async def replay(case, capture, folder, *, components=False, step_review=False):
+async def replay(case, capture, folder, *, components=False, step_review=False, scope=False):
     model = RecordedModel(capture["trace"])
     ids = case.get("ids", [])
     records = case.get("records", {})
@@ -70,6 +70,7 @@ async def replay(case, capture, folder, *, components=False, step_review=False):
         loader=load,
         components=components,
         step_review=step_review,
+        scope=scope,
     )
     model.verify()
     assessment.apply_reviews(steps, result, groups)
@@ -198,6 +199,7 @@ async def evaluate(
     tiers=False,
     components=False,
     step_review=False,
+    scope=False,
     step_judgments=None,
 ):
     runs = []
@@ -208,7 +210,12 @@ async def evaluate(
             saved = json.loads((reviews / label / path.name).read_text())
             rows.append(
                 await replay(
-                    case, saved, extractions / label, components=components, step_review=step_review
+                    case,
+                    saved,
+                    extractions / label,
+                    components=components,
+                    step_review=step_review,
+                    scope=scope,
                 )
             )
         runs.append(rows)
@@ -230,6 +237,9 @@ def main():
     )
     parser.add_argument("--step-review", action="store_true", help="Replay the step check")
     parser.add_argument("--step-judgments", type=Path, help="Grade each reviewed record per need")
+    parser.add_argument(
+        "--scope", action="store_true", help="Replay geographic and temporal checks"
+    )
     args = parser.parse_args()
     data = asyncio.run(
         evaluate(
@@ -241,6 +251,7 @@ def main():
             tiers=args.tiers,
             components=args.components,
             step_review=args.step_review,
+            scope=args.scope,
             step_judgments=json.loads(args.step_judgments.read_text())
             if args.step_judgments
             else None,

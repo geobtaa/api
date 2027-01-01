@@ -426,6 +426,39 @@ A missing or malformed confirmation leaves the exclusion in place.
 Both passes share the existing budget and request limits. A busy live turn
 can skip them even when a reviewer-only benchmark has room.
 
+### Geographic and temporal checks
+
+Set `CONVERSATION_SCOPE_REVIEW=true` with hybrid evidence to check
+accepted inputs after the record and optional step reviews. This experiment
+defaults to off. It works independently with either record reviewer.
+It cannot promote a lead or recover an excluded record.
+
+For an initial observation or publication filter, a documented date conflict
+requires every parseable period in the corresponding catalog field to miss
+the requested window. If any period is ambiguous the local check abstains.
+Separated years are distinct observations. Index years cannot establish a
+match. For otherwise unbounded comparison steps with matching subjects,
+places and date roles, the check recognizes a single year assigned to another
+snapshot. For nearby publication years with a single documented content year,
+both years must favor the same competing snapshot. A tie, series or possible
+reissue is left for review.
+
+The model receives public catalog passages for one need at a time, including
+the study question for context. A geographic exclusion requires a disjoint
+finding citing spatial metadata with a distinct location beyond the parent.
+A date exclusion requires a local window or snapshot conflict. A date in
+prose alone cannot trigger one. Partial coverage or uncertainty can move a
+recommendation to a lead. Warnings are appended to existing limitations and
+passed to answer generation. A record can still qualify on another step. The checks
+interpret metadata and do not inspect source geometry. A model may still
+misread dates or confuse aggregate data with local coverage.
+
+The local checks run even when no model call remains. Additional calls
+prioritize comparisons, then plan order, with one call reserved for the
+answer. A skipped, unavailable or duplicate model assessment leaves the
+local result intact. Budget exhaustion still propagates. Reviewer-only
+replays have more room than live conversations that also need planning.
+
 ### Recommendations and research leads
 
 In hybrid discovery, `evidence_groups.recommendations` contains each record
@@ -825,7 +858,8 @@ The offline commands make no provider calls.
 ### Scoring contributions to specific steps
 
 For `python -m scripts.benchmark_hybrid`, use `--step-review` when the
-captures include the optional step checks. Match `--components` to the
+captures include the optional step checks. Use `--scope` for captures with
+the geographic and temporal checks. Match `--components` to the
 record reviewer independently. Add `--step-judgments PATH` to either
 baseline or experimental runs for comparable component scores.
 Supply a JSON list of objects with `project`, one-based `target`, record

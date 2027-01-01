@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from . import assessment, component_review, geography, provider, structured
+from . import assessment, component_review, geography, provider, scope_review, structured
 
 logger = logging.getLogger(__name__)
 
@@ -555,7 +555,9 @@ async def review_steps(model, goal, steps, bound, packets, groups):
         groups[n][i] = proposed[key]
 
 
-async def review(model, goal, steps, result, *, loader=None, components=None, step_review=None):
+async def review(
+    model, goal, steps, result, *, loader=None, components=None, step_review=None, scope=None
+):
     """Never spend two record calls on one source. Cold packets retain native evidence."""
     if not result.records:
         return []
@@ -641,4 +643,9 @@ async def review(model, goal, steps, result, *, loader=None, components=None, st
         step_review = os.getenv("CONVERSATION_STEP_REVIEW") == "true"
     if step_review:
         await review_steps(model, goal, steps, bound, packets, groups)
+    if scope is None:
+        scope = os.getenv("CONVERSATION_SCOPE_REVIEW") == "true"
+    if scope:
+        targets = [target(i, step) for i, step in enumerate(steps)]
+        await scope_review.verify(model, goal, targets, steps, packets, groups)
     return groups

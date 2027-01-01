@@ -354,6 +354,7 @@ REASONS = {
     "wrong_material": "The resource is a different kind of material than requested.",
     "place": "The required geographic coverage could not be established.",
     "vintage": "The dates do not establish coverage of the requested period.",
+    "place_conflict": "The documented coverage or geographic unit conflicts with this step.",
     "date_conflict": "The documented date falls outside the requested period.",
     "measure": "The record does not establish the requested measurement.",
     "units": "The measurement units could not be matched.",
@@ -538,8 +539,8 @@ def recover_component(check, step, *, components=True, wording=True):
     )
 
 
-def dated_period(step, row):
-    """Compare explicit years only in the field matching the original date role."""
+def date_window(step):
+    """Only a valid initial year filter binds a role-specific catalog field."""
     if not step.probes or step.probes[0].operation != "initial":
         return None
     bounds = step.probes[0].years
@@ -556,6 +557,14 @@ def dated_period(step, row):
         field = "dct_temporal_sm"
     else:
         return None
+    return field, start, end
+
+
+def dated_period(step, row):
+    window = date_window(step)
+    if not window:
+        return None
+    field, start, end = window
     # Never use index years, publication dates for observations or dates in prose.
     text = row.get(field, "").strip()
     match = re.fullmatch(r"([1-9]\d{3})(?:\s*[-–/]\s*([1-9]\d{3}))?", text)
@@ -1058,6 +1067,13 @@ def verified_evidence(step):
             id=a.id,
             fit=a.fit,
             limitation=a.reason,
+            **(
+                {"caution": a.detail}
+                if a.fit == "partial"
+                and a.detail != REASONS.get(a.reason)
+                and any(REASONS[k] in a.detail for k in ("place", "vintage"))
+                else {}
+            ),
             field=a.field,
             excerpt=a.excerpt,
             requirement=a.requirement,
