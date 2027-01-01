@@ -10,6 +10,7 @@ from app.services.conversation import (
     catalog,
     external,
     geography,
+    investigation,
     provider,
     research,
     service,
@@ -232,3 +233,176 @@ async def test_outside_lookups_remain_separate_and_optional(monkeypatch):
     lookup.assert_not_called()
     await external.supplement(response, turn.model_copy(update={"allow_external": True}), None)
     assert [dict(c.args[0])["q"] for c in lookup.await_args_list] == ["roads", "forests"]
+
+
+def blueprint(**updates):
+    data = plan(intent="search", needs=[target()], subject_changed=True).model_dump()
+    return investigation.Blueprint(
+        **(data | dict(areas=[], time_role="unspecified", preferred=[]) | updates)
+    )
+
+
+@pytest.mark.parametrize("role", ["attribute", "event", "observation"])
+def test_only_publication_dates_change_catalog_year_filters(role):
+    p = blueprint(time_role=role, start=1974, needs=[target(first=1974)])
+    resolved = investigation.prepare(p, None, [], "Measurements after 1973")
+    assert resolved.start is None
+    assert resolved.needs[0].first == (1974 if role == "observation" else None)
+
+
+def test_two_publication_windows_preserve_gap():
+    p = blueprint(
+        time_role="publication",
+        needs=[target(first=1901, last=1910), target(first=1950, last=1970)],
+    )
+    resolved = investigation.prepare(p, None, [], "Compare historical editions")
+    assert (resolved.start, resolved.end) == (1901, 1970)
+    assert resolved.needs[0].last == 1910 and resolved.needs[1].first == 1950
+
+
+@pytest.mark.asyncio
+async def test_independent_state_searches_do_not_geocode_a_union(monkeypatch):
+    areas = [
+        research.Area(name=name, parent="United States", kind="state")
+        for name in ("Florida", "Alabama")
+    ]
+    p = blueprint(areas=areas, place="Florida and Alabama", keywords="beaches")
+    resolve = AsyncMock(side_effect=AssertionError)
+    monkeypatch.setattr(catalog, "build_nominatim_search_response", resolve)
+    pairs, choices = await investigation.translate([], p)
+    assert not choices and catalog.SPATIAL not in dict(pairs)
+    assert [
+        dict(investigation.area_scope(pairs, a))[catalog.SPATIAL]
+        for _, a in investigation.task_list(p, "beaches")
+    ] == ["Florida", "Alabama"]
+    resolve.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_wrong_parent_does_not_create_a_geocoder_filter(monkeypatch):
+    a = research.Area(name="Arcadia", parent="Florida", kind="settlement")
+    p = blueprint(areas=[a], place=a.name, keywords="beaches")
+    lookup = AsyncMock(
+        return_value={
+            "data": [{"attributes": {"display_name": "Arcadia, California, United States"}}]
+        }
+    )
+    monkeypatch.setattr(catalog, "build_nominatim_search_response", lookup)
+    pairs, choices = await investigation.translate([], p)
+    assert not choices and "geo_label" not in dict(pairs)
+    assert dict(investigation.area_scope(pairs, a))[catalog.SPATIAL] == "Florida"
+
+
+def test_named_feature_requires_evidence_beyond_region():
+    area = research.Area(name="Pebble Bay", parent="California", kind="feature")
+    rows = {"a": {"dct_title_s": "Pebble Bay chart"}, "b": {"dct_title_s": "Bay chart, California"}}
+    result = research.Results(list(rows), 2, rows, 2, 2, {}, [], [], "", list(rows), [])
+    narrowed = investigation.narrow(result, area)
+    assert narrowed.ids == narrowed.direct == ["a"] and narrowed.filtered
+
+
+def test_area_context_does_not_survive_explicit_manual_change():
+    a = research.Area(name="Pebble Bay", parent="California", kind="feature")
+    prior = research.state([("q", "shoreline"), (catalog.SPATIAL, "California")], areas=[a])
+    p = blueprint(intent="adjust", subject_changed=False, needs=[])
+    resolved = investigation.prepare(
+        p, prior, [("q", "shoreline"), (catalog.SPATIAL, "Oregon")], "Try again"
+    )
+    assert not resolved.areas
+
+
+@pytest.mark.asyncio
+async def test_search_feedback_and_filter_provenance(monkeypatch):
+    requests = []
+
+    async def retrieve(pairs, *args, **kwargs):
+        requests.append(dict(pairs))
+        rows = {"a": {"dct_title_s": "Tidal series"}} if len(requests) == 2 else {}
+        return research.Results(
+            list(rows), len(rows), rows, len(rows), len(rows), {}, [], [], "", [], []
+        )
+
+    monkeypatch.setattr(research, "retrieve", retrieve)
+
+    async def choose(prompt, context, schema):
+        assert schema is investigation.Decisions
+        assert context["observations"][0]["samples"] == [[], [{"dct_title_s": "Tidal series"}]]
+        return schema(
+            calls=[
+                dict(tool="series", target=1, term="tidal series"),
+                dict(tool="subject", target=1, term="ignored"),
+            ]
+        )
+
+    model = provider.Provider()
+    model.generate = choose
+    p = blueprint(
+        time_role="observation",
+        needs=[target(first=1971, last=1980)],
+        preferred=["class"],
+        resource_class="Maps",
+    )
+    start = catalog.YEAR + "[start]"
+    fixed = [("q", "beaches"), (start, "1960"), (catalog.SPATIAL, "Oregon")]
+    theme = [("include_filters[dct_accessRights_s][]", "Public")]
+    result, visible, steps = await investigation.investigate(fixed, theme, p, "", model, "", None)
+    assert len(requests) == 3 and requests[-1]["q"] == "tidal series"
+    assert [r.get(catalog.CLASS_KEY) for r in requests] == ["Maps", None, None]
+    assert [r[start] for r in requests] == ["1971", "1960", "1960"]
+    assert all(r[catalog.SPATIAL] == "Oregon" and r[theme[0][0]] == "Public" for r in requests)
+    assert visible == fixed and result.ids == ["a"]
+    assert [r.operation for r in steps[0].probes] == ["initial", "coverage", "series"]
+
+
+@pytest.mark.asyncio
+async def test_bounded_stop_preserves_manual_filters(monkeypatch):
+    empty = research.Results([], 0, {}, 0, 0, {}, [], [], "", [], [])
+    retrieve = AsyncMock(return_value=empty)
+    monkeypatch.setattr(research, "retrieve", retrieve)
+    model = provider.Provider()
+    model.generate = AsyncMock(
+        return_value=investigation.Decisions(calls=[dict(tool="stop", target=1, term="")])
+    )
+    pairs = [("q", "beaches"), (catalog.CLASS_KEY, "Datasets")]
+    p = blueprint(preferred=["class"], resource_class="Maps")
+    _, visible, _ = await investigation.investigate(pairs, [], p, "", model, "", None)
+    retrieve.assert_awaited_once()
+    assert sorted(retrieve.await_args.args[0]) == sorted(pairs) == sorted(visible)
+
+
+def test_project_comparison_uses_both_prompts_but_only_initial_grade():
+    from scripts.evaluate_research import summarize_projects
+
+    a = dict(
+        question="Where?",
+        status="empty",
+        usage={"cost_nanodollars": 123},
+        steps=[],
+        events={"final": 2},
+    )
+    b = dict(a, question="And when?", status="answered")
+    case = dict(
+        question="Where?",
+        follow_up="And when?",
+        grade="Miss",
+        assessment="No evidence",
+        follow_up_assessment="Recovered",
+        turns=[a, b],
+    )
+    stats = summarize_projects([case], [dict(case, grade="Strong")])
+    assert stats["paired"] == {"declined": 1} and stats["usable"] == 0 and stats["usd"] == 246 / 1e9
+    with pytest.raises(ValueError, match="mismatch"):
+        summarize_projects([case], [dict(case, follow_up="Why?")])
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("Beaches in my area", None),
+        ("Maps entirely within the county", "within"),
+        ("Maps overlapping the city boundary", "intersects"),
+    ],
+)
+def test_relation_is_grounded_in_explicit_text(message, expected):
+    p = blueprint(place="Arcadia", relation="within")
+    assert investigation.prepare(p, None, [], message).relation == expected

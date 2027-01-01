@@ -43,6 +43,27 @@ it('limits selection to five and retries a failed turn with the same constraints
               count: 1,
               fit: 'supported',
               sources: ['route'],
+              time_role: 'observation',
+              probes: [
+                {
+                  operation: 'initial',
+                  term: 'highways',
+                  hits: 100,
+                  candidates: 7,
+                  area: 'Delaware',
+                  years: ['1990', '2000'],
+                  filters: ['Maps'],
+                },
+                {
+                  operation: 'coverage',
+                  term: 'transport',
+                  hits: 290,
+                  candidates: 10,
+                  area: 'Delaware',
+                  years: ['', ''],
+                  filters: [],
+                },
+              ],
             },
             { topic: 'paths', tried: ['paths'], count: 0, fit: 'partial' },
             { topic: 'parks', tried: ['parks'], count: 0, fit: 'missing' },
@@ -83,6 +104,16 @@ it('limits selection to five and retries a failed turn with the same constraints
   expect(screen.getByText(/Supported by catalog evidence/)).toBeInTheDocument();
   expect(screen.getByText(/Partial lead/)).toBeInTheDocument();
   expect(screen.getByText(/No verified source/)).toBeInTheDocument();
+  fireEvent.click(screen.getByText('How I searched'));
+  expect(screen.getByText(/Dates refer to observation/)).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      /highways · Delaware · Maps · 1990–2000 — 100 catalog hits, 7 shortlisted/
+    )
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(/transport · Delaware — 290 catalog hits, 10 shortlisted/)
+  ).toBeInTheDocument();
   expect(screen.getByText(/Also tried bike paths/)).toBeInTheDocument();
   expect(screen.getByText(/Align both layers first/)).toBeInTheDocument();
   expect(api.mock.calls[0][1].body).toBe(api.mock.calls[1][1].body);

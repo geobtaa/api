@@ -1,0 +1,72 @@
+[
+  {
+    "project": "Immigration through New York",
+    "question": "For a US immigration history paper, I want a map of New York Harbor from around 1900 that shows Ellis Island. Can you help me find one?",
+    "follow_up": "Does the record actually name the island, or do I need to check the image?",
+    "target": "A harbor map near 1900 with evidence of the island, or a specific edition to inspect.",
+    "level": "Undergraduate"
+  },
+  {
+    "project": "Recreation on Minnesota lakes",
+    "question": "For a fisheries class I'm trying to understand the underwater terrain of Lake Minnetonka. Can I get a map showing water depths or depth contours?",
+    "follow_up": "Can you tell me what units the depths are in?",
+    "target": "A bathymetric map or usable depth data covering the lake.",
+    "level": "Undergraduate"
+  },
+  {
+    "project": "History of the printing press",
+    "question": "I’m studying how Europeans pictured Africa. Can you show me a printed map of Africa published before 1750?",
+    "follow_up": "Can you identify the cartographer and the publication date from the record?",
+    "target": "A historical printed Africa map published before the cutoff.",
+    "level": "Undergraduate"
+  },
+  {
+    "project": "Local government in Ohio",
+    "question": "I need to make a choropleth for my intro GIS class. Where can I download county boundaries for all of Ohio?",
+    "follow_up": "What column could I join to my five-digit county codes?",
+    "target": "A statewide county polygon dataset or direct way to obtain it.",
+    "level": "Undergraduate"
+  },
+  {
+    "project": "Public space in a city",
+    "question": "I'm studying where people can exercise outdoors in Pittsburgh, Pennsylvania. Can you find a map or GIS layer of the city's public parks?",
+    "follow_up": "Can I use it to measure the area of each park, or is it just points?",
+    "target": "A specific park map or spatial layer covering the city.",
+    "level": "Undergraduate"
+  },
+  {
+    "project": "Transit access and aging",
+    "question": "I want to compare access to bus stops among older adults in Columbus, Ohio. Can you find stop locations and estimates of residents age 65 or older by census tract?",
+    "follow_up": "How should I handle bus stops just outside a tract boundary?",
+    "target": "Stop locations and tract-level age estimates or specific usable sources for both.",
+    "level": "Graduate"
+  },
+  {
+    "project": "Reconstructing historical vegetation",
+    "question": "I’m studying how much prairie in Illinois was converted to farmland. Where can I get a GIS reconstruction of vegetation before European settlement and a modern crop cover layer?",
+    "follow_up": "What differences in classification should I watch out for when comparing the layers?",
+    "target": "A presettlement vegetation layer and modern crop coverage for Illinois.",
+    "level": "Graduate"
+  },
+  {
+    "project": "Industrial cleanup across state lines",
+    "question": "I'm studying industrial contamination around the Delaware River. Can you find a consistent source of hazardous waste cleanup site locations for both New Jersey and Pennsylvania?",
+    "follow_up": "Does the source distinguish active cleanups from completed ones?",
+    "target": "A common site-level inventory covering both states, including a specific relevant national source.",
+    "level": "Graduate"
+  },
+  {
+    "project": "Housing vacancy after recession",
+    "question": "I’m comparing housing vacancy in St. Louis, Missouri, in 2010 and 2020. Which census data and tract boundaries would I need to compare vacancy rates across the two years?",
+    "follow_up": "How should I handle tracts that split during the decade?",
+    "target": "Vacant and total housing measures and tract geography for both years.",
+    "level": "Graduate"
+  },
+  {
+    "project": "Archaeology of transportation",
+    "question": "For a landscape archaeology project, I need historical maps of the Erie Canal between Buffalo and Albany before and after its enlargement in the nineteenth century. Can you suggest a pair?",
+    "follow_up": "Can you tell which dates describe the canal surveys and which are publication dates?",
+    "target": "Two Erie Canal maps with evidence of distinct stages of the enlargement.",
+    "level": "Graduate"
+  }
+]

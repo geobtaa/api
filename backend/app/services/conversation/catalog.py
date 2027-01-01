@@ -376,8 +376,10 @@ async def translate(current: Pairs, p: Proposal) -> tuple[Pairs, list[str] | Non
                 for c in choices
                 if set(parts) <= {v.strip().casefold() for v in c["display_name"].split(",")}
             ]
-            if qualified:
+            if qualified or hasattr(p, "areas"):
                 choices = qualified
+        elif hasattr(p, "areas"):
+            choices = []
         if len(choices) != 1:
             return current, [x["display_name"][:180] for x in choices] or None
         place = choices[0]
@@ -533,6 +535,8 @@ def public_rows():
 EVIDENCE_FIELDS = (
     "dct_title_s",
     "dct_description_sm",
+    "dct_subject_sm",
+    "dct_issued_s",
     "dct_temporal_sm",
     "gbl_indexYear_im",
     "dct_spatial_sm",

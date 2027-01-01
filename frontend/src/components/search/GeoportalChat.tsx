@@ -353,8 +353,48 @@ function Reply({ turn }: { turn: Answer }) {
                   </Link>
                 );
               })}
-              {step.tried.length > 1 && (
-                <span> · Also tried {step.tried.slice(1).join(', ')}</span>
+              {step.probes?.length ? (
+                <details className="my-1">
+                  <summary className="cursor-pointer text-blue-700">
+                    How I searched
+                  </summary>
+                  {step.time_role && step.time_role !== 'unspecified' && (
+                    <p>
+                      Dates refer to{' '}
+                      {step.time_role === 'attribute'
+                        ? 'a data field'
+                        : step.time_role === 'event'
+                          ? 'an event'
+                          : step.time_role}
+                      .
+                    </p>
+                  )}
+                  <ol className="ml-4 list-decimal">
+                    {step.probes.map((probe, index) => (
+                      <li key={index}>
+                        {[
+                          probe.term || 'All subjects',
+                          probe.area,
+                          ...probe.filters,
+                          probe.years.some(Boolean)
+                            ? (probe.years[0] || '…') +
+                              '–' +
+                              (probe.years[1] || '…')
+                            : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                        {' — '}
+                        {probe.hits?.toLocaleString() ?? 'Unknown'} catalog
+                        hits, {probe.candidates} shortlisted
+                      </li>
+                    ))}
+                  </ol>
+                </details>
+              ) : (
+                step.tried.length > 1 && (
+                  <span> · Also tried {step.tried.slice(1).join(', ')}</span>
+                )
               )}
             </li>
           ))}

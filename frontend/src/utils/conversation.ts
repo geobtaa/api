@@ -80,12 +80,24 @@ export interface Answer {
   steps?: Array<{
     topic: string;
     tried: string[];
+    time_role?: string;
+    probes?: Array<{
+      operation: string;
+      term: string;
+      hits: number | null;
+      candidates: number;
+      area: string;
+      years: string[];
+      filters: string[];
+    }>;
     count: number;
     fit?: 'supported' | 'partial' | 'missing' | 'unchecked';
     sources?: string[];
   }>;
   research?: {
     goal?: string;
+    areas?: Array<{ name: string; parent: string; kind: string }>;
+    time_role?: string;
     pending?: string[];
     needs?: Array<{
       label: string;

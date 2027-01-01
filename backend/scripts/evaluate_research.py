@@ -2,11 +2,13 @@
 
 import argparse
 import asyncio
+import hashlib
 import json
 import math
 import random
 import statistics
 import time
+from collections import Counter
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -18,7 +20,7 @@ CASES = json.loads((Path(__file__).parents[1] / "tests/fixtures/research_v2.json
 
 def project_prompts(cohort):
     root = Path(__file__).parents[1] / "tests/fixtures"
-    versions = ["v3", "v4", "v5"] if cohort == "all" else [cohort]
+    versions = ["v3", "v4", "v5", "v6"] if cohort == "all" else [cohort]
     prompts = []
     for version in versions:
         cases = json.loads((root / f"research_projects_{version}.json").read_text())
@@ -35,6 +37,16 @@ async def collect(folder, *, projects=False, allow_external=False, cohort="v3"):
     threads = [[q] for q in CASES["questions"]] + CASES["conversations"]
     if projects:
         threads = [[p["question"], p["follow_up"]] for p in project_prompts(cohort)]
+        (folder / "manifest.json").write_text(
+            json.dumps(
+                dict(
+                    cohort=cohort,
+                    signature=signature(project_prompts(cohort)),
+                    allow_external=allow_external,
+                ),
+                indent=2,
+            )
+        )
     for number, thread in enumerate(threads):
         history = []
         params = ""
@@ -89,6 +101,9 @@ async def collect(folder, *, projects=False, allow_external=False, cohort="v3"):
             )
             if projects:
                 review.update(
+                    grade=None,
+                    assessment="",
+                    failure_stage=None,
                     status=answer.status,
                     method=answer.method,
                     steps=[s.model_dump() for s in answer.steps],
@@ -173,20 +188,127 @@ def score(folder):
     )
 
 
+GRADES = ("Strong", "Partial", "Miss")
+FAILURES = ("planning", "geography", "time", "retrieval", "review", "answer", "coverage", "unknown")
+
+
+def signature(projects):
+    # Only the two prompts are comparable across versions. Never feed judgments to the planner.
+    pairs = [(p["question"], p["follow_up"]) for p in projects]
+    return hashlib.sha256(json.dumps(pairs, ensure_ascii=False).encode()).hexdigest()
+
+
+def summarize_projects(rows, baseline=()):
+    """Initial judgments alone determine grades. Compare only identical prompt pairs."""
+
+    def identity(row):
+        return row["question"], row["follow_up"]
+
+    previous = {identity(p): p["grade"] for p in baseline}
+    if not rows or len({identity(p) for p in rows}) != len(rows) or len(previous) != len(baseline):
+        raise ValueError("Empty or duplicate project")
+    changes = Counter()
+    grades = Counter()
+    stages = Counter()
+    costs = []
+    seconds = []
+    probes = []
+    followups = Counter()
+    for p in rows:
+        grade = p["grade"]
+        if (
+            grade not in GRADES
+            or not p["assessment"].strip()
+            or not p["follow_up_assessment"].strip()
+        ):
+            raise ValueError("Judge the initial answer and follow-up independently")
+        grades[grade] += 1
+        old = previous.get(identity(p))
+        if old is not None:
+            delta = GRADES.index(old) - GRADES.index(grade)
+            changes["improved" if delta > 0 else "declined" if delta < 0 else "unchanged"] += 1
+        stage = p.get("failure_stage") or "unknown"
+        if stage not in FAILURES:
+            raise ValueError("Invalid failure stage")
+        if grade != "Strong":
+            stages[stage] += 1
+        a, b = p["turns"]
+        if (a["question"], b["question"]) != identity(p):
+            raise ValueError("Turn mismatch")
+        followups[b["status"]] += 1
+        for turn in (a, b):
+            costs.append(turn["usage"]["cost_nanodollars"])
+            seconds.append(turn["events"]["final"])
+            probes.extend(probe for step in turn["steps"] for probe in step.get("probes", []))
+    if sum(changes.values()) != len(previous):
+        raise ValueError("Baseline prompt mismatch")
+    return dict(
+        projects=len(rows),
+        signature=signature(rows),
+        grades=dict(grades),
+        usable=grades["Strong"] + grades["Partial"],
+        paired=dict(changes),
+        gaps=dict(stages),
+        follow_up_status=dict(followups),
+        turns=len(costs),
+        usd=sum(costs) / 1e9,
+        median_seconds=statistics.median(seconds),
+        p95_seconds=sorted(seconds)[math.ceil(len(seconds) * 0.95) - 1],
+        operations=dict(Counter(p["operation"] for p in probes)),
+        zero_candidate_searches=sum(p["candidates"] == 0 for p in probes),
+    )
+
+
+def read_projects(path):
+    """Accept exported pilot transcripts or a completed offline collection."""
+    if path.is_file():
+        rows = json.loads(path.read_text())["projects"]
+    else:
+        manifest = json.loads((path / "manifest.json").read_text())
+        cases = project_prompts(manifest["cohort"])
+        if signature(cases) != manifest["signature"]:
+            raise ValueError("Fixture changed since collection")
+        rows = []
+        for number, case in enumerate(cases):
+            turns = []
+            for i, key in enumerate(("question", "follow_up")):
+                turn = json.loads((path / f"{number:03}-{i}.review.json").read_text())
+                if turn["question"] != [case["question"], case["follow_up"]][: i + 1]:
+                    raise ValueError("Project mismatch")
+                turns.append(dict(turn, question=case[key], events={"final": turn["seconds"]}))
+            a, b = turns
+            rows.append(
+                dict(
+                    **case,
+                    grade=a["grade"],
+                    assessment=a["assessment"],
+                    failure_stage=a.get("failure_stage"),
+                    follow_up_assessment=b["assessment"],
+                    turns=turns,
+                )
+            )
+    allowed = {(p["question"], p["follow_up"]) for p in project_prompts("all")}
+    if any((p["question"], p["follow_up"]) not in allowed for p in rows):
+        raise ValueError("Unknown project prompts")
+    return rows
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     opt = parser.add_mutually_exclusive_group()
     opt.add_argument("--collect", type=Path)
-    opt.add_argument("--score", type=Path)
-    opt.add_argument(
-        "--projects", type=Path, help="Collect the ten student projects for manual review"
+    opt.add_argument("--score-projects", type=Path, help="Summarize independently graded projects")
+    parser.add_argument(
+        "--baseline", type=Path, help="Compare identical prompt pairs from a previous review"
     )
+    opt.add_argument("--score", type=Path)
+    opt.add_argument("--projects", type=Path, help="Collect student projects for manual review")
     parser.add_argument(
         "--allow-external", action="store_true", help="Enable official lookups for --projects"
     )
     parser.add_argument(
         "--cohort",
-        choices=["v3", "v4", "v5", "all"],
+        choices=["v3", "v4", "v5", "v6", "all"],
         help="Choose a project set. Defaults to the original v3 set.",
     )
     args = parser.parse_args()
@@ -194,6 +316,18 @@ if __name__ == "__main__":
     assert len(CASES["conversations"]) == 30
     print("Validated 100 questions and 30 conversations")
     print(f"Validated {len(project_prompts('all'))} research projects")
+    if args.baseline and not args.score_projects:
+        parser.error("--baseline requires --score-projects")
+    if args.score_projects:
+        print(
+            json.dumps(
+                summarize_projects(
+                    read_projects(args.score_projects),
+                    read_projects(args.baseline) if args.baseline else [],
+                ),
+                indent=2,
+            )
+        )
     if args.cohort and not args.projects:
         parser.error("--cohort requires --projects")
     if args.allow_external and not args.projects:

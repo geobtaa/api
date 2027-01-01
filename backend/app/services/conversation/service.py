@@ -10,7 +10,7 @@ from urllib.parse import quote, urlencode
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from . import assessment, catalog, geography, guidance, research, sets
+from . import assessment, catalog, geography, guidance, investigation, research, sets
 from . import previews as catalog_previews
 from .provider import Provider, Usage
 from .research import State
@@ -364,6 +364,8 @@ async def respond(
     goal = prior.goal if prior else ""
     needs = prior.needs if prior and prior.topic == dict(pairs).get("q", "") else []
     pending = prior.pending if prior and prior.topic == dict(pairs).get("q", "") else []
+    areas = prior.areas if prior and prior.place == research.state(pairs).place else []
+    time_role = prior.time_role if prior else "unspecified"
     method = ""
     result = None
     broader = ""
@@ -400,6 +402,8 @@ async def respond(
                 goal=goal,
                 needs=needs,
                 pending=pending,
+                areas=areas,
+                time_role=time_role,
             )
             if enhanced
             else None,
@@ -466,10 +470,12 @@ async def respond(
         if proposal is None:
             if enhanced:
                 proposal = await provider.generate(
-                    PLAN + research.INSTRUCTIONS + research.PROJECT, context, research.Strategy
+                    investigation.PLAN, context, investigation.Blueprint
                 )
-                proposal = research.adjust(proposal, pairs, turn.message, prior)
-                proposal = research.remember(proposal, prior, pairs)
+                proposal = investigation.prepare(proposal, prior, pairs, turn.message)
+                if isinstance(proposal, investigation.Blueprint):
+                    areas = proposal.areas
+                    time_role = proposal.time_role
                 if isinstance(proposal, research.Strategy):
                     if proposal.intent == "new":
                         pending = []
@@ -481,9 +487,9 @@ async def respond(
             else:
                 proposal = await provider.generate(PLAN, context, catalog.Proposal)
         windows = {(n.first, n.last) for n in needs if n.first or n.last}
-        if len(windows) < 2:
+        if len(windows) < 2 and not isinstance(proposal, investigation.Blueprint):
             proposal = catalog.explicit_bounds(turn.message, proposal, pairs)
-        elif isinstance(proposal, research.Strategy) and proposal.action in {"discover", "refine"}:
+        elif type(proposal) is research.Strategy and proposal.action in {"discover", "refine"}:
             # The union can include open ends. Per-target windows still apply inside it.
             starts = [n.first for n in needs]
             ends = [n.last for n in needs]
@@ -538,7 +544,12 @@ async def respond(
     if not selected and not discuss:
         previous_pairs = pairs
         try:
-            pairs, choices = await catalog.translate(pairs, proposal)
+            translate = (
+                investigation.translate
+                if isinstance(proposal, investigation.Blueprint)
+                else catalog.translate
+            )
+            pairs, choices = await translate(pairs, proposal)
         except ValueError:
             return reply("clarify", "Check the search terms and date range, then try again.")
         if choices is None:
@@ -615,14 +626,19 @@ async def respond(
             )
         ):
             return reply("clarify", "Which subject or area should I search for this project?")
-        result, pairs, steps = await research.orchestrate(
+        engine = (
+            investigation.investigate
+            if isinstance(proposal, investigation.Blueprint)
+            else research.orchestrate
+        )
+        result, pairs, steps = await engine(
             pairs, theme, proposal, visual_query, provider, visitor, emit
         )
         scope = pairs + theme
         await assessment.assess(
             provider, goal or turn.message, research.state(pairs), steps, result
         )
-        if len(steps) > 1 or research.required_kind(turn.message) or result.inspected:
+        if areas or len(steps) > 1 or research.required_kind(turn.message) or result.inspected:
             broader = ""
         if any("coverage_note" in row for row in result.records.values()):
             note = "Regional leads need a local coverage check."
@@ -791,7 +807,7 @@ Do not assert claims about the requested subject from a related topic.
                 "message": turn.message,
                 "records": records,
                 "project": goal,
-                "searches": [step.model_dump() for step in steps],
+                "searches": [step.model_dump(exclude={"probes"}) for step in steps],
                 "unverified_leads": [rid for rid in records if result and rid not in result.direct],
                 "thumbnail_ids": list(thumbnails),
                 "broader_topic": related_topic,

@@ -20,7 +20,28 @@ class Need(BaseModel, extra="forbid"):
     retries: list[str]
 
 
+class Area(BaseModel, extra="forbid"):
+    name: str
+    parent: str
+    kind: Literal["state", "settlement", "district", "feature", "region", "country", "unknown"]
+
+
+TimeRole = Literal["publication", "observation", "attribute", "event", "unspecified"]
+
+
+class Probe(BaseModel):
+    operation: str
+    term: str
+    hits: int | None
+    candidates: int
+    area: str
+    years: list[str]
+    filters: list[str]
+
+
 class Step(BaseModel):
+    probes: list[Probe] = Field(default_factory=list)
+    time_role: TimeRole = "unspecified"
     topic: str
     tried: list[str]
     count: int
@@ -124,6 +145,17 @@ def advice(p, message):
 
 
 class State(BaseModel, extra="forbid"):
+    areas: list[Area] = Field(default_factory=list, max_length=3)
+    time_role: TimeRole = "unspecified"
+
+    @field_validator("areas")
+    @classmethod
+    def validate_areas(cls, items):
+        for item in items:
+            if not item.name or max(len(item.name), len(item.parent)) > 80:
+                raise ValueError("Invalid area")
+        return items
+
     goal: str = Field(default="", max_length=360)
     needs: list[Target] = Field(default_factory=list, max_length=3)
     pending: list[str] = Field(default_factory=list, max_length=5)
@@ -249,9 +281,22 @@ def vocabulary(q):
     return q, ""
 
 
-def state(pairs, broader="", visual="", references=(), *, goal="", needs=(), pending=()):
+def state(
+    pairs,
+    broader="",
+    visual="",
+    references=(),
+    *,
+    goal="",
+    needs=(),
+    pending=(),
+    areas=(),
+    time_role="unspecified",
+):
     p = dict(pairs)
     return State(
+        areas=list(areas),
+        time_role=time_role,
         goal=goal,
         needs=list(needs),
         pending=list(pending),

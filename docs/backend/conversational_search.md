@@ -189,25 +189,53 @@ Partial retrieval is reported in `unavailable`.
 
 ### Planning research projects
 
-The planner separates the requested materials from the purpose of the research.
-It can propose up to three independent targets. Separate layers and editions
-can have different targets. Each includes its own description, an initial term,
-up to two alternate terms and an optional time window. Each window intersects
-the active date filters. Disjoint windows produce no candidates. Retries keep
-the theme and other filters. Interleaving preserves candidates from a small
-result set alongside a large one.
+With research mode enabled, the planner describes up to three source needs and
+up to three geographic areas independently. The service checks their combinations
+with a concurrency limit of three. Each need has a description, a catalog term,
+up to two alternate terms and an optional date window. A multi-area comparison
+can generate up to nine searches before retries. A comparison that also specifies
+an explicit spatial relation across multiple geometries requires clarification.
+
+The service treats a publication period as an index filter. An observation
+period starts with a dated search and also checks for series cataloged outside
+that period. This second search still applies the active user date filters. An
+event date or a threshold on a data field stays in the evidence request. These
+are model classifications. One time role applies to a turn, so requests mixing
+roles need extra review. The independent reviewer checks the target descriptions
+against the records. A record spanning two decades can still lack observations
+for one of them.
+
+Each search starts with scoped retrieval over catalog records and the enabled
+evidence indexes. The service can challenge an inferred facet and try a shorter
+subject. A second structured call receives counts and up to two public metadata
+samples per attempt. It can stop or choose one additional action per target.
+The available actions search by subject, series, place plus text or broader
+index-year coverage. The server constructs the actual queries, drops duplicates,
+retains the theme and limits the combined list to 30 records with eight sent for
+review. A failed refinement leaves the initial evidence available and marks
+the missed stage in `unavailable`. A budget rejection still stops the turn.
+
 Only the first search can invoke the optional paid dictionary experiment.
 An explicit correction can drop words from a follow-up. A comparison can refer
 back through the six exchanges supplied by the client. The API checks access
 and search eligibility again before reading evidence.
 
-The client carries `goal`, `needs` and unresolved place choices in `research`
+The client carries `goal`, `needs`, `areas`, `time_role` and unresolved place choices in `research`
 alongside the current topic and references. The tab keeps this state with the
 conversation. It is a planning hint, never authorization. An explicit topic
 change starts a new plan. New URL filters override prior state. A follow-up
 request for methods or details can reopen the cited sources. An unresolved
 location can produce another clarification. Discovery without a query, visual
 request or meaningful filters must not search the entire catalog.
+
+Each structured area has a name, a parent and a kind. The service can use
+state tags directly, search named features as text or resolve a town with
+its parent. A nonmatching parent cannot silently select a similarly named
+town. A model proposal alone cannot impose containment. The question must
+also supply explicit spatial language. For ordinary local discovery the
+resolver uses intersection and checks candidate metadata. The reply can
+carry multiple names even when no single map rectangle represents all of
+them. A saved shortlist preserves the union for the Results link.
 
 The resolver considers administrative level and a parent region inferred
 from a distinctive feature or event. Only a unique match among gazetteer
@@ -235,6 +263,11 @@ dataset is current or that two sources are comparable.
   means no qualifying evidence was verified in this sample. Unchecked means
   review was unavailable. Only interpret `count` as the supported source count
   when review completed. Outside sources are evaluated separately.
+- Expand **How I searched** in chat to inspect the submitted terms, area,
+  date bounds, facets and counts. The `probes` on each step distinguish catalog
+  hits from shortlisted candidates. Asset retrieval can supply candidates
+  even for a zero-hit term. A record can occur in multiple attempts. Counts
+  are neither additive nor evidence grades.
 - A combined shortlist has no single keyword total, so `catalog_total` is null.
   Its inspected count sums reviews across components. A record can appear in
   several reviews. The linked total counts unique records in the shortlist.
@@ -317,16 +350,16 @@ Run `python -m pytest tests/services/test_research_planning.py` from the backend
 to exercise the planner, ambiguous geography, date intersections, context,
 evidence checks and optional lookups using synthetic cases without model calls.
 
-The three sets of student projects in `backend/tests/fixtures/research_projects_v*.json`
+The four sets of student projects in `backend/tests/fixtures/research_projects_v*.json`
 have ten initial questions and ten fixed follow-ups apiece. The first development
-set is v3, the second evaluation is v4, and the most recent is v5. Future
+set is v3, followed by v4, v5 and v6. Future
 generalization tests should use unseen prompts frozen before implementation.
 The planner and reviewer never load these fixtures.
 
 From the backend directory the optional paid
 `python -m scripts.evaluate_research --projects /tmp/project-review --cohort all`
-collects all 30 projects in a new folder using the offline budget. Omit
-`--cohort` to keep the original ten-project run, or select v3, v4 or v5. Add
+collects all 40 projects in a new folder using the offline budget. Omit
+`--cohort` to keep the original ten-project run, or select v3, v4, v5 or v6. Add
 `--allow-external` to include enabled agency adapters. The collector calls the
 service directly. To measure end-to-end latency, replay the same questions
 through the pilot streaming endpoint and time the final event.
@@ -337,6 +370,28 @@ usable starting point. A generic portal link earns no credit. Check coverage,
 access, measurement dates and cited fields against the records. Keep corrections
 on the second turn separate. These are development examples and cannot estimate
 the success rate for unseen requests.
+
+For project reviews, record `grade` as `Strong`, `Partial` or `Miss` on the
+first turn. Write an `assessment` for each turn. The optional first-turn
+`failure_stage` is the main observed gap. Use `planning`, `geography`, `time`,
+`retrieval`, `review`, `answer`, `coverage` or `unknown`. A failed search
+alone does not establish a collection gap. Keep the manifest with the review
+files. It identifies the ordered prompt pairs by digest. A baseline may cover
+a subset of the current cohort. The scorer matches both questions verbatim
+and rejects missing or duplicate project pairs.
+
+```sh
+python -m scripts.evaluate_research --score-projects /tmp/project-review
+python -m scripts.evaluate_research --score-projects /tmp/project-review --baseline /tmp/previous-review
+```
+
+Scoring runs offline. It also accepts a JSON export containing `projects` with
+the fixture pair, grade, assessment, follow-up assessment (`follow_up_assessment`)
+and two response objects in `turns`, each including its question and final event
+time in seconds. It reports paired changes, gaps, search attempts, latency and
+token costs. Follow-up status describes routing only. Review the text for intent
+preservation. Keep direct service timings separate from streamed client timings.
+Record interrupted diagnostic runs independently from completed comparisons.
 
 Run `python -m scripts.evaluate_research` to validate 100 questions and 30
 multi-turn scenarios offline. After approval, enable research mode and use
